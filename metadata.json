@@ -1,0 +1,6 @@
+{
+  "name": "ANYA — Hujan di Pagar",
+  "description": "2.5D stealth-platformer prototipe Level 1: Hujan di Pagar dengan Three.js dan TypeScript.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

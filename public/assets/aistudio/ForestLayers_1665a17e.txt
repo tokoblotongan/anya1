@@ -1,0 +1,49 @@
+// Hutan 2D berlapis: tiap lapis = satu bidang bertekstur kanvas yang "terpaku" di dunia.
+// Bidang mengikuti kamera dan teksturnya digeser, jadi paralaks muncul alami dari perspektif.
+import * as THREE from "three";
+import { CAMERA_TUNE } from "../levels/levelConfig";
+import { CH, CW, SPECS, paintLayer } from "./ForestPaint";
+import { radialTexture } from "./ToonKit";
+
+const VIEW_W = 30; // lebar bidang (meter tampak)
+const VIEW_H = 15.4; // tinggi bidang (meter tampak); CH piksel ≈ 37 px/m, setara lebar
+void CH; void CW;
+
+export class ForestLayers {
+  private layers: { mesh: THREE.Mesh; tex: THREE.CanvasTexture; tileWorld: number }[] = [];
+  private glow: THREE.Mesh;
+
+  constructor(scene: THREE.Scene) {
+    const D = CAMERA_TUNE.distance;
+    for (const spec of SPECS) {
+      const s = 1 / spec.p; // skala jarak: ukuran dunia = ukuran tampak × s
+      const tex = new THREE.CanvasTexture(paintLayer(spec));
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.repeat.set(VIEW_W / spec.tileM, 1);
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(VIEW_W * s, VIEW_H * s),
+        new THREE.MeshBasicMaterial({ map: tex, color: spec.hex, transparent: true, depthWrite: false, alphaTest: 0.02 }),
+      );
+      mesh.position.set(0, -0.5 + (VIEW_H * s) / 2, -D * (s - 1)); // dasar batang sedikit di bawah tanah
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      this.layers.push({ mesh, tex, tileWorld: spec.tileM * s });
+    }
+    // cahaya pucat di tengah hutan (di belakang semua lapisan)
+    this.glow = new THREE.Mesh(
+      new THREE.PlaneGeometry(170, 70),
+      new THREE.MeshBasicMaterial({ map: radialTexture("rgba(125,170,200,0.5)"), transparent: true, opacity: 0.6, depthWrite: false, fog: false }),
+    );
+    this.glow.position.set(0, 11, -52);
+    this.glow.frustumCulled = false;
+    scene.add(this.glow);
+  }
+
+  update(camX: number): void {
+    this.glow.position.x = camX;
+    for (const l of this.layers) {
+      l.mesh.position.x = camX;
+      l.tex.offset.x = camX / l.tileWorld; // tekstur tetap diam di dunia
+    }
+  }
+}

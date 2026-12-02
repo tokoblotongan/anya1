@@ -1,0 +1,250 @@
+// Lapisan atmosfer 2.5D ala INSIDE: langit kabut biru, paralaks belakang, siluet depan,
+// hujan miring, cahaya dingin + rim biru es, dan kilat alarm.
+import * as THREE from "three";
+import type { LevelData } from "../levels/LevelSchema";
+import { CAMERA_TUNE, PROP_COLORS as C, RENDER_TUNE } from "../levels/levelConfig";
+import { ForestLayers } from "./ForestLayers";
+import { radialTexture, silhouette, softRayTexture, toon } from "./ToonKit";
+
+const MIST_SPAN = 70; // lebar jalur kabut yang berputar mengikuti kamera (m)
+
+/** Kedalaman z untuk faktor paralaks p pada kamera perspektif berjarak D. */
+export const depthForParallax = (p: number, D = CAMERA_TUNE.distance) => D * (1 - 1 / p);
+
+export class AtmosphereFX {
+  private rain?: THREE.LineSegments;
+  private rainPos?: Float32Array;
+  private alarmLights: THREE.PointLight[] = [];
+  private beacons: THREE.Mesh[] = [];
+  private sky: THREE.Mesh;
+  private rays: THREE.Mesh[] = [];
+  private forest: ForestLayers;
+  private mist: { m: THREE.Mesh; off: number; speed: number }[] = [];
+
+  constructor(private scene: THREE.Scene, private level: LevelData) {
+    const pal = level.look.palette;
+    const top = new THREE.Color(pal.bgFogTopHex).multiplyScalar(0.55);
+    const horizon = new THREE.Color(pal.bgFogHorizonHex);
+    const fogColor = top.clone().lerp(horizon, 0.55);
+    scene.background = fogColor;
+    scene.fog = new THREE.FogExp2(fogColor, level.look.fogDensity);
+
+    // langit gradien jauh di belakang
+    this.sky = new THREE.Mesh(
+      new THREE.PlaneGeometry(900, 160),
+      new THREE.ShaderMaterial({
+        uniforms: { uTop: { value: top }, uHor: { value: fogColor } },
+        vertexShader: "varying float vY; void main(){ vY = position.y; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0);} ",
+        fragmentShader: "uniform vec3 uTop; uniform vec3 uHor; varying float vY; void main(){ float t = smoothstep(-10.0, 45.0, vY); gl_FragColor = vec4(mix(uHor, uTop, t), 1.0);} ",
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    this.sky.position.set(90, 20, -90);
+    scene.add(this.sky);
+
+    // cahaya: langit biru, kunci dingin dari depan-atas, rim biru dari belakang
+    scene.add(new THREE.HemisphereLight(pal.bgFogHorizonHex, pal.fgSilhouetteHex, 1.1));
+    const key = new THREE.DirectionalLight(pal.keyLightColdHex, 0.55);
+    key.position.set(-6, 12, 10);
+    const rim = new THREE.DirectionalLight(pal.rimLightBlueHex, 1.8);
+    rim.position.set(4, 7, -12);
+    scene.add(key, rim);
+
+    this.forest = new ForestLayers(scene);
+    this.buildBackground();
+    this.buildForeground();
+    if (level.look.rain) this.buildRain();
+    else this.buildMist();
+    this.buildSoftRays();
+    this.buildAlarm();
+  }
+
+  /** Berkas cahaya miring menembus kabut hutan; tanpa SpotLight, hanya bidang bertekstur lembut. */
+  private buildSoftRays(): void {
+    const mat = new THREE.MeshBasicMaterial({
+      map: softRayTexture(), transparent: true, side: THREE.DoubleSide, depthWrite: false,
+      blending: THREE.AdditiveBlending, fog: false,
+    });
+    const { minX, maxX } = this.level.bounds;
+    for (let x = minX + 6; x < Math.min(maxX, 100); x += 22) { // hanya area hutan/halaman luar
+      const ray = new THREE.Mesh(new THREE.PlaneGeometry(7.5, 16), mat);
+      ray.position.set(x + 1.5, 7.5, -5.5);
+      ray.rotation.z = -0.22;
+      ray.frustumCulled = false;
+      this.scene.add(ray);
+      this.rays.push(ray);
+    }
+  }
+
+  /** Pengganti hujan: gumpalan kabut lembut yang melayang pelan (murah, nyaman di mata). */
+  private buildMist(): void {
+    const tex = radialTexture("rgba(150,185,212,0.55)", "rgba(150,185,212,0)");
+    let seed = 23;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 12; i++) {
+      const z = -12 + (i / 11) * 15; // dari jauh sampai depan pemain
+      const w = 20 + rnd() * 12;
+      const m = new THREE.Mesh(
+        new THREE.PlaneGeometry(w, 3.5 + rnd() * 3),
+        new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.16 + rnd() * 0.12, depthWrite: false, fog: false }),
+      );
+      m.position.set(0, 0.4 + rnd() * 3.2, z);
+      m.frustumCulled = false;
+      this.scene.add(m);
+      this.mist.push({ m, off: rnd() * MIST_SPAN, speed: 0.25 + rnd() * 0.5 });
+    }
+  }
+
+  private layerZ(role: "fg_silhouette" | "bg_haze", fallback: number): number {
+    const l = this.level.look.layers.find((x) => x.role === role);
+    return l ? depthForParallax(l.parallax) : fallback;
+  }
+
+  private buildBackground(): void {
+    const { minX, maxX } = this.level.bounds;
+    let seed = 11;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    // kawasan industri: silo, cerobong, tiang listrik + kabel
+    const ind = toon("#18293A");
+    for (let x = 40; x < maxX * 1.6; x += 9 + rnd() * 12) {
+      const z = -14 - rnd() * 18;
+      const kind = rnd();
+      if (kind < 0.4) {
+        const s = new THREE.Mesh(new THREE.CylinderGeometry(2 + rnd() * 2, 2.2 + rnd() * 2, 9 + rnd() * 6, 14), ind);
+        s.position.set(x, s.geometry.parameters.height / 2, z);
+        this.scene.add(s);
+      } else if (kind < 0.65) {
+        const c = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.8, 18 + rnd() * 8, 8), ind);
+        c.position.set(x, c.geometry.parameters.height / 2, z);
+        this.scene.add(c);
+      } else {
+        const b = new THREE.Mesh(new THREE.BoxGeometry(8 + rnd() * 8, 5 + rnd() * 6, 6), ind);
+        b.position.set(x, b.geometry.parameters.height / 2, z);
+        this.scene.add(b);
+      }
+    }
+    const pole = toon("#142433");
+    const wire: number[] = [];
+    let prev: THREE.Vector3 | null = null;
+    for (let x = 48; x < maxX + 10; x += 14) {
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 9, 6), pole);
+      p.position.set(x, 4.5, -11);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.1, 0.1), pole);
+      arm.position.set(x, 8.4, -11);
+      this.scene.add(p, arm);
+      const top = new THREE.Vector3(x, 8.4, -11);
+      if (prev) for (let i = 0; i < 8; i++) {
+        const a = prev.clone().lerp(top, i / 8), b = prev.clone().lerp(top, (i + 1) / 8);
+        a.y -= Math.sin((Math.PI * i) / 8) * 0.9;
+        b.y -= Math.sin((Math.PI * (i + 1)) / 8) * 0.9;
+        wire.push(a.x, a.y, a.z, b.x, b.y, b.z);
+      }
+      prev = top;
+    }
+    const wg = new THREE.BufferGeometry();
+    wg.setAttribute("position", new THREE.Float32BufferAttribute(wire, 3));
+    this.scene.add(new THREE.LineSegments(wg, new THREE.LineBasicMaterial({ color: "#0F1D2A" })));
+  }
+
+  /** Bingkai siluet depan: girder, pipa berbelok, semak — membingkai layar seperti referensi. */
+  private buildForeground(): void {
+    const z = this.layerZ("fg_silhouette", 4);
+    const mat = silhouette(this.level.look.palette.fgSilhouetteHex);
+    const { minX, maxX } = this.level.bounds;
+    let seed = 5;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let x = minX + 6; x < maxX + 10; x += 13 + rnd() * 9) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.5, 14, 0.5), mat);
+      col.position.set(x, 5, z);
+      this.scene.add(col);
+      for (let y = 0.5; y < 9; y += 1.8) { // rangka silang
+        const br = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.12, 0.12), mat);
+        br.position.set(x - 1.1, y + 0.9, z);
+        br.rotation.z = (y / 1.8) % 2 < 1 ? 0.65 : -0.65;
+        if (rnd() < 0.6) this.scene.add(br);
+      }
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(9 + rnd() * 4, 0.4, 0.4), mat);
+      beam.position.set(x + 3, 7.6 + rnd() * 0.6, z);
+      this.scene.add(beam);
+      // pipa horizontal dekat bawah layar dengan siku
+      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 7, 10), mat);
+      pipe.rotation.z = Math.PI / 2;
+      pipe.position.set(x + 4, 0.35, z + 0.5);
+      const elbow = new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.22, 8, 10, Math.PI / 2), mat);
+      elbow.position.set(x + 7.5, 0.95, z + 0.5);
+      this.scene.add(pipe, elbow);
+    }
+    // semak daun lebat di pojok bawah
+    const leaf = new THREE.SphereGeometry(0.5, 7, 5);
+    for (let x = minX; x < maxX + 10; x += 2 + rnd() * 5) {
+      if (rnd() < 0.35) continue;
+      const n = 3 + Math.floor(rnd() * 5);
+      for (let i = 0; i < n; i++) {
+        const l = new THREE.Mesh(leaf, mat);
+        l.scale.set(0.5 + rnd() * 0.6, 0.3 + rnd() * 0.5, 0.2);
+        l.position.set(x + rnd() * 1.6, -0.2 + rnd() * 1.5, z + 0.6 + rnd());
+        l.rotation.z = rnd() * Math.PI;
+        this.scene.add(l);
+      }
+    }
+  }
+
+  private buildRain(): void {
+    const n = RENDER_TUNE.rainDrops;
+    this.rainPos = new Float32Array(n * 6);
+    for (let i = 0; i < n; i++) this.resetDrop(i, 0, 4, true);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(this.rainPos, 3));
+    this.rain = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: "#9DB9CE", transparent: true, opacity: 0.32, fog: false, depthWrite: false }));
+    this.rain.frustumCulled = false;
+    this.scene.add(this.rain);
+  }
+
+  private resetDrop(i: number, cx: number, cy: number, anyY: boolean): void {
+    const p = this.rainPos!;
+    const x = cx - 16 + Math.random() * 34;
+    const y = anyY ? cy - 6 + Math.random() * 18 : cy + 12;
+    const z = -8 + Math.random() * 14;
+    const len = 0.35 + Math.random() * 0.35;
+    p.set([x, y, z, x - RENDER_TUNE.rainSlant * len, y - len, z], i * 6);
+  }
+
+  private buildAlarm(): void {
+    const at = this.level.props.find((p) => p.interactable === "rescueDog");
+    const gate = this.level.props.find((p) => p.interactable === "unlockGate");
+    for (const x of [at ? at.x + 3 : 0, gate ? gate.x - 2 : 0, gate ? gate.x - 12 : 0]) {
+      const l = new THREE.PointLight(C.alarmBlue, 0, 14, 1.4);
+      l.position.set(x, 4.2, 0.8);
+      const b = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), new THREE.MeshBasicMaterial({ color: "#123049" }));
+      b.position.set(x, 4.4, -1.8);
+      this.scene.add(l, b);
+      this.alarmLights.push(l);
+      this.beacons.push(b);
+    }
+  }
+
+  update(dt: number, camX: number, camY: number, time: number, alarm: boolean): void {
+    this.sky.position.x = camX;
+    this.forest.update(camX);
+    this.rays.forEach((r, i) => (r.rotation.z = -0.22 + Math.sin(time * 0.18 + i * 1.7) * 0.03));
+    for (const f of this.mist) {
+      const t = (((f.off + time * f.speed) % MIST_SPAN) + MIST_SPAN) % MIST_SPAN;
+      f.m.position.x = camX + t - MIST_SPAN / 2;
+    }
+    if (this.rain && this.rainPos) {
+      const p = this.rainPos;
+      const vy = RENDER_TUNE.rainSpeed * dt;
+      for (let i = 0; i < p.length / 6; i++) {
+        const o = i * 6;
+        p[o + 1] -= vy; p[o + 4] -= vy;
+        p[o] -= vy * RENDER_TUNE.rainSlant; p[o + 3] -= vy * RENDER_TUNE.rainSlant;
+        if (p[o + 4] < camY - 7 || Math.abs(p[o] - camX) > 18) this.resetDrop(i, camX, camY, p[o + 4] >= camY - 7);
+      }
+      (this.rain.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    }
+    const on = alarm && Math.sin(time * 9) > 0;
+    this.alarmLights.forEach((l, i) => (l.intensity = alarm ? (Math.sin(time * 9 + i) > 0 ? 18 : 2) : 0));
+    for (const b of this.beacons) (b.material as THREE.MeshBasicMaterial).color.set(on ? "#7CC8FF" : "#123049");
+  }
+}

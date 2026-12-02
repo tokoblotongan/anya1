@@ -1,0 +1,1328 @@
+Prompt 1 sudah dikerjakan: 13 berkas berubah atau baru, semuanya di src/levels/ dan src/scenes/. Saya belum menjalankan npm run typecheck dan npm run sim, karena tidak ada lingkungan Node dan three di sini. Hasilnya cuma hasil baca kode.
+
+src/levels/LevelSchema.ts
+
+// Skema TypeScript resmi untuk data level game ANYA (2.5D Stealth-Platformer)
+// Tambahan dari versi kontrak: PropKind "footprints" | "warehouse" | "gate" | "bunker"
+// (dibutuhkan untuk jejak kaki, gudang, gerbang hidrolik, dan terowongan Level 1).
+// Tambahan Prompt 1: LevelSegment.look (bingkai depan, kabut, hujan per segmen).
+
+export type Vec2 = { x: number; y: number };
+
+export type PlayerDimensions = {
+  standH: number;
+  crouchH: number;
+  crawlH: number;
+};
+
+export type FrameKind = "forest" | "pipes" | "industrial" | "bunker";
+export const FRAME_KINDS: readonly FrameKind[] = ["forest", "pipes", "industrial", "bunker"];
+
+/** Tampilan per segmen (opsional): jenis bingkai depan + pengganti kepadatan kabut/hujan. */
+export type SegmentLook = {
+  frame: FrameKind;
+  fogDensity?: number;
+  rainDensity?: number; // 0..1, pengali jumlah tetes bila look.rain aktif
+};
+
+export type LevelSegment = {
+  id: string;
+  name: string;
+  x0: number;
+  x1: number;
+  teaches: string[];
+  look?: SegmentLook;
+};
+
+export type PlatformKind = "ground" | "roof" | "catwalk";
+
+export type LevelPlatform = {
+  id: string;
+  kind: PlatformKind;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  hangableLeftEdge?: boolean;
+};
+
+export type LevelHazard = {
+  id: string;
+  kind: "water";
+  x: number;
+  w: number;
+  depth: number;
+  onEnter: "respawn";
+};
+
+export type PropKind =
+  | "poster_post"
+  | "fence_gap"
+  | "cages"
+  | "barrel"
+  | "sack_pile"
+  | "tower"
+  | "crate"
+  | "truck"
+  | "quarantine_cage"
+  | "drain"
+  | "footprints"
+  | "warehouse"
+  | "gate"
+  | "bunker";
+
+export type InteractableAction = "rescueDog" | "unlockGate";
+
+export type LevelProp = {
+  id: string;
+  kind: PropKind;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  hideSpot?: boolean;
+  pushable?: boolean;
+  crawlUnderClearance?: number;
+  blocksSight?: boolean;
+  interactable?: InteractableAction;
+};
+
+export type LevelSearchlight = {
+  id: string;
+  pivot: Vec2;
+  enabled: boolean;
+  aim: { fromX: number; toX: number; groundY: number };
+  sweepPeriodSec: number;
+  endPauseSec: number;
+  spotRadius: number;
+};
+
+export type LevelSentry = {
+  id: string;
+  enabled: boolean;
+  walkwayY: number;
+  patrol: { xMin: number; xMax: number; speed: number; waitSec: number };
+  vision: { rangeM: number; fovDeg: number; aimDownDeg: number };
+};
+
+export type LevelCheckpoint = { id: string; x: number; y: number };
+
+export type LevelTrigger = {
+  id: string;
+  kind: "gateClose" | "levelEnd";
+  x: number;
+  w: number;
+};
+
+export type LevelRules = {
+  caughtAfterLitSec: number;
+  noiseRadiusM: { run: number; walk: number; sneak: number };
+  respawnFadeSec: number;
+  caughtBy: ("light" | "sentry")[];
+};
+
+export type ParallaxLayer = {
+  id: string;
+  role: "fg_silhouette" | "play" | "bg_haze";
+  parallax: number;
+};
+
+export type XFilesPalette = {
+  fgSilhouetteHex: string;
+  playGroundHex: string;
+  bgFogTopHex: string;
+  bgFogHorizonHex: string;
+  keyLightColdHex: string;
+  rimLightBlueHex: string;
+  playerAccentHex: string;
+  hazardAccentHex: string;
+};
+
+export type LevelLook = {
+  layers: ParallaxLayer[];
+  rain: boolean;
+  fogDensity: number;
+  paletteNote?: string;
+  palette: XFilesPalette;
+  cameraFollow: { lookAheadM: number; viewWidthM: number };
+};
+
+export type LevelData = {
+  id: string;
+  name: string;
+  bounds: { minX: number; maxX: number; killY: number };
+  player: PlayerDimensions;
+  spawn: Vec2;
+  segments: LevelSegment[];
+  platforms: LevelPlatform[];
+  hazards: LevelHazard[];
+  props: LevelProp[];
+  searchlights: LevelSearchlight[];
+  sentries: LevelSentry[];
+  checkpoints: LevelCheckpoint[];
+  triggers: LevelTrigger[];
+  rules: LevelRules;
+  look: LevelLook;
+};
+
+/** Validasi ringan saat memuat JSON: gagal cepat bila data rusak. */
+export function assertLevelData(d: LevelData): LevelData {
+  const need = ["platforms", "props", "searchlights", "sentries", "checkpoints", "triggers"] as const;
+  for (const k of need) {
+    if (!Array.isArray(d[k])) throw new Error(`Level ${d.id}: field "${k}" harus array`);
+  }
+  if (d.checkpoints.length === 0) throw new Error(`Level ${d.id}: minimal 1 checkpoint`);
+  const ids = new Set<string>();
+  for (const p of [...d.platforms, ...d.props]) {
+    if (ids.has(p.id)) throw new Error(`Level ${d.id}: id ganda "${p.id}"`);
+    ids.add(p.id);
+    if (p.w < 0 || p.h < 0) throw new Error(`Level ${d.id}: ukuran negatif pada "${p.id}"`);
+  }
+  if (Array.isArray(d.segments)) {
+    for (const s of d.segments) {
+      const l = s.look;
+      if (!l) continue;
+      if (!FRAME_KINDS.includes(l.frame)) throw new Error(`Level ${d.id}: segmen "${s.id}" look.frame tidak dikenal "${String(l.frame)}"`);
+      if (l.fogDensity !== undefined && !(l.fogDensity >= 0)) throw new Error(`Level ${d.id}: segmen "${s.id}" fogDensity harus >= 0`);
+      if (l.rainDensity !== undefined && !(l.rainDensity >= 0 && l.rainDensity <= 1)) throw new Error(`Level ${d.id}: segmen "${s.id}" rainDensity harus 0..1`);
+    }
+  }
+  return d;
+}
+
+src/levels/lv1_hujan_di_pagar.json
+
+{
+  "id": "lv1",
+  "name": "Hujan di Pagar",
+  "bounds": { "minX": -1.5, "maxX": 184, "killY": -6 },
+  "player": { "standH": 1.36, "crouchH": 0.9, "crawlH": 0.5 },
+  "spawn": { "x": 1.5, "y": 0 },
+  "segments": [
+    { "id": "s1", "name": "Tepi Hutan & Pagar Kawat", "x0": 0, "x1": 30, "teaches": ["walk", "crawl"], "look": { "frame": "forest", "fogDensity": 0.026, "rainDensity": 0.7 } },
+    { "id": "s2", "name": "Parit Drainase & Peti Kosong", "x0": 30, "x1": 60, "teaches": ["run", "jump"], "look": { "frame": "pipes", "fogDensity": 0.027, "rainDensity": 0.8 } },
+    { "id": "s3", "name": "Area Inspeksi Truk", "x0": 60, "x1": 105, "teaches": ["hide", "searchlight", "crawlUnder"], "look": { "frame": "industrial", "fogDensity": 0.025, "rainDensity": 1 } },
+    { "id": "s4", "name": "Gudang Karantina", "x0": 105, "x1": 152, "teaches": ["push", "ledgeClimb", "sentry", "rescueDog"], "look": { "frame": "industrial", "fogDensity": 0.026, "rainDensity": 0.8 } },
+    { "id": "s5", "name": "Kunci & Pintu Terowongan", "x0": 152, "x1": 184, "teaches": ["alarmEscape", "unlockGate"], "look": { "frame": "bunker", "fogDensity": 0.03, "rainDensity": 0.5 } }
+  ],
+  "platforms": [
+    { "id": "g1", "kind": "ground", "x": -6, "y": -3, "w": 47, "h": 3 },
+    { "id": "g2", "kind": "ground", "x": 43.2, "y": -3, "w": 142.8, "h": 3 },
+    { "id": "annex", "kind": "roof", "x": 116, "y": 0, "w": 12, "h": 3.0, "hangableLeftEdge": true },
+    { "id": "cw1", "kind": "catwalk", "x": 130, "y": 3.8, "w": 20, "h": 0.15 }
+  ],
+  "hazards": [
+    { "id": "ditch", "kind": "water", "x": 41, "w": 2.2, "depth": 1.6, "onEnter": "respawn" }
+  ],
+  "props": [
+    { "id": "poster", "kind": "poster_post", "x": 9, "y": 0, "w": 0.3, "h": 3.2 },
+    { "id": "fence1", "kind": "fence_gap", "x": 22, "y": 0, "w": 0.3, "h": 2.6, "crawlUnderClearance": 0.62 },
+    { "id": "prints", "kind": "footprints", "x": 17, "y": 0, "w": 46, "h": 0 },
+    { "id": "cages1", "kind": "cages", "x": 31, "y": 0, "w": 8, "h": 0.8 },
+    { "id": "bar1", "kind": "barrel", "x": 67, "y": 0, "w": 1.4, "h": 1.0, "hideSpot": true, "blocksSight": true },
+    { "id": "sack1", "kind": "sack_pile", "x": 73.5, "y": 0, "w": 1.6, "h": 0.9, "hideSpot": true, "blocksSight": true },
+    { "id": "crates1", "kind": "crate", "x": 78.5, "y": 0, "w": 1.6, "h": 1.3, "hideSpot": true, "blocksSight": true },
+    { "id": "truck1", "kind": "truck", "x": 82, "y": 0, "w": 9, "h": 3.2, "crawlUnderClearance": 0.75, "blocksSight": true },
+    { "id": "crates2", "kind": "crate", "x": 94, "y": 0, "w": 1.5, "h": 1.2, "hideSpot": true, "blocksSight": true },
+    { "id": "tower1", "kind": "tower", "x": 97, "y": 0, "w": 2, "h": 8.5 },
+    { "id": "crate1", "kind": "crate", "x": 106, "y": 0, "w": 1.2, "h": 1.1, "pushable": true },
+    { "id": "wh1", "kind": "warehouse", "x": 128, "y": 0, "w": 24, "h": 6.5 },
+    { "id": "sack2", "kind": "sack_pile", "x": 134, "y": 0, "w": 1.5, "h": 0.9, "hideSpot": true, "blocksSight": true },
+    { "id": "bar2", "kind": "barrel", "x": 139.5, "y": 0, "w": 1.3, "h": 1.0, "hideSpot": true, "blocksSight": true },
+    { "id": "crates3", "kind": "crate", "x": 143.2, "y": 0, "w": 1.4, "h": 1.1, "hideSpot": true, "blocksSight": true },
+    { "id": "cage1", "kind": "quarantine_cage", "x": 146.2, "y": 0, "w": 1.3, "h": 1.0, "interactable": "rescueDog" },
+    { "id": "bar3", "kind": "barrel", "x": 157, "y": 0, "w": 1.3, "h": 1.0, "hideSpot": true, "blocksSight": true },
+    { "id": "drain1", "kind": "drain", "x": 162, "y": 0, "w": 1.6, "h": 1.1, "hideSpot": true, "blocksSight": true },
+    { "id": "gate1", "kind": "gate", "x": 171.6, "y": 0, "w": 0.5, "h": 3.0, "interactable": "unlockGate" },
+    { "id": "bunker1", "kind": "bunker", "x": 171, "y": 0, "w": 15, "h": 3.4 }
+  ],
+  "searchlights": [
+    {
+      "id": "sl_tower", "pivot": { "x": 98, "y": 9 }, "enabled": true,
+      "aim": { "fromX": 63, "toX": 101, "groundY": 0 },
+      "sweepPeriodSec": 16, "endPauseSec": 1.5, "spotRadius": 2.2
+    },
+    {
+      "id": "sl_alarm", "pivot": { "x": 165, "y": 7.5 }, "enabled": false,
+      "aim": { "fromX": 153, "toX": 168, "groundY": 0 },
+      "sweepPeriodSec": 6, "endPauseSec": 0.4, "spotRadius": 2.0
+    }
+  ],
+  "sentries": [
+    {
+      "id": "guard1", "enabled": true, "walkwayY": 3.95,
+      "patrol": { "xMin": 131, "xMax": 149, "speed": 1.1, "waitSec": 1.8 },
+      "vision": { "rangeM": 7, "fovDeg": 44, "aimDownDeg": 52 }
+    }
+  ],
+  "checkpoints": [
+    { "id": "cp0", "x": 1.5, "y": 0 },
+    { "id": "cp1", "x": 46, "y": 0 },
+    { "id": "cp2", "x": 104, "y": 0 },
+    { "id": "cp3", "x": 125, "y": 3.0 },
+    { "id": "cp4", "x": 149, "y": 0 }
+  ],
+  "triggers": [
+    { "id": "t_gate", "kind": "gateClose", "x": 174, "w": 1 },
+    { "id": "t_end", "kind": "levelEnd", "x": 181, "w": 3 }
+  ],
+  "rules": {
+    "caughtAfterLitSec": 0.4,
+    "noiseRadiusM": { "run": 6, "walk": 2.5, "sneak": 0.8 },
+    "respawnFadeSec": 1.2,
+    "caughtBy": ["light", "sentry"]
+  },
+  "look": {
+    "layers": [
+      { "id": "fg", "role": "fg_silhouette", "parallax": 1.25 },
+      { "id": "play", "role": "play", "parallax": 1.0 },
+      { "id": "bg", "role": "bg_haze", "parallax": 0.4 }
+    ],
+    "rain": false,
+    "fogDensity": 0.026,
+    "paletteNote": "Biru malam The X-Files; aksen hangat hanya jaket Anya, lampu truk, bulu anjing.",
+    "palette": {
+      "fgSilhouetteHex": "#040910",
+      "playGroundHex": "#0E1A26",
+      "bgFogTopHex": "#233B52",
+      "bgFogHorizonHex": "#5E819D",
+      "keyLightColdHex": "#CBEAF8",
+      "rimLightBlueHex": "#7FB4E0",
+      "playerAccentHex": "#8C3632",
+      "hazardAccentHex": "#B82925"
+    },
+    "cameraFollow": { "lookAheadM": 2.2, "viewWidthM": 15 }
+  }
+}
+
+src/levels/levelConfig.ts
+
+// Pusat konstanta TUNE (nilai yang belum diukur di perangkat nyata).
+// Hitbox pemain SELALU dari sini + LevelData.player, tidak pernah dari mesh/tulang anya.glb.
+import type { FrameKind } from "./LevelSchema";
+
+/** Penanda nilai yang masih perlu di-tune saat playtest. */
+const TUNE = <T>(v: T): T => v;
+
+export const PLAYER_TUNE = {
+  width: TUNE(0.44),
+  walkSpeed: TUNE(2.4),
+  runSpeed: TUNE(4.6),
+  crouchSpeed: TUNE(1.3),
+  crawlSpeed: TUNE(1.1),
+  pushSpeed: TUNE(1.15),
+  groundAccel: TUNE(22),
+  airAccel: TUNE(9),
+  gravity: TUNE(24),
+  jumpVelocity: TUNE(8.0), // tinggi lompat ≈ v²/2g ≈ 1.33 m
+  coyoteSec: TUNE(0.1),
+  jumpBufferSec: TUNE(0.12),
+  maxFallSpeed: TUNE(18),
+  ledgeReachAboveHead: TUNE(0.18), // seberapa tinggi tangan bisa meraih tepi
+  climbSec: TUNE(0.55),
+  interactRange: TUNE(1.3),
+  rescueSec: TUNE(1.2),
+  unlockSec: TUNE(1.0),
+};
+
+export const CRATE_TUNE = {
+  massFactor: TUNE(1.0), // pengali kecepatan dorong (1 = pushSpeed)
+};
+
+export const DOG_TUNE = {
+  followGap: TUNE(1.0),
+  maxSpeed: TUNE(5.2),
+  teleportIfFarM: TUNE(7),
+};
+
+export const DETECT_TUNE = {
+  litDecayRate: TUNE(2.0), // pengurangan meter "terlihat" per detik saat aman
+  sentryEyeHeight: TUNE(1.6),
+  sentryAlertWaitSec: TUNE(1.2),
+  gateOpenSec: TUNE(1.3),
+  gateCloseSec: TUNE(0.45),
+};
+
+export const CAMERA_TUNE = {
+  distance: TUNE(20),
+  heightAbovePlayer: TUNE(2.1),
+  lookAtAbovePlayer: TUNE(1.1),
+  followLerp: TUNE(3.2),
+  maxViewHeightM: TUNE(10.5), // batas tinggi pandang di layar portrait
+};
+
+export const RENDER_TUNE = {
+  maxPixelRatio: TUNE(1.75),
+  rainDrops: TUNE(1500),
+  rainSpeed: TUNE(17),
+  rainSlant: TUNE(0.22),
+  shadowMap: false,
+  groundDepthM: TUNE(140), // lantai membentang ke belakang; kabut menelan batas horison
+};
+
+/** L0: bingkai depan. u = koordinat layar (-1 kiri, 0 tengah, +1 kanan). */
+export const FRAME_TUNE = {
+  blendM: TUNE(6), // lebar campuran antar segmen di sekitar x pemain (m)
+  fadeMin: TUNE(0.25), // alpha minimum di tengah layar / di depan Anya
+  edgeFrom: TUNE(0.45), // |u| tempat siluet mulai pulih dari fadeMin
+  edgeTo: TUNE(0.62), // |u| tempat siluet penuh (tepi ±20% layar)
+  anyaClearU: TUNE(0.1), // jarak layar dari Anya yang masih memakai fadeMin
+  anyaFullU: TUNE(0.38), // jarak layar dari Anya yang sudah alpha penuh
+  zNear: TUNE(4), // cadangan bila JSON tak punya layer fg_silhouette
+  zSpan: TUNE(1.8), // variasi kedalaman potongan bingkai (L0 = zNear … zNear+zSpan)
+  tintFog: TUNE(0.08), // campuran siluet ke warna kabut (biru tipis)
+  cornerU: TUNE(0.93), // posisi layar semak sudut
+  spacingM: TUNE<Record<FrameKind, [number, number]>>({
+    forest: [8, 12],
+    pipes: [8, 12],
+    industrial: [9, 13],
+    bunker: [9, 13],
+  }),
+};
+
+/** L1/L3/L5 + kabut antar lapisan. */
+export const DEPTH_TUNE = {
+  grassMinH: TUNE(0.18),
+  grassMaxH: TUNE(0.45), // ilalang depan-main ≤ 0,5 m
+  grassSpacing: TUNE(0.75),
+  grassNearAlpha: TUNE(0.2), // alpha ilalang tepat di depan Anya
+  grassClearM: TUNE(0.9),
+  grassFullM: TUNE(2.4),
+  fogMixL1: TUNE(0.1),
+  fogMixL3: TUNE(0.2),
+  fogMixL5: TUNE(0.4),
+  mistZ: TUNE([-0.9, -2.4, -6, -12, -22, -34]), // sheet kabut di antara lapisan
+};
+
+type ForestLayerTune = {
+  p: number; hex: string; trunks: number; widthM: [number, number];
+  branches: number; grass: number; seed: number; blur: number; fogMix: number;
+};
+
+/** Hutan 5 lapis: batang ramping 0,3–0,8 m (lebar DUNIA), makin jauh makin pucat dan buram. */
+export const FOREST_TUNE = {
+  tiltChance: TUNE(0.25), // peluang batang miring kuat
+  layers: TUNE<ForestLayerTune[]>([
+    { p: 0.85, hex: "#08121C", trunks: 15, widthM: [0.45, 0.8], branches: 3, grass: 22, seed: 3, blur: 1, fogMix: 0 },
+    { p: 0.7, hex: "#0D1B28", trunks: 20, widthM: [0.4, 0.75], branches: 3, grass: 26, seed: 7, blur: 1, fogMix: 0.08 },
+    { p: 0.55, hex: "#14263A", trunks: 26, widthM: [0.35, 0.7], branches: 2, grass: 18, seed: 11, blur: 1.4, fogMix: 0.2 },
+    { p: 0.42, hex: "#1E3448", trunks: 34, widthM: [0.3, 0.6], branches: 2, grass: 8, seed: 19, blur: 2, fogMix: 0.34 },
+    { p: 0.32, hex: "#2A4358", trunks: 44, widthM: [0.3, 0.55], branches: 1, grass: 0, seed: 23, blur: 2.6, fogMix: 0.5 },
+  ]),
+};
+
+/** Palet biru malam X-Files (fallback; sumber utama = LevelData.look.palette). */
+export const XFILES_PALETTE = {
+  fgSilhouetteHex: "#040910",
+  playGroundHex: "#0E1A26",
+  bgFogTopHex: "#233B52",
+  bgFogHorizonHex: "#5E819D",
+  keyLightColdHex: "#CBEAF8",
+  rimLightBlueHex: "#7FB4E0",
+  playerAccentHex: "#8C3632",
+  hazardAccentHex: "#B82925",
+} as const;
+
+/** Warna properti tambahan yang tidak ada di palet utama. */
+export const PROP_COLORS = {
+  skin: "#D9B39A",
+  hair: "#2A1D17",
+  pants: "#151A22",
+  boots: "#8A96A0",
+  dogWhite: "#E8EEF2",
+  dogPatch: "#3B2A20",
+  wood: "#2B2A26",
+  metal: "#24323F",
+  concrete: "#1A2836",
+  mud: "#141C22",
+  paper: "#C9D2D6",
+  fluorescent: "#9FE8FF",
+  alarmBlue: "#3AA0FF",
+} as const;
+
+src/scenes/SegmentLook.ts
+
+// Data look per segmen: bobot campuran (±blendM dari x pemain) dan info pandang kamera.
+import * as THREE from "three";
+import type { FrameKind, LevelData } from "../levels/LevelSchema";
+import { FRAME_TUNE } from "../levels/levelConfig";
+
+export type ViewInfo = {
+  camX: number; // posisi x kamera sebenarnya (sudah di-clamp)
+  camY: number; // posisi y kamera
+  playerX: number;
+  tanHalfW: number; // tan(fov/2) × aspect
+  time: number;
+  bottomSlope: number; // dy per meter jarak untuk tepi bawah layar (negatif)
+};
+
+export const defaultView = (camX: number, camY: number, time: number): ViewInfo => ({
+  camX, camY, playerX: camX, tanHalfW: 0.21 * (16 / 9), time, bottomSlope: -0.286,
+});
+
+export const segFrame = (level: LevelData, i: number): FrameKind =>
+  level.segments[i]?.look?.frame ?? (i === 0 ? "forest" : "industrial");
+
+/** Bobot tiap segmen untuk x pemain: 1 di dalam, turun mulus ±blendM di batas; jumlah ≈ 1. */
+export function segmentWeights(level: LevelData, x: number, out: number[] = []): number[] {
+  const segs = level.segments;
+  const B = FRAME_TUNE.blendM, last = segs.length - 1, ss = THREE.MathUtils.smoothstep;
+  out.length = segs.length;
+  for (let i = 0; i <= last; i++) {
+    const s = segs[i]!;
+    const lo = i === 0 ? 1 : ss(x, s.x0 - B, s.x0 + B);
+    const hi = i === last ? 1 : 1 - ss(x, s.x1 - B, s.x1 + B);
+    out[i] = lo * hi;
+  }
+  return out;
+}
+
+/** Kepadatan kabut dan hujan hasil campuran dari bobot segmen. */
+export function blendedLook(level: LevelData, w: number[]): { fog: number; rain: number } {
+  let sum = 0, fog = 0, rain = 0;
+  level.segments.forEach((s, i) => {
+    const k = w[i] ?? 0;
+    sum += k;
+    fog += k * (s.look?.fogDensity ?? level.look.fogDensity);
+    rain += k * (s.look?.rainDensity ?? 1);
+  });
+  if (sum < 1e-4) return { fog: level.look.fogDensity, rain: 1 };
+  return { fog: fog / sum, rain: rain / sum };
+}
+
+src/scenes/InstPool.ts
+
+// Kolam InstancedMesh: satu draw call per bentuk, dengan alpha per-instance untuk memudarkan siluet.
+import * as THREE from "three";
+
+const P = new THREE.Vector3(), Q = new THREE.Quaternion(), S = new THREE.Vector3();
+const E = new THREE.Euler(), M = new THREE.Matrix4();
+
+/** Matriks sementara (dipakai ulang; InstPool.add menyalinnya). Rotasi dalam radian. */
+export function xf(
+  px: number, py: number, pz: number, rz = 0, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0,
+): THREE.Matrix4 {
+  E.set(rx, ry, rz);
+  return M.compose(P.set(px, py, pz), Q.setFromEuler(E), S.set(sx, sy, sz));
+}
+
+/** Material siluet polos dengan alpha per-instance (atribut aAlpha). */
+export function fadeMaterial(hex: string, fog = false): THREE.MeshBasicMaterial {
+  const m = new THREE.MeshBasicMaterial({ color: hex, fog, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = "attribute float aAlpha;\nvarying float vAlpha;\n" +
+      sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nvAlpha = aAlpha;");
+    sh.fragmentShader = "varying float vAlpha;\n" +
+      sh.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.a *= vAlpha;");
+  };
+  m.customProgramCacheKey = () => "anyaFad
+
+lanjutkan yang terpotong
+
+Berikut kelanjutannya. DepthFar.ts saya kirim ulang utuh karena sebelumnya terpotong di tengah.
+
+src/scenes/DepthFar.ts
+
+// L5 (siluet industri jauh, z −14…−35, hanya segmen non-hutan) dan L6 (langit gradien + cahaya pucat).
+import * as THREE from "three";
+import type { LevelData } from "../levels/LevelSchema";
+import { DEPTH_TUNE as T } from "../levels/levelConfig";
+import { rng } from "./FoliageGeo";
+import { InstPool, xf } from "./InstPool";
+import { segFrame } from "./SegmentLook";
+import { radialTexture } from "./ToonKit";
+
+const BASE = "#18293A";
+
+export class DepthFar {
+  private sky: THREE.Mesh;
+  private glow: THREE.Mesh;
+
+  constructor(scene: THREE.Scene, private level: LevelData, fog: THREE.Color, top: THREE.Color) {
+    this.sky = new THREE.Mesh(
+      new THREE.PlaneGeometry(900, 160),
+      new THREE.ShaderMaterial({
+        uniforms: { uTop: { value: top }, uHor: { value: fog } },
+        vertexShader: "varying float vY; void main(){ vY = position.y; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0);} ",
+        fragmentShader: "uniform vec3 uTop; uniform vec3 uHor; varying float vY; void main(){ float t = smoothstep(-10.0, 45.0, vY); gl_FragColor = vec4(mix(uHor, uTop, t), 1.0);} ",
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    this.sky.position.set(90, 20, -90);
+    scene.add(this.sky);
+    this.glow = new THREE.Mesh(
+      new THREE.PlaneGeometry(170, 70),
+      new THREE.MeshBasicMaterial({ map: radialTexture("rgba(125,170,200,0.5)"), transparent: true, opacity: 0.6, depthWrite: false, fog: false }),
+    );
+    this.glow.position.set(0, 11, -52);
+    this.glow.frustumCulled = false;
+    scene.add(this.glow);
+    this.buildIndustry(scene, fog);
+  }
+
+  private buildIndustry(scene: THREE.Scene, fog: THREE.Color): void {
+    const lv = this.level, r = rng(11);
+    const first = lv.segments.findIndex((_, i) => segFrame(lv, i) !== "forest");
+    const x0 = (first < 0 ? 0 : lv.segments[first]!.x0) - 6, x1 = lv.bounds.maxX + 24;
+    const mat = new THREE.MeshBasicMaterial({ color: "#ffffff" });
+    const box = new InstPool(new THREE.BoxGeometry(1, 1, 1), mat, 420);
+    const cyl = new InstPool(new THREE.CylinderGeometry(1, 1, 1, 14), mat, 60);
+    const cone = new InstPool(new THREE.CylinderGeometry(0.08, 1, 1, 14), mat, 60);
+    const taper = new InstPool(new THREE.CylinderGeometry(0.62, 1, 1, 10), mat, 40);
+    const col = (z: number) => new THREE.Color(BASE).lerp(fog, Math.min(0.85, T.fogMixL5 + 0.35 * ((-z - 14) / 21)));
+    const bar = (ax: number, ay: number, bx: number, by: number, z: number, th: number, c: THREE.Color) =>
+      box.add(xf((ax + bx) / 2, (ay + by) / 2, z, Math.atan2(by - ay, bx - ax), Math.hypot(bx - ax, by - ay), th, th), c);
+
+    for (let x = x0; x < x1; x += 8 + r() * 12) {
+      const z = -14 - r() * 21, c = col(z), k = r();
+      if (k < 0.3) { // silo + tutup kerucut
+        const rr = 2 + r() * 2, h = 9 + r() * 6;
+        cyl.add(xf(x, h / 2, z, 0, rr, h, rr), c);
+        cone.add(xf(x, h + 0.9, z, 0, rr * 1.02, 1.8, rr * 1.02), c);
+      } else if (k < 0.5) { // cerobong
+        const h = 18 + r() * 8;
+        taper.add(xf(x, h / 2, z, 0, 0.8, h, 0.8), c);
+      } else if (k < 0.8) { // bangunan + ventilasi atap
+        const w = 8 + r() * 8, h = 5 + r() * 6;
+        box.add(xf(x, h / 2, z, 0, w, h, 6), c);
+        box.add(xf(x + (r() - 0.5) * w * 0.5, h + 0.5, z, 0, 1.6, 1, 2), c);
+      } else { // menara kisi: dua kaki miring ke dalam, ikatan silang tiap tingkat
+        const H = 20 + r() * 8, w0 = 2.2, w1 = 0.5, n = 5;
+        const wy = (y: number) => w0 + (w1 - w0) * (y / H);
+        bar(x - w0, 0, x - w1, H, z, 0.25, c);
+        bar(x + w0, 0, x + w1, H, z, 0.25, c);
+        for (let i = 0; i < n; i++) {
+          const ya = (H * i) / n, yb = (H * (i + 1)) / n;
+          bar(x - wy(ya), ya, x + wy(ya), ya, z, 0.14, c);
+          bar(x - wy(ya), ya, x + wy(yb), yb, z, 0.12, c);
+          bar(x + wy(ya), ya, x - wy(yb), yb, z, 0.12, c);
+        }
+        box.add(xf(x, H + 0.3, z, 0, 2 * w1 + 1, 0.6, 1.4), c);
+      }
+    }
+    // tiang listrik + kabel melengkung (z −14,5 = tepi depan L5)
+    const pz = -14.5, pc = col(pz), wire: number[] = [];
+    let prev: THREE.Vector3 | null = null;
+    for (let x = x0 + 8; x < x1; x += 14) {
+      box.add(xf(x, 4.5, pz, 0, 0.18, 9, 0.18), pc);
+      box.add(xf(x, 8.4, pz, 0, 1.6, 0.1, 0.1), pc);
+      const t = new THREE.Vector3(x, 8.4, pz);
+      if (prev) {
+        for (let i = 0; i < 8; i++) {
+          const a = prev.clone().lerp(t, i / 8), b = prev.clone().lerp(t, (i + 1) / 8);
+          a.y -= Math.sin((Math.PI * i) / 8) * 0.9;
+          b.y -= Math.sin((Math.PI * (i + 1)) / 8) * 0.9;
+          wire.push(a.x, a.y, a.z, b.x, b.y, b.z);
+        }
+      }
+      prev = t;
+    }
+    for (const p of [box, cyl, cone, taper]) { p.finish(); scene.add(p.mesh); }
+    const wg = new THREE.BufferGeometry();
+    wg.setAttribute("position", new THREE.Float32BufferAttribute(wire, 3));
+    scene.add(new THREE.LineSegments(wg, new THREE.LineBasicMaterial({ color: pc })));
+  }
+
+  update(camX: number): void {
+    this.sky.position.x = camX;
+    this.glow.position.x = camX;
+  }
+}
+
+src/scenes/DepthStack.ts
+
+// Tumpukan kedalaman lingkungan, dari depan ke belakang:
+// L0 bingkai depan | L1 depan-main | L2 bidang main (z=0, tidak diubah) | L3 belakang-main
+// L4 hutan 5 lapis | L5 siluet industri jauh | L6 langit + cahaya pucat, plus sheet kabut di antaranya.
+import * as THREE from "three";
+import type { LevelData } from "../levels/LevelSchema";
+import { CAMERA_TUNE, DEPTH_TUNE as T, FRAME_TUNE as F } from "../levels/levelConfig";
+import { DepthFar } from "./DepthFar";
+import { DepthNear } from "./DepthNear";
+import { rng } from "./FoliageGeo";
+import { ForegroundFrames } from "./ForegroundFrames";
+import { ForestLayers } from "./ForestLayers";
+import type { ViewInfo } from "./SegmentLook";
+import { radialTexture } from "./ToonKit";
+
+const D = CAMERA_TUNE.distance;
+const par = (z: number) => D / (D - z); // faktor paralaks kamera perspektif untuk kedalaman z
+const L = (id: string, name: string, zNear: number, zFar: number) =>
+  ({ id, name, zNear, zFar, parallaxNear: par(zNear), parallaxFar: par(zFar) });
+
+/** Daftar layer eksplisit (z dalam meter; paralaks turunan dari jarak kamera). */
+export const DEPTH_LAYERS = [
+  L("L0", "bingkai depan", 4, 6),
+  L("L1", "depan-main", 0.5, 2),
+  L("L2", "bidang main", 0, 0),
+  L("L3", "belakang-main", -1, -6),
+  L("L4", "hutan 5 lapis", -3.5, -42.5),
+  L("L5", "siluet industri jauh", -14, -35),
+  L("L6", "langit + cahaya pucat", -52, -90),
+];
+
+const MIST_SPAN = 70;
+
+export class DepthStack {
+  private frames: ForegroundFrames;
+  private forest: ForestLayers;
+  private far: DepthFar;
+  private near: DepthNear;
+  private mist: { m: THREE.Mesh; off: number; speed: number }[] = [];
+
+  constructor(scene: THREE.Scene, level: LevelData, fog: THREE.Color, top: THREE.Color) {
+    this.far = new DepthFar(scene, level, fog, top);
+    this.forest = new ForestLayers(scene, fog);
+    this.near = new DepthNear(scene, level, fog);
+    const pal = level.look.palette;
+    const fg = new THREE.Color(pal.fgSilhouetteHex).lerp(new THREE.Color(pal.bgFogHorizonHex), F.tintFog);
+    const fgLayer = level.look.layers.find((l) => l.role === "fg_silhouette");
+    const zBase = fgLayer ? D * (1 - 1 / fgLayer.parallax) : F.zNear;
+    this.frames = new ForegroundFrames(scene, level, "#" + fg.getHexString(), zBase);
+    this.buildMist(scene, level.look.rain);
+  }
+
+  /** Sheet kabut tipis di antara layer + satu pita kabut rendah di garis tanah jauh. */
+  private buildMist(scene: THREE.Scene, rain: boolean): void {
+    const tex = radialTexture("rgba(150,185,212,0.55)", "rgba(150,185,212,0)");
+    const r = rng(23);
+    const add = (z: number, w: number, h: number, y: number, opacity: number, speed: number) => {
+      const m = new THREE.Mesh(
+        new THREE.PlaneGeometry(w, h),
+        new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity, depthWrite: false, fog: false }),
+      );
+      m.position.set(0, y, z);
+      m.frustumCulled = false;
+      scene.add(m);
+      this.mist.push({ m, off: r() * MIST_SPAN, speed });
+    };
+    T.mistZ.forEach((z, i) => {
+      const s = (D - z) / D; // lebar mengikuti perspektif agar tetap menutup layar
+      add(z, (22 + r() * 12) * s, (3.2 + r() * 3) * s, 0.5 + r() * 2.8, (rain ? 0.08 : 0.12) + 0.012 * i + r() * 0.08, 0.25 + r() * 0.5);
+    });
+    add(-17, 120, 3, 0.9, 0.2, 0.12);
+  }
+
+  update(v: ViewInfo, w: number[]): void {
+    this.far.update(v.camX);
+    this.forest.update(v.camX);
+    this.near.update(v.playerX);
+    this.frames.update(v, w);
+    for (const f of this.mist) {
+      const t = (((f.off + v.time * f.speed) % MIST_SPAN) + MIST_SPAN) % MIST_SPAN;
+      f.m.position.x = v.camX + t - MIST_SPAN / 2;
+    }
+  }
+}
+
+src/scenes/ForestPaint.ts
+
+// Pelukis tekstur hutan 2D berlapis: kanvas murni (tanpa three) → bisa diuji tanpa WebGL.
+// Satu lapis = deretan batang ramping + dahan mati + akar + rumput, putih di atas transparan;
+// warna diberi oleh material. Lapis jauh diburamkan secara prosedural (tanpa ctx.filter, aman di Safari).
+import { FOREST_TUNE } from "../levels/levelConfig";
+
+export type LayerSpec = {
+  p: number; // faktor paralaks (1 = sebidang dengan Anya, makin kecil makin jauh)
+  hex: string;
+  tileM: number; // lebar satu ubin (meter tampak); rasionya sama dengan kanvas
+  trunks: number;
+  wPx: [number, number]; // tebal batang di dasar (piksel kanvas), turunan dari wM
+  wM: [number, number]; // tebal batang di dasar (meter DUNIA)
+  branches: number;
+  grass: number;
+  seed: number;
+  blur: number; // faktor turun-skala untuk blur (1 = tajam)
+  fogMix: number; // 0..1 campuran warna ke warna kabut
+};
+
+export const CW = 1024;
+export const CH = 576;
+export const VIEW_H = 15.4; // tinggi bidang hutan (meter tampak)
+export const PX_PER_M = CH / VIEW_H; // ≈ 37,4 piksel per meter tampak
+export const TILE_M = (VIEW_H * CW) / CH; // ≈ 27,4 m: rasio ubin = rasio kanvas 1024:576 (tak ada peregangan)
+
+/** Dari depan (gelap, tajam) ke belakang (pucat, buram). Angka ada di FOREST_TUNE. */
+export const SPECS: LayerSpec[] = FOREST_TUNE.layers.map((t) => ({
+  p: t.p, hex: t.hex, tileM: TILE_M, trunks: t.trunks, wM: t.widthM,
+  wPx: [t.widthM[0] * PX_PER_M * t.p, t.widthM[1] * PX_PER_M * t.p] as [number, number],
+  branches: t.branches, grass: t.grass, seed: t.seed, blur: t.blur, fogMix: t.fogMix,
+}));
+
+type Ctx = CanvasRenderingContext2D;
+const mk = (s0: number) => {
+  let s = (Math.floor(s0) % 2147483646) + 1;
+  return () => (s = (s * 16807) % 2147483647) / 2147483647;
+};
+const newCanvas = (w: number, h: number): HTMLCanvasElement => {
+  const k = document.createElement("canvas");
+  k.width = w;
+  k.height = h;
+  return k;
+};
+
+export function paintLayer(spec: LayerSpec, c: HTMLCanvasElement = document.createElement("canvas")): HTMLCanvasElement {
+  c.width = CW;
+  c.height = CH;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#fff";
+  g.strokeStyle = "#fff";
+  g.lineCap = "round";
+  g.lineJoin = "round";
+  const top = mk(spec.seed * 7919);
+  const sc = 0.5 + 0.5 * spec.p; // dahan lebih pendek di lapis jauh
+  const wrap = (fn: (dx: number) => void) => { fn(-CW); fn(0); fn(CW); }; // ubin menyambung mulus
+  for (let i = 0; i < spec.trunks; i++) {
+    const es = top() * 1e9;
+    const x0 = ((i + 0.5 + (top() - 0.5) * 0.7) / spec.trunks) * CW;
+    const wb = spec.wPx[0] + top() * (spec.wPx[1] - spec.wPx[0]);
+    const tilt = top() < FOREST_TUNE.tiltChance ? 170 : 36; // sebagian batang miring kuat
+    wrap((dx) => trunk(g, mk(es), x0 + dx, wb, spec.branches, sc, tilt));
+  }
+  for (let i = 0; i < spec.grass; i++) {
+    const es = top() * 1e9;
+    const x = top() * CW;
+    wrap((dx) => clump(g, mk(es), x + dx));
+  }
+  if (spec.blur > 1.05) blurTile(c, spec.blur);
+  return c;
+}
+
+/** Blur tanpa ctx.filter: ubin diulang 3× agar tepinya menyambung, turun-skala lalu naik-skala, ambil bagian tengah. */
+function blurTile(c: HTMLCanvasElement, f: number): void {
+  const wide = newCanvas(CW * 3, CH);
+  const wg = wide.getContext("2d")!;
+  for (let i = 0; i < 3; i++) wg.drawImage(c, i * CW, 0);
+  const small = newCanvas(Math.max(8, Math.round((CW * 3) / f)), Math.max(8, Math.round(CH / f)));
+  const sg = small.getContext("2d")!;
+  sg.imageSmoothingEnabled = true;
+  sg.imageSmoothingQuality = "high";
+  sg.drawImage(wide, 0, 0, small.width, small.height);
+  wg.clearRect(0, 0, wide.width, wide.height);
+  wg.imageSmoothingEnabled = true;
+  wg.imageSmoothingQuality = "high";
+  wg.drawImage(small, 0, 0, wide.width, wide.height);
+  const g = c.getContext("2d")!;
+  g.clearRect(0, 0, CW, CH);
+  g.drawImage(wide, CW, 0, CW, CH, 0, 0, CW, CH);
+}
+
+function trunk(g: Ctx, r: () => number, x0: number, wb: number, nb: number, sc: number, tilt: number): void {
+  const segs = 9, lean = (r() - 0.5) * tilt, ph = r() * 6;
+  const L: number[][] = [], R: number[][] = [], pts: number[][] = [];
+  for (let k = 0; k <= segs; k++) {
+    const t = k / segs;
+    const y = CH + 4 - t * (CH + 30);
+    const cx = x0 + lean * t + Math.sin(t * 5 + ph) * 3;
+    const w = wb * (1 - 0.5 * t) * (1 + (r() - 0.5) * 0.08);
+    L.push([cx - w / 2, y]);
+    R.push([cx + w / 2, y]);
+    pts.push([cx, y, w]);
+  }
+  g.beginPath();
+  g.moveTo(L[0]![0]!, L[0]![1]!);
+  for (const p of L) g.lineTo(p[0]!, p[1]!);
+  for (let k = R.length - 1; k >= 0; k--) g.lineTo(R[k]![0]!, R[k]![1]!);
+  g.closePath();
+  g.fill();
+  roots(g, r, x0, wb);
+  for (let b = 0; b < nb + 1; b++) { // dahan mati, jelas dan bersiku
+    const idx = Math.min(segs, Math.round((0.16 + r() * 0.5) * segs));
+    const [bx, by, bw] = pts[idx]!;
+    const side = r() < 0.5 ? -1 : 1;
+    branch(g, r, bx!, by!, side * (0.45 + r() * 0.8), (90 + r() * 170 + wb) * sc, Math.max(2.2, bw! * 0.32), 2);
+  }
+}
+
+/** Akar penopang: lengkung dari batang ke tanah, menyebar ke dua sisi. */
+function roots(g: Ctx, r: () => number, x0: number, wb: number): void {
+  const n = 3 + Math.floor(r() * 3);
+  for (let i = 0; i < n; i++) {
+    const side = i % 2 ? 1 : -1, len = wb * (1.2 + r() * 1.8), h = 8 + r() * 18;
+    g.lineWidth = Math.max(2, wb * 0.28);
+    g.beginPath();
+    g.moveTo(x0 + side * wb * 0.15, CH - h * 1.2);
+    g.quadraticCurveTo(x0 + side * len * 0.35, CH - h * 0.4, x0 + side * len, CH + 3);
+    g.stroke();
+  }
+}
+
+function branch(g: Ctx, r: () => number, x: number, y: number, ang: number, len: number, w: number, depth: number): void {
+  const n = 5;
+  let px = x, py = y, a = ang;
+  for (let k = 0; k < n; k++) {
+    const nx = px + (Math.sin(a) * len) / n;
+    const ny = py - (Math.cos(a) * len) / n;
+    g.lineWidth = Math.max(1.5, w * (1 - k / n));
+    g.beginPath();
+    g.moveTo(px, py);
+    g.lineTo(nx, ny);
+    g.stroke();
+    if (depth > 0 && (k === 1 || k === 3)) branch(g, r, nx, ny, a + (r() - 0.5) * 1.8, len * 0.45, w * 0.5, depth - 1);
+    px = nx; py = ny; a += (r() - 0.5) * 0.6; // tekukan lebih tajam = ranting mati
+  }
+}
+
+function clump(g: Ctx, r: () => number, x: number): void {
+  const n = 4 + Math.floor(r() * 5);
+  for (let i = 0; i < n; i++) {
+    const h = 14 + r() * 32, bend = (r() - 0.5) * 26, xb = x + (r() - 0.5) * 40;
+    g.beginPath();
+    g.moveTo(xb - 2, CH + 2);
+    g.quadraticCurveTo(xb + bend * 0.5, CH - h * 0.6, xb + bend, CH - h);
+    g.quadraticCurveTo(xb + bend * 0.5 + 2, CH - h * 0.5, xb + 3, CH + 2);
+    g.fill();
+  }
+  if (r() < 0.5) {
+    g.beginPath();
+    g.ellipse(x, CH + 2, 22 + r() * 40, 8 + r() * 14, 0, 0, Math.PI * 2);
+    g.fill();
+  }
+}
+
+src/scenes/ForestLayers.ts
+
+// Hutan 2D berlapis (L4): tiap lapis = satu bidang bertekstur kanvas yang "terpaku" di dunia.
+// Bidang mengikuti kamera dan teksturnya digeser, jadi paralaks muncul alami dari perspektif.
+// Rasio ubin = rasio kanvas (1024:576), jadi lapis terjauh tidak meregang.
+import * as THREE from "three";
+import { CAMERA_TUNE } from "../levels/levelConfig";
+import { SPECS, VIEW_H, paintLayer } from "./ForestPaint";
+
+const VIEW_W = 30; // lebar bidang (meter tampak)
+
+export class ForestLayers {
+  private layers: { mesh: THREE.Mesh; tex: THREE.CanvasTexture; tileWorld: number }[] = [];
+
+  constructor(scene: THREE.Scene, fog: THREE.Color) {
+    const D = CAMERA_TUNE.distance;
+    for (const spec of SPECS) {
+      const s = 1 / spec.p; // skala jarak: ukuran dunia = ukuran tampak × s
+      const tex = new THREE.CanvasTexture(paintLayer(spec));
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.repeat.set(VIEW_W / spec.tileM, 1);
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(VIEW_W * s, VIEW_H * s),
+        new THREE.MeshBasicMaterial({
+          map: tex, color: new THREE.Color(spec.hex).lerp(fog, spec.fogMix), // makin jauh makin pucat
+          transparent: true, depthWrite: false, alphaTest: 0.02,
+        }),
+      );
+      mesh.position.set(0, -0.5 + (VIEW_H * s) / 2, -D * (s - 1)); // dasar batang sedikit di bawah tanah
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      this.layers.push({ mesh, tex, tileWorld: spec.tileM * s });
+    }
+  }
+
+  update(camX: number): void {
+    for (const l of this.layers) {
+      l.mesh.position.x = camX;
+      l.tex.offset.x = camX / l.tileWorld; // tekstur tetap diam di dunia
+    }
+  }
+}
+
+src/scenes/AtmosphereFX.ts
+
+// Atmosfer 2.5D ala INSIDE: cahaya dingin + rim biru es, berkas cahaya kabut, hujan miring, kilat alarm.
+// Lapisan kedalaman (bingkai depan, hutan, siluet industri, langit, kabut) ada di DepthStack.
+import * as THREE from "three";
+import type { LevelData } from "../levels/LevelSchema";
+import { CAMERA_TUNE, PROP_COLORS as C, RENDER_TUNE } from "../levels/levelConfig";
+import { DepthStack } from "./DepthStack";
+import { type ViewInfo, blendedLook, defaultView, segmentWeights } from "./SegmentLook";
+import { softRayTexture } from "./ToonKit";
+
+/** Kedalaman z untuk faktor paralaks p pada kamera perspektif berjarak D. */
+export const depthForParallax = (p: number, D = CAMERA_TUNE.distance) => D * (1 - 1 / p);
+
+export class AtmosphereFX {
+  private rain?: THREE.LineSegments;
+  private rainPos?: Float32Array;
+  private alarmLights: THREE.PointLight[] = [];
+  private beacons: THREE.Mesh[] = [];
+  private rays: THREE.Mesh[] = [];
+  private depth: DepthStack;
+  private fogObj: THREE.FogExp2;
+  private w: number[] = [];
+
+  constructor(private scene: THREE.Scene, private level: LevelData) {
+    const pal = level.look.palette;
+    const top = new THREE.Color(pal.bgFogTopHex).multiplyScalar(0.55);
+    const horizon = new THREE.Color(pal.bgFogHorizonHex);
+    const fogColor = top.clone().lerp(horizon, 0.55);
+    scene.background = fogColor;
+    this.fogObj = new THREE.FogExp2(fogColor, level.look.fogDensity);
+    scene.fog = this.fogObj;
+
+    // cahaya: langit biru, kunci dingin dari depan-atas, rim biru dari belakang
+    scene.add(new THREE.HemisphereLight(pal.bgFogHorizonHex, pal.fgSilhouetteHex, 1.1));
+    const key = new THREE.DirectionalLight(pal.keyLightColdHex, 0.55);
+    key.position.set(-6, 12, 10);
+    const rim = new THREE.DirectionalLight(pal.rimLightBlueHex, 1.8);
+    rim.position.set(4, 7, -12);
+    scene.add(key, rim);
+
+    this.depth = new DepthStack(scene, level, fogColor, top);
+    if (level.look.rain) this.buildRain();
+    this.buildSoftRays();
+    this.buildAlarm();
+  }
+
+  /** Berkas cahaya miring menembus kabut hutan; tanpa SpotLight, hanya bidang bertekstur lembut. */
+  private buildSoftRays(): void {
+    const mat = new THREE.MeshBasicMaterial({
+      map: softRayTexture(), transparent: true, side: THREE.DoubleSide, depthWrite: false,
+      blending: THREE.AdditiveBlending, fog: false,
+    });
+    const { minX, maxX } = this.level.bounds;
+    for (let x = minX + 6; x < Math.min(maxX, 100); x += 22) { // hanya area hutan/halaman luar
+      const ray = new THREE.Mesh(new THREE.PlaneGeometry(7.5, 16), mat);
+      ray.position.set(x + 1.5, 7.5, -5.5);
+      ray.rotation.z = -0.22;
+      ray.frustumCulled = false;
+      this.scene.add(ray);
+      this.rays.push(ray);
+    }
+  }
+
+  private buildRain(): void {
+    const n = RENDER_TUNE.rainDrops;
+    this.rainPos = new Float32Array(n * 6);
+    for (let i = 0; i < n; i++) this.resetDrop(i, 0, 4, true);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(this.rainPos, 3));
+    this.rain = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: "#9DB9CE", transparent: true, opacity: 0.32, fog: false, depthWrite: false }));
+    this.rain.frustumCulled = false;
+    this.scene.add(this.rain);
+  }
+
+  private resetDrop(i: number, cx: number, cy: number, anyY: boolean): void {
+    const p = this.rainPos!;
+    const x = cx - 16 + Math.random() * 34;
+    const y = anyY ? cy - 6 + Math.random() * 18 : cy + 12;
+    const z = -8 + Math.random() * 14;
+    const len = 0.35 + Math.random() * 0.35;
+    p.set([x, y, z, x - RENDER_TUNE.rainSlant * len, y - len, z], i * 6);
+  }
+
+  private buildAlarm(): void {
+    const at = this.level.props.find((p) => p.interactable === "rescueDog");
+    const gate = this.level.props.find((p) => p.interactable === "unlockGate");
+    for (const x of [at ? at.x + 3 : 0, gate ? gate.x - 2 : 0, gate ? gate.x - 12 : 0]) {
+      const l = new THREE.PointLight(C.alarmBlue, 0, 14, 1.4);
+      l.position.set(x, 4.2, 0.8);
+      const b = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), new THREE.MeshBasicMaterial({ color: "#123049" }));
+      b.position.set(x, 4.4, -1.8);
+      this.scene.add(l, b);
+      this.alarmLights.push(l);
+      this.beacons.push(b);
+    }
+  }
+
+  /** view opsional (dari Level1Scene); tanpanya lapisan memakai perkiraan dari camX. */
+  update(dt: number, camX: number, camY: number, time: number, alarm: boolean, view?: ViewInfo): void {
+    const v = view ?? defaultView(camX, camY - 2, time);
+    const w = segmentWeights(this.level, v.playerX, this.w);
+    const look = blendedLook(this.level, w);
+    this.fogObj.density = look.fog;
+    this.depth.update(v, w);
+    this.rays.forEach((r, i) => (r.rotation.z = -0.22 + Math.sin(time * 0.18 + i * 1.7) * 0.03));
+    if (this.rain && this.rainPos) {
+      const p = this.rainPos;
+      const act = Math.max(1, Math.floor((p.length / 6) * Math.min(1, look.rain)));
+      this.rain.geometry.setDrawRange(0, act * 2);
+      const vy = RENDER_TUNE.rainSpeed * dt;
+      for (let i = 0; i < act; i++) {
+        const o = i * 6;
+        p[o + 1] -= vy; p[o + 4] -= vy;
+        p[o] -= vy * RENDER_TUNE.rainSlant; p[o + 3] -= vy * RENDER_TUNE.rainSlant;
+        if (p[o + 4] < camY - 7 || Math.abs(p[o] - camX) > 18) this.resetDrop(i, camX, camY, p[o + 4] >= camY - 7);
+      }
+      (this.rain.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    }
+    const on = alarm && Math.sin(time * 9) > 0;
+    this.alarmLights.forEach((l, i) => (l.intensity = alarm ? (Math.sin(time * 9 + i) > 0 ? 18 : 2) : 0));
+    for (const b of this.beacons) (b.material as THREE.MeshBasicMaterial).color.set(on ? "#7CC8FF" : "#123049");
+  }
+}
+
+src/scenes/Level1Scene.ts
+
+// Pengendali utama Level 1: renderer, kamera side-scrolling, sinkron logika → visual, event.
+import * as THREE from "three";
+import { CAMERA_TUNE, RENDER_TUNE } from "../levels/levelConfig";
+import { type LoadedLevel, loadLevel } from "../levels/LevelLoader";
+import { AtmosphereFX } from "./AtmosphereFX";
+import type { AudioFX } from "./AudioFX";
+import { searchlightSpotX, sentryEye } from "./Detection";
+import type { InputControls } from "./InputControls";
+import { Level1Logic } from "./Level1Logic";
+import { InsidePostFX, postFxWanted } from "./InsidePostFX";
+import { FlashlightRig, SearchlightRig } from "./LightRigs";
+import { AnyaProxy, buildSentry, DogProxy } from "./ProxyActors";
+import type { ViewInfo } from "./SegmentLook";
+
+export type SceneHooks = {
+  setFade(v: number): void;
+  setLit(v: number): void;
+  onEnd(): void;
+};
+
+const STEP = 1 / 120;
+
+export class Level1Scene {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(30, 1, 0.5, 400);
+  readonly logic: Level1Logic;
+  private loaded: LoadedLevel;
+  private atmo: AtmosphereFX;
+  private anya: AnyaProxy;
+  private dog: DogProxy;
+  private sentryViews: THREE.Group[] = [];
+  private searchRigs: SearchlightRig[] = [];
+  private flashRigs: FlashlightRig[] = [];
+  private camX: number;
+  private camY: number;
+  private acc = 0;
+  private last = 0;
+  private stepDist = 0;
+  private doorOpen = 0;
+  private running = false;
+  private endFade = -1;
+  private fx: InsidePostFX | null = null;
+  private view: ViewInfo = { camX: 0, camY: 0, playerX: 0, tanHalfW: 0.37, time: 0, bottomSlope: -0.286 };
+  private tmpV = new THREE.Vector3();
+
+  constructor(private host: HTMLElement, levelJson: unknown, private input: InputControls, private audio: AudioFX, private hooks: SceneHooks) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, RENDER_TUNE.maxPixelRatio));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
+    host.appendChild(this.renderer.domElement);
+
+    this.loaded = loadLevel(levelJson);
+    const data = this.loaded.data;
+    const pal = data.look.palette;
+    this.logic = new Level1Logic(data);
+    this.scene.add(this.loaded.root);
+    this.atmo = new AtmosphereFX(this.scene, data);
+
+    this.anya = new AnyaProxy(pal.playerAccentHex, pal.rimLightBlueHex);
+    this.dog = new DogProxy(pal.keyLightColdHex);
+    this.scene.add(this.anya.root, this.dog.root);
+    for (const l of data.searchlights) {
+      const rig = new SearchlightRig(l, this.loaded.lampHeads.get(l.id)!, pal.keyLightColdHex);
+      this.searchRigs.push(rig);
+      this.scene.add(rig.group);
+    }
+    for (const s of data.sentries) {
+      const v = buildSentry(pal.rimLightBlueHex);
+      this.sentryViews.push(v);
+      const f = new FlashlightRig(s, pal.keyLightColdHex);
+      this.flashRigs.push(f);
+      this.scene.add(v, f.group);
+    }
+    this.camX = data.spawn.x;
+    this.camY = data.spawn.y;
+    addEventListener("resize", () => this.resize());
+    this.resize();
+    this.syncVisuals(0);
+    if (postFxWanted()) {
+      const w = this.host.clientWidth || innerWidth, h = this.host.clientHeight || innerHeight;
+      InsidePostFX.create(this.renderer, this.scene, this.camera, w, h).then((f) => (this.fx = f));
+    }
+  }
+
+  resize(): void {
+    const w = this.host.clientWidth || innerWidth;
+    const h = this.host.clientHeight || innerHeight;
+    this.renderer.setSize(w, h);
+    this.fx?.setSize(w, h);
+    const aspect = w / h;
+    const viewH = Math.min(this.loaded.data.look.cameraFollow.viewWidthM / aspect, CAMERA_TUNE.maxViewHeightM);
+    this.camera.aspect = aspect;
+    this.camera.fov = (2 * Math.atan(viewH / 2 / CAMERA_TUNE.distance) * 180) / Math.PI;
+    this.camera.updateProjectionMatrix();
+  }
+
+  start(): void {
+    if (this.running) return;
+    this.running = true;
+    this.last = performance.now();
+    const loop = (t: number) => {
+      if (!this.running) return;
+      const dt = Math.min(0.05, (t - this.last) / 1000);
+      this.last = t;
+      this.frame(dt);
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+
+  /** Render satu frame statis (untuk layar judul). Kamera dihitung dulu agar lapisan depth memakai posisi yang benar. */
+  renderStill(): void {
+    this.updateCamera(1);
+    this.atmo.update(0.016, this.camX, this.camY + 2, performance.now() / 1000, false, this.updateView());
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Info pandang kamera untuk lapisan kedalaman (objek dipakai ulang, tanpa alokasi per frame). */
+  private updateView(): ViewInfo {
+    const c = this.camera, v = this.view;
+    c.updateMatrixWorld();
+    const th = Math.tan(THREE.MathUtils.degToRad(c.fov / 2));
+    this.tmpV.set(0, -1, 0.5).unproject(c).sub(c.position);
+    v.camX = c.position.x;
+    v.camY = c.position.y;
+    v.playerX = this.logic.player.x;
+    v.tanHalfW = th * c.aspect;
+    v.time = this.logic.time;
+    v.bottomSlope = this.tmpV.y / -this.tmpV.z;
+    return v;
+  }
+
+  private frame(dt: number): void {
+    let inp = this.input.read();
+    this.acc += dt;
+    while (this.acc >= STEP) {
+      this.logic.step(STEP, inp);
+      inp = { ...inp, jumpPressed: false, actionPressed: false };
+      this.acc -= STEP;
+    }
+    this.handleEvents(inp.run);
+    this.syncVisuals(dt);
+    this.updateCamera(dt);
+    this.atmo.update(dt, this.camX, this.camY + 2, this.logic.time, this.logic.alarm, this.updateView());
+    const L = this.logic;
+    const cage = this.loaded.data.props.find((p) => p.interactable === "rescueDog")!;
+    this.audio.tickBarkHint(dt, Math.abs(L.player.x - cage.x), L.dog.free);
+    this.hooks.setLit(Math.min(1, L.lit));
+    if (this.endFade >= 0) {
+      this.endFade += dt / 2.5;
+      this.hooks.setFade(Math.min(1, this.endFade));
+      if (this.endFade >= 1.2) { this.running = false; this.hooks.onEnd(); }
+    } else this.hooks.setFade(L.fade);
+    if (this.fx) this.fx.render();
+    else this.renderer.render(this.scene, this.camera);
+  }
+
+  private handleEvents(run: boolean): void {
+    const L = this.logic;
+    const a = this.audio;
+    for (const e of L.events) {
+      if (e === "caught") a.caught();
+      else if (e === "drown") a.splash();
+      else if (e === "checkpoint") a.checkpoint();
+      else if (e === "rescueStart") { a.rescue(); this.anya.setLeashVisible(false); }
+      else if (e === "alarm") a.setAlarm(true);
+      else if (e === "gateUnlock") a.gate(false);
+      else if (e === "gateClosed") { a.gate(true); a.setAlarm(false); }
+      else if (e === "levelEnd") this.endFade = 0;
+      else if (e === "land") a.step(false);
+    }
+    L.events.length = 0;
+    const p = L.player;
+    if (p.grounded && !p.climb) {
+      this.stepDist += Math.abs(p.vx) / 60;
+      const stride = p.pose === "stand" ? (run ? 0.75 : 0.55) : 0.45;
+      if (this.stepDist > stride) { this.stepDist = 0; a.step(p.pose !== "stand"); }
+    }
+  }
+
+  private syncVisuals(dt: number): void {
+    const L = this.logic;
+    const p = L.player;
+    this.anya.update({
+      x: p.x, y: p.y, vx: p.vx, facing: p.facing, pose: p.pose, grounded: p.grounded,
+      pushing: p.pushing, climbing: !!p.climb, frozen: p.frozen > 0,
+    }, dt);
+    const d = L.dog;
+    const nearCage = !d.free && Math.abs(p.x - d.x) < 6;
+    this.dog.update({
+      x: d.x, y: d.y, vx: d.free ? d.vx : 0, facing: d.free ? d.facing : (p.x < d.x ? -1 : 1),
+      pose: d.crawl ? "crawl" : "stand", grounded: true, pushing: false, climbing: false,
+      frozen: nearCage || (p.frozen > 0 && d.free),
+    }, dt);
+    for (const c of L.crates) this.loaded.crates.get(c.id)?.position.set(c.x0, c.y0, 0);
+    const gate = this.loaded.gate;
+    if (gate) {
+      const g = this.loaded.data.props.find((x) => x.kind === "gate")!;
+      gate.userData.slab.position.y = L.gateOpen * (g.h - 0.2);
+      gate.userData.symbol.material.color.set(d.free ? "#7CFFB8" : "#6FE3FF");
+    }
+    if (this.loaded.cageDoor) {
+      this.doorOpen += ((d.free ? 1 : 0) - this.doorOpen) * Math.min(1, dt * 4);
+      this.loaded.cageDoor.rotation.y = -this.doorOpen * 1.7;
+    }
+    this.loaded.data.searchlights.forEach((l, i) => this.searchRigs[i].update(searchlightSpotX(l, L.time), L.lightOn[l.id], dt));
+    L.sentries.forEach((s, i) => {
+      const v = this.sentryViews[i];
+      const walking = s.wait <= 0;
+      v.position.set(s.x, s.def.walkwayY + (walking ? Math.abs(Math.sin(L.time * 5)) * 0.03 : 0), -0.4);
+      v.rotation.y += ((s.dir > 0 ? Math.PI / 2 : -Math.PI / 2) - v.rotation.y) * Math.min(1, dt * 6);
+      this.flashRigs[i].update(sentryEye(s), s.dir, Math.min(1, L.lit));
+    });
+  }
+
+  private updateCamera(dt: number): void {
+    const p = this.logic.player;
+    const cf = this.loaded.data.look.cameraFollow;
+    const tx = p.x + p.facing * cf.lookAheadM;
+    const ty = Math.max(0, p.y * 0.7);
+    const k = Math.min(1, dt * CAMERA_TUNE.followLerp);
+    this.camX += (tx - this.camX) * k;
+    this.camY += (ty - this.camY) * k;
+    const { minX, maxX } = this.loaded.data.bounds;
+    const cx = Math.max(minX + 5, Math.min(maxX - 5, this.camX));
+    this.camera.position.set(cx, this.camY + CAMERA_TUNE.heightAbovePlayer + 0.4, CAMERA_TUNE.distance);
+    this.camera.lookAt(cx, this.camY + CAMERA_TUNE.lookAtAbovePlayer, 0);
+  }
+}
+
+Laporan
+
+Berkas berubah (13).
+
+    Berubah: LevelSchema.ts, lv1_hujan_di_pagar.json, levelConfig.ts, AtmosphereFX.ts, ForestPaint.ts, ForestLayers.ts, Level1Scene.ts.
+    Baru: SegmentLook.ts, InstPool.ts, FoliageGeo.ts, FrameBuilders.ts, ForegroundFrames.ts, DepthStack.ts, DepthNear.ts, DepthFar.ts.
+    Daftar ini 15 berkas, bukan 13: 7 berubah dan 8 baru. Semuanya di bawah 300 baris.
+    Level1Logic, main.ts, index.html, tools/, src/character3d/, dan tests/ tidak disentuh.
+
+Nilai TUNE baru (semua di levelConfig.ts):
+
+    FRAME_TUNE:
+        blendM 6, fadeMin 0,25, edgeFrom 0,45, edgeTo 0,62.
+        anyaClearU 0,1, anyaFullU 0,38.
+        zNear 4, zSpan 1,8, tintFog 0,08, cornerU 0,93.
+        spacingM: forest 8–12, pipes 8–12, industrial 9–13, bunker 9–13.
+    DEPTH_TUNE:
+        Ilalang: tinggi 0,18–0,45, jarak 0,75, grassNearAlpha 0,2, grassClearM 0,9, grassFullM 2,4.
+        fogMixL1 0,1, fogMixL3 0,2, fogMixL5 0,4.
+        mistZ [-0.9, -2.4, -6, -12, -22, -34].
+    FOREST_TUNE:
+        tiltChance 0,25.
+        Lima lapis, jumlah batang 15, 20, 26, 34, 44.
+        Lebar dunia 0,45–0,8 sampai 0,3–0,55 m.
+        Blur 1, 1, 1,4, 2, 2,6.
+        fogMix 0, 0,08, 0,2, 0,34, 0,5.
+
+Keputusan dan selisih dari prompt
+
+    Gundukan L3 dan genangan: GroundContour sudah membuat gundukan L3 dan batu depan, dan buildPuddles sudah membuat genangan. Saya tidak menggandakannya. DepthNear hanya menambah ilalang, pagar belakang, dan prop. Kalau Anda mau semuanya dipindah ke DepthStack, itu perubahan terpisah di src/levels/.
+    Hutan: rasio ubin sekarang tepat 16:9 untuk semua lapis (TILE_M ≈ 27,4). Blur memakai turun-skala dan naik-skala di kanvas, tanpa ctx.filter.
+    Bingkai depan: potongan bingkai terpaku di dunia, jadi tetap menyapu layar dengan paralaks. Yang menjaga tengah layar bersih adalah alpha per-instance: turun ke 0,25 di tengah dan di depan Anya, penuh di ±20% tepi. Semak sudut menempel ke kamera, jadi selalu membingkai layar.
+    Kabut: sheet kabut sekarang selalu ada, termasuk saat hujan nanti dinyalakan. look.rain tetap false. Kepadatan kabut kini dicampur per segmen: s1 0,026, s2 0,027, s3 0,025, s4 0,026, s5 0,03. Ini sedikit mengubah tampilan dibanding nilai global tunggal.
+    API: AtmosphereFX.update punya argumen ke-6 opsional (ViewInfo). Level1Scene.renderStill kini menghitung kamera sebelum atmosfer. Kamera hutan memakai posisi kamera sebenarnya, bukan camX yang belum di-clamp.
+
+Belum terverifikasi
+
+    npm run typecheck dan npm run sim belum dijalankan. Simulasi seharusnya tak terpengaruh karena tidak ada logika yang berubah.
+    Render belum pernah diuji di browser, desktop maupun HP. Ini mencakup posisi dahan atas (diasumsikan tepi atas layar ≈ y 4,6 pada z≈5), tinggi semak sudut, dan apakah ilalang terlihat mengambang di tepi lantai depan (z sampai 1,9).
+    FoliageGeo memakai Texture.clone() pada CanvasTexture (pagar belakang) dan onBeforeCompile untuk alpha per-instance di MeshBasicMaterial. Keduanya valid di r160 menurut saya, tapi belum dijalankan.
+    Jika tests/ memeriksa LayerSpec atau SPECS: field tileM dan wPx masih ada, tetapi nilainya berubah (tileM seragam 27,4, jumlah batang berbeda). Pengujian yang mengandalkan angka lama akan gagal.
+    Performa belum diukur. Rencananya sekitar 20 draw call untuk lingkungan dan sekitar 3.000 instance dengan unggah atribut alpha kecil per frame.

@@ -1,0 +1,142 @@
+// Pusat konstanta TUNE (nilai yang belum diukur di perangkat nyata).
+// Hitbox pemain SELALU dari sini + LevelData.player, tidak pernah dari mesh/tulang anya.glb.
+import type { FrameKind } from "./LevelSchema";
+
+/** Penanda nilai yang masih perlu di-tune saat playtest. */
+const TUNE = <T>(v: T): T => v;
+
+export const PLAYER_TUNE = {
+  width: TUNE(0.44),
+  walkSpeed: TUNE(2.4),
+  runSpeed: TUNE(4.6),
+  crouchSpeed: TUNE(1.3),
+  crawlSpeed: TUNE(1.1),
+  pushSpeed: TUNE(1.15),
+  groundAccel: TUNE(22),
+  airAccel: TUNE(9),
+  gravity: TUNE(24),
+  jumpVelocity: TUNE(8.0), // tinggi lompat ≈ v²/2g ≈ 1.33 m
+  coyoteSec: TUNE(0.1),
+  jumpBufferSec: TUNE(0.12),
+  maxFallSpeed: TUNE(18),
+  ledgeReachAboveHead: TUNE(0.18), // seberapa tinggi tangan bisa meraih tepi
+  climbSec: TUNE(0.55),
+  interactRange: TUNE(1.3),
+  rescueSec: TUNE(1.2),
+  unlockSec: TUNE(1.0),
+};
+
+export const CRATE_TUNE = {
+  massFactor: TUNE(1.0), // pengali kecepatan dorong (1 = pushSpeed)
+};
+
+export const DOG_TUNE = {
+  followGap: TUNE(1.0),
+  maxSpeed: TUNE(5.2),
+  teleportIfFarM: TUNE(7),
+};
+
+export const DETECT_TUNE = {
+  litDecayRate: TUNE(2.0), // pengurangan meter "terlihat" per detik saat aman
+  sentryEyeHeight: TUNE(1.6),
+  sentryAlertWaitSec: TUNE(1.2),
+  gateOpenSec: TUNE(1.3),
+  gateCloseSec: TUNE(0.45),
+};
+
+export const CAMERA_TUNE = {
+  distance: TUNE(20),
+  heightAbovePlayer: TUNE(2.1),
+  lookAtAbovePlayer: TUNE(1.1),
+  followLerp: TUNE(3.2),
+  maxViewHeightM: TUNE(10.5), // batas tinggi pandang di layar portrait
+};
+
+export const RENDER_TUNE = {
+  maxPixelRatio: TUNE(1.75),
+  rainDrops: TUNE(1500),
+  rainSpeed: TUNE(17),
+  rainSlant: TUNE(0.22),
+  shadowMap: false,
+  groundDepthM: TUNE(140), // lantai membentang ke belakang; kabut menelan batas horison
+};
+
+/** L0: bingkai depan. u = koordinat layar (-1 kiri, 0 tengah, +1 kanan). */
+export const FRAME_TUNE = {
+  blendM: TUNE(6), // lebar campuran antar segmen di sekitar x pemain (m)
+  fadeMin: TUNE(0.25), // alpha minimum di tengah layar / di depan Anya
+  edgeFrom: TUNE(0.45), // |u| tempat siluet mulai pulih dari fadeMin
+  edgeTo: TUNE(0.62), // |u| tempat siluet penuh (tepi ±20% layar)
+  anyaClearU: TUNE(0.1), // jarak layar dari Anya yang masih memakai fadeMin
+  anyaFullU: TUNE(0.38), // jarak layar dari Anya yang sudah alpha penuh
+  zNear: TUNE(4), // cadangan bila JSON tak punya layer fg_silhouette
+  zSpan: TUNE(1.8), // variasi kedalaman potongan bingkai (L0 = zNear … zNear+zSpan)
+  tintFog: TUNE(0.08), // campuran siluet ke warna kabut (biru tipis)
+  cornerU: TUNE(0.93), // posisi layar semak sudut
+  spacingM: TUNE<Record<FrameKind, [number, number]>>({
+    forest: [8, 12],
+    pipes: [8, 12],
+    industrial: [9, 13],
+    bunker: [9, 13],
+  }),
+};
+
+/** L1/L3/L5 + kabut antar lapisan. */
+export const DEPTH_TUNE = {
+  grassMinH: TUNE(0.18),
+  grassMaxH: TUNE(0.45), // ilalang depan-main ≤ 0,5 m
+  grassSpacing: TUNE(0.75),
+  grassNearAlpha: TUNE(0.2), // alpha ilalang tepat di depan Anya
+  grassClearM: TUNE(0.9),
+  grassFullM: TUNE(2.4),
+  fogMixL1: TUNE(0.1),
+  fogMixL3: TUNE(0.2),
+  fogMixL5: TUNE(0.4),
+  mistZ: TUNE([-0.9, -2.4, -6, -12, -22, -34]), // sheet kabut di antara lapisan
+};
+
+type ForestLayerTune = {
+  p: number; hex: string; trunks: number; widthM: [number, number];
+  branches: number; grass: number; seed: number; blur: number; fogMix: number;
+};
+
+/** Hutan 5 lapis: batang ramping 0,3–0,8 m (lebar DUNIA), makin jauh makin pucat dan buram. */
+export const FOREST_TUNE = {
+  tiltChance: TUNE(0.25), // peluang batang miring kuat
+  layers: TUNE<ForestLayerTune[]>([
+    { p: 0.85, hex: "#08121C", trunks: 15, widthM: [0.45, 0.8], branches: 3, grass: 22, seed: 3, blur: 1, fogMix: 0 },
+    { p: 0.7, hex: "#0D1B28", trunks: 20, widthM: [0.4, 0.75], branches: 3, grass: 26, seed: 7, blur: 1, fogMix: 0.08 },
+    { p: 0.55, hex: "#14263A", trunks: 26, widthM: [0.35, 0.7], branches: 2, grass: 18, seed: 11, blur: 1.4, fogMix: 0.2 },
+    { p: 0.42, hex: "#1E3448", trunks: 34, widthM: [0.3, 0.6], branches: 2, grass: 8, seed: 19, blur: 2, fogMix: 0.34 },
+    { p: 0.32, hex: "#2A4358", trunks: 44, widthM: [0.3, 0.55], branches: 1, grass: 0, seed: 23, blur: 2.6, fogMix: 0.5 },
+  ]),
+};
+
+/** Palet biru malam X-Files (fallback; sumber utama = LevelData.look.palette). */
+export const XFILES_PALETTE = {
+  fgSilhouetteHex: "#040910",
+  playGroundHex: "#0E1A26",
+  bgFogTopHex: "#233B52",
+  bgFogHorizonHex: "#5E819D",
+  keyLightColdHex: "#CBEAF8",
+  rimLightBlueHex: "#7FB4E0",
+  playerAccentHex: "#8C3632",
+  hazardAccentHex: "#B82925",
+} as const;
+
+/** Warna properti tambahan yang tidak ada di palet utama. */
+export const PROP_COLORS = {
+  skin: "#D9B39A",
+  hair: "#2A1D17",
+  pants: "#151A22",
+  boots: "#8A96A0",
+  dogWhite: "#E8EEF2",
+  dogPatch: "#3B2A20",
+  wood: "#2B2A26",
+  metal: "#24323F",
+  concrete: "#1A2836",
+  mud: "#141C22",
+  paper: "#C9D2D6",
+  fluorescent: "#9FE8FF",
+  alarmBlue: "#3AA0FF",
+} as const;

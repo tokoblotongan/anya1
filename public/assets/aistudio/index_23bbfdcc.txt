@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+<title>ANYA — Hujan di Pagar</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;500&display=swap" rel="stylesheet" />
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js", "three/examples/jsm/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }
+</script>
+<style>
+  :root {
+    --night: #040910; --mist: #5E819D; --ice: #CBEAF8; --coat: #8C3632;
+  }
+  :root:not([data-theme="light"]) { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: var(--night); overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; }
+  #game { position: fixed; inset: 0; }
+  #game canvas { display: block; width: 100%; height: 100%; }
+  #vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 42%, rgba(2,5,9,.62) 100%); }
+  #fade { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; }
+  #lit { position: fixed; inset: 0; opacity: 0; pointer-events: none;
+    background: radial-gradient(ellipse at center, transparent 45%, rgba(203,234,248,.28) 80%, rgba(203,234,248,.5)); }
+  .card { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
+    color: var(--ice); font-family: "Cormorant Garamond", Georgia, serif; text-align: center; padding: 16px; box-sizing: border-box; }
+  .card.show { display: flex; }
+  #title { background: linear-gradient(180deg, rgba(4,9,16,.15), rgba(4,9,16,.55)); cursor: pointer; }
+  #end { background: #000; }
+  .logo { font-weight: 300; font-size: clamp(56px, 14vw, 140px); letter-spacing: .5em; margin-right: -.5em; line-height: 1; }
+  .logo b { color: var(--coat); font-weight: 300; }
+  .sub { margin-top: 18px; font-size: clamp(14px, 2.2vw, 20px); letter-spacing: .35em; opacity: .7; }
+  .keys { margin-top: 42px; display: flex; flex-wrap: wrap; gap: 14px 22px; justify-content: center; font: 13px/1.2 system-ui, sans-serif; opacity: .65; max-width: 640px; }
+  .keys span { display: inline-flex; align-items: center; gap: 6px; }
+  kbd { border: 1px solid rgba(203,234,248,.45); border-radius: 4px; padding: 2px 6px; font: inherit; }
+  .pulse { margin-top: 34px; width: 0; height: 0; border-left: 18px solid var(--ice); border-top: 11px solid transparent; border-bottom: 11px solid transparent; animation: p 2s ease-in-out infinite; }
+  @keyframes p { 50% { opacity: .25; } }
+  #replay { margin-top: 36px; background: none; border: 1px solid rgba(203,234,248,.5); color: var(--ice); border-radius: 50%; width: 56px; height: 56px; cursor: pointer; }
+  .touch-only { display: none; }
+  @media (pointer: coarse) { .keys { display: none; } .touch-only { display: block; } }
+  .touch-ui { position: fixed; inset: auto 0 0 0; height: 0; pointer-events: none; }
+  .tbtn { pointer-events: auto; position: fixed; width: 64px; height: 64px; border-radius: 50%; border: 1.5px solid rgba(203,234,248,.35);
+    background: rgba(4,9,16,.35); color: rgba(203,234,248,.8); display: grid; place-items: center; touch-action: none; padding: 0; -webkit-tap-highlight-color: transparent; }
+  .tbtn.on, .tbtn.latched { background: rgba(203,234,248,.22); }
+  .tbtn.l { left: max(16px, env(safe-area-inset-left)); bottom: calc(24px + env(safe-area-inset-bottom)); }
+  .tbtn.r { left: calc(max(16px, env(safe-area-inset-left)) + 80px); bottom: calc(24px + env(safe-area-inset-bottom)); }
+  .tbtn.jump { right: max(16px, env(safe-area-inset-right)); bottom: calc(24px + env(safe-area-inset-bottom)); width: 74px; height: 74px; }
+  .tbtn.crouch { right: calc(max(16px, env(safe-area-inset-right)) + 90px); bottom: calc(18px + env(safe-area-inset-bottom)); }
+  .tbtn.act { right: calc(max(16px, env(safe-area-inset-right)) + 10px); bottom: calc(112px + env(safe-area-inset-bottom)); }
+  .tbtn.run { left: max(16px, env(safe-area-inset-left)); bottom: calc(104px + env(safe-area-inset-bottom)); width: 52px; height: 52px; }
+</style>
+</head>
+<body>
+<div id="game"></div>
+<div id="vignette"></div>
+<div id="lit"></div>
+<div id="fade"></div>
+<div id="title" class="card show">
+  <div class="logo">ANY<b>A</b></div>
+  <div class="sub">HUJAN DI PAGAR</div>
+  <div class="pulse"></div>
+  <div class="keys">
+    <span><kbd>←</kbd><kbd>→</kbd> jalan</span>
+    <span><kbd>Shift</kbd> lari</span>
+    <span><kbd>Spasi</kbd> lompat</span>
+    <span><kbd>↓</kbd> jongkok / rangkak</span>
+    <span><kbd>E</kbd> interaksi</span>
+  </div>
+</div>
+<div id="end" class="card">
+  <div class="logo">ANY<b>A</b></div>
+  <div class="sub">BERSAMBUNG KE BAWAH TANAH</div>
+  <button id="replay" aria-label="Main lagi">↻</button>
+</div>
+<!--GAME_SCRIPT-->
+</body>
+</html>

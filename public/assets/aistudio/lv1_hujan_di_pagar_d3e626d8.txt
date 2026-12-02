@@ -1,0 +1,102 @@
+{
+  "id": "lv1",
+  "name": "Hujan di Pagar",
+  "bounds": { "minX": -1.5, "maxX": 184, "killY": -6 },
+  "player": { "standH": 1.36, "crouchH": 0.9, "crawlH": 0.5 },
+  "spawn": { "x": 1.5, "y": 0 },
+  "segments": [
+    { "id": "s1", "name": "Tepi Hutan & Pagar Kawat", "x0": 0, "x1": 30, "teaches": ["walk", "crawl"] },
+    { "id": "s2", "name": "Parit Drainase & Peti Kosong", "x0": 30, "x1": 60, "teaches": ["run", "jump"] },
+    { "id": "s3", "name": "Area Inspeksi Truk", "x0": 60, "x1": 105, "teaches": ["hide", "searchlight", "crawlUnder"] },
+    { "id": "s4", "name": "Gudang Karantina", "x0": 105, "x1": 152, "teaches": ["push", "ledgeClimb", "sentry", "rescueDog"] },
+    { "id": "s5", "name": "Kunci & Pintu Terowongan", "x0": 152, "x1": 184, "teaches": ["alarmEscape", "unlockGate"] }
+  ],
+  "platforms": [
+    { "id": "g1", "kind": "ground", "x": -6, "y": -3, "w": 47, "h": 3 },
+    { "id": "g2", "kind": "ground", "x": 43.2, "y": -3, "w": 142.8, "h": 3 },
+    { "id": "annex", "kind": "roof", "x": 116, "y": 0, "w": 12, "h": 3.0, "hangableLeftEdge": true },
+    { "id": "cw1", "kind": "catwalk", "x": 130, "y": 3.8, "w": 20, "h": 0.15 }
+  ],
+  "hazards": [
+    { "id": "ditch", "kind": "water", "x": 41, "w": 2.2, "depth": 1.6, "onEnter": "respawn" }
+  ],
+  "props": [
+    { "id": "poster", "kind": "poster_post", "x": 9, "y": 0, "w": 0.3, "h": 3.2 },
+    { "id": "fence1", "kind": "fence_gap", "x": 22, "y": 0, "w": 0.3, "h": 2.6, "crawlUnderClearance": 0.62 },
+    { "id": "prints", "kind": "footprints", "x": 17, "y": 0, "w": 46, "h": 0 },
+    { "id": "cages1", "kind": "cages", "x": 31, "y": 0, "w": 8, "h": 0.8 },
+    { "id": "bar1", "kind": "barrel", "x": 67, "y": 0, "w": 1.4, "h": 1.0, "hideSpot": true, "blocksSight": true },
+    { "id": "sack1", "kind": "sack_pile", "x": 73.5, "y": 0, "w": 1.6, "h": 0.9, "hideSpot": true, "blocksSight": true },
+    { "id": "crates1", "kind": "crate", "x": 78.5, "y": 0, "w": 1.6, "h": 1.3, "hideSpot": true, "blocksSight": true },
+    { "id": "truck1", "kind": "truck", "x": 82, "y": 0, "w": 9, "h": 3.2, "crawlUnderClearance": 0.75, "blocksSight": true },
+    { "id": "crates2", "kind": "crate", "x": 94, "y": 0, "w": 1.5, "h": 1.2, "hideSpot": true, "blocksSight": true },
+    { "id": "tower1", "kind": "tower", "x": 97, "y": 0, "w": 2, "h": 8.5 },
+    { "id": "crate1", "kind": "crate", "x": 106, "y": 0, "w": 1.2, "h": 1.1, "pushable": true },
+    { "id": "wh1", "kind": "warehouse", "x": 128, "y": 0, "w": 24, "h": 6.5 },
+    { "id": "sack2", "kind": "sack_pile", "x": 134, "y": 0, "w": 1.5, "h": 0.9, "hideSpot": true, "blocksSight": true },
+    { "id": "bar2", "kind": "barrel", "x": 139.5, "y": 0, "w": 1.3, "h": 1.0, "hideSpot": true, "blocksSight": true },
+    { "id": "crates3", "kind": "crate", "x": 143.2, "y": 0, "w": 1.4, "h": 1.1, "hideSpot": true, "blocksSight": true },
+    { "id": "cage1", "kind": "quarantine_cage", "x": 146.2, "y": 0, "w": 1.3, "h": 1.0, "interactable": "rescueDog" },
+    { "id": "bar3", "kind": "barrel", "x": 157, "y": 0, "w": 1.3, "h": 1.0, "hideSpot": true, "blocksSight": true },
+    { "id": "drain1", "kind": "drain", "x": 162, "y": 0, "w": 1.6, "h": 1.1, "hideSpot": true, "blocksSight": true },
+    { "id": "gate1", "kind": "gate", "x": 171.6, "y": 0, "w": 0.5, "h": 3.0, "interactable": "unlockGate" },
+    { "id": "bunker1", "kind": "bunker", "x": 171, "y": 0, "w": 15, "h": 3.4 }
+  ],
+  "searchlights": [
+    {
+      "id": "sl_tower", "pivot": { "x": 98, "y": 9 }, "enabled": true,
+      "aim": { "fromX": 63, "toX": 101, "groundY": 0 },
+      "sweepPeriodSec": 16, "endPauseSec": 1.5, "spotRadius": 2.2
+    },
+    {
+      "id": "sl_alarm", "pivot": { "x": 165, "y": 7.5 }, "enabled": false,
+      "aim": { "fromX": 153, "toX": 168, "groundY": 0 },
+      "sweepPeriodSec": 6, "endPauseSec": 0.4, "spotRadius": 2.0
+    }
+  ],
+  "sentries": [
+    {
+      "id": "guard1", "enabled": true, "walkwayY": 3.95,
+      "patrol": { "xMin": 131, "xMax": 149, "speed": 1.1, "waitSec": 1.8 },
+      "vision": { "rangeM": 7, "fovDeg": 44, "aimDownDeg": 52 }
+    }
+  ],
+  "checkpoints": [
+    { "id": "cp0", "x": 1.5, "y": 0 },
+    { "id": "cp1", "x": 46, "y": 0 },
+    { "id": "cp2", "x": 104, "y": 0 },
+    { "id": "cp3", "x": 125, "y": 3.0 },
+    { "id": "cp4", "x": 149, "y": 0 }
+  ],
+  "triggers": [
+    { "id": "t_gate", "kind": "gateClose", "x": 174, "w": 1 },
+    { "id": "t_end", "kind": "levelEnd", "x": 181, "w": 3 }
+  ],
+  "rules": {
+    "caughtAfterLitSec": 0.4,
+    "noiseRadiusM": { "run": 6, "walk": 2.5, "sneak": 0.8 },
+    "respawnFadeSec": 1.2,
+    "caughtBy": ["light", "sentry"]
+  },
+  "look": {
+    "layers": [
+      { "id": "fg", "role": "fg_silhouette", "parallax": 1.25 },
+      { "id": "play", "role": "play", "parallax": 1.0 },
+      { "id": "bg", "role": "bg_haze", "parallax": 0.4 }
+    ],
+    "rain": false,
+    "fogDensity": 0.026,
+    "paletteNote": "Biru malam The X-Files; aksen hangat hanya jaket Anya, lampu truk, bulu anjing.",
+    "palette": {
+      "fgSilhouetteHex": "#040910",
+      "playGroundHex": "#0E1A26",
+      "bgFogTopHex": "#233B52",
+      "bgFogHorizonHex": "#5E819D",
+      "keyLightColdHex": "#CBEAF8",
+      "rimLightBlueHex": "#7FB4E0",
+      "playerAccentHex": "#8C3632",
+      "hazardAccentHex": "#B82925"
+    },
+    "cameraFollow": { "lookAheadM": 2.2, "viewWidthM": 15 }
+  }
+}

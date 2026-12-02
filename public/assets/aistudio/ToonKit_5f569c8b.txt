@@ -1,0 +1,177 @@
+// Material cel-shading + rim light biru, dan tekstur kanvas prosedural (tanpa file aset).
+import * as THREE from "three";
+
+let gradient: THREE.DataTexture | null = null;
+
+/** Gradien 3 tingkat untuk MeshToonMaterial (bayangan tegas ala anime). */
+export function toonGradient(): THREE.DataTexture {
+  if (gradient) return gradient;
+  const data = new Uint8Array([60, 60, 60, 255, 150, 150, 150, 255, 255, 255, 255, 255]);
+  gradient = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
+  gradient.minFilter = THREE.NearestFilter;
+  gradient.magFilter = THREE.NearestFilter;
+  gradient.needsUpdate = true;
+  return gradient;
+}
+
+const cache = new Map<string, THREE.Material>();
+
+/** Toon + rim fresnel. rim=0 → tanpa rim (untuk properti latar). */
+export function toon(hex: string, rim = 0.0, rimHex = "#7FB4E0", emissive = "#000000"): THREE.MeshToonMaterial {
+  const key = `${hex}|${rim}|${rimHex}|${emissive}`;
+  const hit = cache.get(key);
+  if (hit) return hit as THREE.MeshToonMaterial;
+  const m = new THREE.MeshToonMaterial({ color: hex, gradientMap: toonGradient(), emissive });
+  if (rim > 0) {
+    const rimColor = new THREE.Color(rimHex);
+    m.onBeforeCompile = (sh) => {
+      sh.uniforms.uRim = { value: rimColor };
+      sh.uniforms.uRimK = { value: rim };
+      sh.fragmentShader = "uniform vec3 uRim; uniform float uRimK;\n" + sh.fragmentShader;
+      const inject = `
+        float rimF = 1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
+        outgoingLight += uRim * pow(rimF, 2.6) * uRimK;
+      `;
+      sh.fragmentShader = sh.fragmentShader
+        .replace("#include <opaque_fragment>", inject + "\n#include <opaque_fragment>")
+        .replace("#include <output_fragment>", inject + "\n#include <output_fragment>");
+    };
+    m.customProgramCacheKey = () => key;
+  }
+  cache.set(key, m);
+  return m;
+}
+
+/** Siluet murni (tidak terpengaruh kabut/cahaya) untuk lapisan depan. */
+export function silhouette(hex: string): THREE.MeshBasicMaterial {
+  const key = `sil|${hex}`;
+  const hit = cache.get(key);
+  if (hit) return hit as THREE.MeshBasicMaterial;
+  const m = new THREE.MeshBasicMaterial({ color: hex, fog: false });
+  cache.set(key, m);
+  return m;
+}
+
+function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  return [c, c.getContext("2d")!];
+}
+
+/** Kawat jaring (chain-link) dengan alpha. */
+export function chainLinkTexture(): THREE.CanvasTexture {
+  const [c, g] = canvas(64, 64);
+  g.strokeStyle = "rgba(150,175,195,0.85)";
+  g.lineWidth = 2.2;
+  g.beginPath();
+  g.moveTo(0, 32); g.lineTo(32, 0); g.lineTo(64, 32); g.lineTo(32, 64); g.closePath();
+  g.stroke();
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Selebaran basah bergambar siluet anjing (tanpa tulisan). */
+export function posterTexture(): THREE.CanvasTexture {
+  const [c, g] = canvas(128, 160);
+  g.fillStyle = "#C9D2D6";
+  g.fillRect(0, 0, 128, 160);
+  g.fillStyle = "rgba(60,80,95,0.25)";
+  for (let i = 0; i < 9; i++) g.fillRect(Math.random() * 128, 0, 2 + Math.random() * 3, 160); // bekas air
+  g.fillStyle = "#1E2730";
+  // siluet terrier: badan, kepala, telinga, ekor tegak, kaki
+  g.beginPath(); g.ellipse(62, 82, 30, 15, 0, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.ellipse(94, 62, 13, 12, 0, 0, Math.PI * 2); g.fill();
+  g.fillRect(100, 60, 18, 9);
+  g.beginPath(); g.moveTo(86, 54); g.lineTo(90, 40); g.lineTo(96, 52); g.fill();
+  g.beginPath(); g.moveTo(34, 76); g.lineTo(26, 50); g.lineTo(38, 72); g.fill();
+  for (const lx of [40, 52, 74, 86]) g.fillRect(lx, 90, 6, 26);
+  g.fillRect(14, 128, 100, 4); g.fillRect(14, 138, 70, 4); // garis coretan (bukan teks)
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Bercak radial lembut (genangan cahaya sorot di tanah, lampu, glow). */
+export function radialTexture(inner = "rgba(255,255,255,1)", outer = "rgba(255,255,255,0)"): THREE.CanvasTexture {
+  const [c, g] = canvas(128, 128);
+  const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, inner);
+  gr.addColorStop(0.45, inner.replace(/[\d.]+\)$/, "0.45)"));
+  gr.addColorStop(1, outer);
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+}
+
+/** Tanah lumpur basah dengan noise halus. */
+export function groundTexture(baseHex: string): THREE.CanvasTexture {
+  const [c, g] = canvas(256, 256);
+  g.fillStyle = baseHex;
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1800; i++) {
+    const a = Math.random() * 0.12;
+    g.fillStyle = Math.random() < 0.5 ? `rgba(0,0,0,${a})` : `rgba(120,160,190,${a * 0.5})`;
+    g.fillRect(Math.random() * 256, Math.random() * 256, 1 + Math.random() * 4, 1 + Math.random() * 2);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Kerucut cahaya volumetrik palsu (additive, fade di tepi & ujung). */
+export function lightConeMaterial(hex: string, strength = 0.55): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color(hex) }, uK: { value: strength } },
+    vertexShader: `
+      varying float vT; varying vec3 vN; varying vec3 vV;
+      void main(){
+        vT = -position.y;
+        vec4 mv = modelViewMatrix * vec4(position,1.0);
+        vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      uniform vec3 uColor; uniform float uK;
+      varying float vT; varying vec3 vN; varying vec3 vV;
+      void main(){
+        float edge = pow(abs(dot(normalize(vN), normalize(vV))), 1.6);
+        float along = mix(1.0, 0.35, vT) * smoothstep(0.0, 0.06, vT);
+        gl_FragColor = vec4(uColor * edge * along * uK, 1.0);
+      }`,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    fog: false,
+  });
+}
+
+/** Kerucut terbuka dengan apex di origin, mengarah ke -Y sepanjang 1 m (skala Y = panjang). */
+export function coneGeometry(radius: number): THREE.BufferGeometry {
+  const g = new THREE.ConeGeometry(radius, 1, 28, 1, true); // apex di y=+0.5, alas di y=-0.5
+  g.translate(0, -0.5, 0); // apex di 0, alas di -1
+  return g;
+}
+
+/** Sinar kabut: memudar halus di kiri-kanan (gradasi horizontal) dan atas-bawah, tanpa tepi kotak. */
+export function softRayTexture(): THREE.CanvasTexture {
+  const [c, g] = canvas(256, 256);
+  const h = g.createLinearGradient(0, 0, 256, 0);
+  h.addColorStop(0, "rgba(160,210,240,0)");
+  h.addColorStop(0.5, "rgba(160,210,240,0.16)");
+  h.addColorStop(1, "rgba(160,210,240,0)");
+  g.fillStyle = h;
+  g.fillRect(0, 0, 256, 256);
+  g.globalCompositeOperation = "destination-in";
+  const v = g.createLinearGradient(0, 0, 0, 256);
+  v.addColorStop(0, "rgba(255,255,255,0.9)");
+  v.addColorStop(0.5, "rgba(255,255,255,0.6)");
+  v.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = v;
+  g.fillRect(0, 0, 256, 256);
+  return new THREE.CanvasTexture(c);
+}

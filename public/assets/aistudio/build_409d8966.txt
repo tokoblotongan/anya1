@@ -1,0 +1,14 @@
+// Bundel src/main.ts → dist/index.html (satu berkas; three dimuat via importmap CDN).
+import { build } from "esbuild";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+
+const out = await build({
+  entryPoints: ["src/main.ts"], bundle: true, format: "esm", target: "es2022",
+  external: ["three", "three/*"], minify: true, write: false, loader: { ".json": "json" },
+});
+const js = out.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
+const html = readFileSync("index.html", "utf8").replace(
+  "<!--GAME_SCRIPT-->", () => `<script type="module">${js}</script>`);
+mkdirSync("dist", { recursive: true });
+writeFileSync("dist/index.html", html);
+console.log(`dist/index.html ${(html.length / 1024).toFixed(0)} KB`);
