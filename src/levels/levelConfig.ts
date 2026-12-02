@@ -140,3 +140,5 @@ export const PROP_COLORS = {
   fluorescent: "#9FE8FF",
   alarmBlue: "#3AA0FF",
 } as const;
+
+export { LIGHT_TUNE, LIGHT_COLORS } from "./lightTune";

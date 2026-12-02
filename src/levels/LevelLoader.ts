@@ -3,6 +3,7 @@ import * as THREE from "three";
 import type { LevelData, LevelProp } from "./LevelSchema";
 import { assertLevelData } from "./LevelSchema";
 import { buildGroundContour } from "./GroundContour";
+import { buildMudWalls } from "./MudWalls";
 import {
   type BuildCtx, buildBarrels, buildCages, buildCrateStack, buildFenceGap, buildFootprints,
   buildPosterPost, buildPushCrate, buildSackPile, buildTower, buildTruck,
@@ -11,6 +12,8 @@ import {
   buildBunker, buildDrain, buildGate, buildLampPole, buildPlatform, buildPuddles,
   buildQuarantineCage, buildWarehouse, buildWater,
 } from "./PropBuildersIndoor";
+import { decoratePlatform, decorateProp } from "../scenes/PropDecor";
+import { setShadows, tagPlatform, tagProp } from "../scenes/ShadowKit";
 
 export type LoadedLevel = {
   data: LevelData;
@@ -33,6 +36,8 @@ export function loadLevel(raw: unknown): LoadedLevel {
 
   for (const pl of data.platforms) {
     const o = buildPlatform(pl, data.look.palette.playGroundHex);
+    tagPlatform(o, pl.kind); // tanah menerima; atap/catwalk melempar dan menerima
+    decoratePlatform(o, pl); // AO di kaki dinding atap
     o.position.x += pl.x; // builder memakai koordinat lokal dari sudut kiri-bawah
     o.position.y += pl.y;
     root.add(o);
@@ -42,14 +47,22 @@ export function loadLevel(raw: unknown): LoadedLevel {
     o.position.x = h.x;
     root.add(o);
   }
+  root.add(buildMudWalls(data));
   const holes: [number, number][] = data.hazards.map((h) => [h.x, h.x + h.w]);
-  for (const pl of data.platforms) if (pl.kind === "ground") root.add(buildGroundContour(pl, holes.concat(solidRanges(data))));
+  for (const pl of data.platforms) {
+    if (pl.kind !== "ground") continue;
+    const contour = buildGroundContour(pl, holes.concat(solidRanges(data)));
+    setShadows(contour, false, true);
+    root.add(contour);
+  }
   root.add(buildPuddles(data.bounds.minX + 2, data.bounds.maxX - 4, holes.concat(solidRanges(data))));
 
   const fence = data.props.find((p) => p.kind === "fence_gap");
   for (const p of data.props) {
     const o = buildProp(p, ctx, holes.concat(fence ? [[fence.x - 0.6, fence.x + 0.9]] : []));
     if (!o) continue;
+    tagProp(o, p.kind); // sebelum dekor, supaya blob/AO (material basic) tidak ikut ditandai
+    decorateProp(o, p);
     o.position.set(p.x, p.y, 0);
     root.add(o);
     if (p.pushable) out.crates.set(p.id, o);
@@ -65,6 +78,7 @@ export function loadLevel(raw: unknown): LoadedLevel {
   for (const l of data.searchlights) {
     if (out.lampHeads.has(l.id)) continue;
     const pole = buildLampPole(0, l.pivot.y);
+    setShadows(pole, true, false);
     pole.position.x = l.pivot.x;
     root.add(pole);
     out.lampHeads.set(l.id, new THREE.Vector3(l.pivot.x, l.pivot.y, -2.6));

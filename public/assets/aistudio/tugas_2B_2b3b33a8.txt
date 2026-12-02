@@ -1,0 +1,528 @@
+Berkas yang berubah ada tujuh. LevelLoader.ts tidak berubah, karena pemanggilan setShadows(contour, false, true) untuk GroundContour sudah ada di sana. Yang menghalangi sebelumnya adalah setShadows yang melewati InstancedMesh, dan itu sudah diperbaiki di ShadowKit.ts.
+
+src/levels/lightTune.ts
+
+// Konstanta TUNE Prompt 2: cahaya, bayangan, dan fokus warna. Semua nilai belum diukur di perangkat nyata.
+const TUNE = <T>(v: T): T => v;
+
+export const LIGHT_TUNE = {
+  /** "auto": high bila pointer: fine, low untuk layar sentuh. "off": tanpa peta bayangan dan tanpa blob. */
+  shadowTier: TUNE<"auto" | "off" | "high" | "low">("auto"),
+  shadowMapSize: TUNE(1024),
+  shadowHalfW: TUNE(10), // kamera bayangan ortografik: ±10 m horizontal
+  shadowHalfH: TUNE(6), // ±6 m vertikal: prop di z=-3 menambah offset ±1,8 m karena cahaya miring
+  shadowNear: TUNE(4),
+  shadowFar: TUNE(34),
+  shadowBias: TUNE(-0.0004),
+  shadowNormalBias: TUNE(0.03),
+  moonOffset: TUNE<[number, number, number]>([-6, 12, 10]), // depan-atas-kiri dari pemain
+  moonIntensity: TUNE(0.95),
+  hemiIntensity: TUNE(0.9),
+  /** Jumlah SpotLight nyata yang dibagi ke semua sorot/senter (tetap, tanpa rekompilasi shader). */
+  maxSpotLights: TUNE(3),
+  blobOpacity: TUNE(0.5),
+  blobOpacityHigh: TUNE(0.3), // lebih tipis di HIGH karena sudah ada bayangan nyata
+  anyaBlob: TUNE<[number, number]>([0.9, 0.5]),
+  dogBlob: TUNE<[number, number]>([0.6, 0.3]),
+  sentryBlob: TUNE<[number, number]>([0.8, 0.5]),
+  jumpFadeM: TUNE(1.5), // tinggi lompat tempat blob Anya hilang
+  jumpShrink: TUNE(0.45), // seberapa banyak blob mengecil di puncak lompat
+  aoOpacity: TUNE(0.55),
+  underTruckOpacity: TUNE(0.7),
+  actorFogK: TUNE(0.35), // 1 = kabut penuh, 0 = tanpa kabut
+  actorRimBoost: TUNE(1.35),
+  toonSteps: TUNE<number[]>([58, 118, 188, 255]), // gradien toon 4 langkah
+};
+
+export const LIGHT_COLORS = {
+  beamCyan: "#7FD6DC", // berkas sorot menara (palet JSON tidak diubah)
+  tailRed: "#E8382E", // halo lampu belakang truk
+  jacketGlow: "#3D120E", // emissive hangat tipis di jaket Anya
+  warehouseNeon: "#7FD6F5",
+  bunkerNeon: "#7FE6FF",
+  cageLamp: "#BDEBFF",
+} as const;
+
+src/scenes/UrlFlags.ts
+
+// Saklar uji lewat query URL (tanpa menyentuh main.ts). Contoh: ?shadow=low&fx=off
+export function urlParam(name: string): string | null {
+  try {
+    return typeof location === "undefined" ? null : new URLSearchParams(location.search).get(name);
+  } catch {
+    return null;
+  }
+}
+
+src/scenes/ShadowKit.ts
+
+// Tingkat kualitas bayangan, rig "bulan" (kamera bayangan mengikuti pemain), dan penanda pelempar/penerima.
+import * as THREE from "three";
+import { LIGHT_TUNE as T } from "../levels/lightTune";
+import { urlParam } from "./UrlFlags";
+
+export type ShadowTier = "off" | "high" | "low";
+let tier: ShadowTier | null = null;
+
+/**
+ * high bila pointer: fine (PC), low untuk layar sentuh. Dihitung sekali.
+ * Query URL ?shadow=off|low|high menimpa semuanya. off = tanpa peta bayangan dan tanpa blob.
+ */
+export function shadowTier(): ShadowTier {
+  if (tier) return tier;
+  const q = urlParam("shadow");
+  if (q === "off" || q === "low" || q === "high") tier = q;
+  else if (T.shadowTier !== "auto") tier = T.shadowTier;
+  else tier = typeof matchMedia === "function" && matchMedia("(pointer: fine)").matches ? "high" : "low";
+  return tier;
+}
+
+/** Panggil SEBELUM material pertama dikompilasi. */
+export function applyRendererShadows(r: THREE.WebGLRenderer): void {
+  r.shadowMap.enabled = shadowTier() === "high";
+  r.shadowMap.type = THREE.PCFSoftShadowMap;
+}
+
+const Y = new THREE.Vector3(0, 1, 0);
+
+/** DirectionalLight bulan. Di HIGH kamera bayangan ortografik mengikuti pemain, dikunci ke piksel peta agar tak berkedip. */
+export class MoonRig {
+  readonly light: THREE.DirectionalLight;
+  private off = new THREE.Vector3(...T.moonOffset);
+  private right = new THREE.Vector3();
+  private up = new THREE.Vector3();
+  private p = new THREE.Vector3();
+  private tu = (2 * T.shadowHalfW) / T.shadowMapSize;
+  private tv = (2 * T.shadowHalfH) / T.shadowMapSize;
+
+  constructor(scene: THREE.Scene, hex: string) {
+    const l = new THREE.DirectionalLight(hex, T.moonIntensity);
+    l.name = "moon";
+    const dir = this.off.clone().negate().normalize();
+    this.right.crossVectors(dir, Y).normalize();
+    this.up.crossVectors(this.right, dir).normalize();
+    if (shadowTier() === "high") {
+      l.castShadow = true;
+      const s = l.shadow;
+      s.mapSize.set(T.shadowMapSize, T.shadowMapSize);
+      const c = s.camera;
+      c.left = -T.shadowHalfW; c.right = T.shadowHalfW;
+      c.top = T.shadowHalfH; c.bottom = -T.shadowHalfH;
+      c.near = T.shadowNear; c.far = T.shadowFar;
+      c.updateProjectionMatrix();
+      s.bias = T.shadowBias;
+      s.normalBias = T.shadowNormalBias;
+    }
+    this.light = l;
+    scene.add(l, l.target);
+    this.follow(0, 0);
+  }
+
+  follow(x: number, y: number): void {
+    this.p.set(x, y + 0.6, 0);
+    const u = this.p.dot(this.right), v = this.p.dot(this.up);
+    this.p.addScaledVector(this.right, Math.round(u / this.tu) * this.tu - u);
+    this.p.addScaledVector(this.up, Math.round(v / this.tv) * this.tv - v);
+    this.light.target.position.copy(this.p);
+    this.light.position.copy(this.p).add(this.off);
+  }
+}
+
+/**
+ * Set pelempar/penerima pada semua mesh toon buram di bawah root. InstancedMesh ikut (gundukan dan batu tanah);
+ * material transparan dan basic (emissive, halo, blob, AO, jejak kaki) dilewati.
+ */
+export function setShadows(root: THREE.Object3D, cast: boolean, receive: boolean): void {
+  root.traverse((c) => {
+    const m = c as THREE.Mesh;
+    if (!m.isMesh) return;
+    const mat = m.material as THREE.Material;
+    if (!(mat as THREE.MeshToonMaterial).isMeshToonMaterial || mat.transparent) return;
+    m.castShadow = cast;
+    m.receiveShadow = receive;
+  });
+}
+
+const CAST = new Set(["truck", "tower", "barrel", "crate", "poster_post", "fence_gap", "sack_pile", "gate", "warehouse", "bunker", "quarantine_cage"]);
+const RECV = new Set(["warehouse", "bunker", "gate", "drain", "truck"]);
+
+export const tagProp = (o: THREE.Object3D, kind: string): void => setShadows(o, CAST.has(kind), RECV.has(kind));
+/** Tanah hanya menerima; atap dan catwalk melempar dan menerima. */
+export const tagPlatform = (o: THREE.Object3D, kind: string): void => setShadows(o, kind !== "ground", true);
+
+src/scenes/ContactShadows.ts
+
+// Contact shadow: blob gelap radial di bawah aktor dan prop (satu helper bersama, material dipakai ulang).
+// Dengan ?shadow=off semua blob disembunyikan.
+import * as THREE from "three";
+import { LIGHT_TUNE as T } from "../levels/lightTune";
+import { shadowTier } from "./ShadowKit";
+import { radialTexture } from "./ToonKit";
+
+const GY = 0.02;
+let geo: THREE.BufferGeometry | null = null;
+let tex: THREE.CanvasTexture | null = null;
+const mats = new Map<string, THREE.MeshBasicMaterial>();
+
+const texture = () => (tex ??= radialTexture("rgba(0,0,0,0.9)", "rgba(0,0,0,0)"));
+const geometry = () => (geo ??= new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2));
+
+function makeMat(opacity: number): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
+    map: texture(), transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
+}
+
+/** Opasitas dasar: lebih tipis di HIGH karena bayangan nyata sudah ada; 0 bila ?shadow=off. */
+export const blobBase = (): number => {
+  const t = shadowTier();
+  return t === "off" ? 0 : t === "high" ? T.blobOpacityHigh : T.blobOpacity;
+};
+
+/** Blob datar di bidang XZ (w = lebar x, d = kedalaman z). Posisikan oleh pemanggil. */
+export function blob(w: number, d: number, opacity = blobBase()): THREE.Mesh {
+  const key = opacity.toFixed(2);
+  let mat = mats.get(key);
+  if (!mat) mats.set(key, (mat = makeMat(opacity)));
+  const m = new THREE.Mesh(geometry(), mat);
+  m.scale.set(w, 1, d);
+  m.visible = shadowTier() !== "off" && opacity > 0;
+  m.userData.blob = true;
+  return m;
+}
+
+/** Blob aktor. Anya: mengecil dan memudar mengikuti tinggi lompat (tinggi relatif ke permukaan terakhir yang dipijak). */
+export class ActorBlobs {
+  private anyaMesh: THREE.Mesh;
+  private anyaMat: THREE.MeshBasicMaterial;
+  private dogMesh: THREE.Mesh;
+  private sentries: THREE.Mesh[] = [];
+  private groundY = 0;
+
+  constructor(scene: THREE.Scene, nSentries: number) {
+    this.anyaMat = makeMat(blobBase());
+    this.anyaMesh = new THREE.Mesh(geometry(), this.anyaMat);
+    this.anyaMesh.visible = shadowTier() !== "off";
+    this.dogMesh = blob(T.dogBlob[0], T.dogBlob[1]);
+    scene.add(this.anyaMesh, this.dogMesh);
+    for (let i = 0; i < nSentries; i++) {
+      const b = blob(T.sentryBlob[0], T.sentryBlob[1]);
+      this.sentries.push(b);
+      scene.add(b);
+    }
+  }
+
+  anya(x: number, y: number, grounded: boolean, climbing: boolean, crawl: boolean): void {
+    if ((grounded && !climbing) || y < this.groundY) this.groundY = y;
+    const h = Math.max(0, y - this.groundY);
+    const k = Math.min(1, h / T.jumpFadeM);
+    const w = T.anyaBlob[0] * (crawl ? 1.6 : 1) * (1 - k * T.jumpShrink);
+    this.anyaMesh.scale.set(w, 1, T.anyaBlob[1] * (1 - k * T.jumpShrink));
+    this.anyaMesh.position.set(x, this.groundY + GY, 0.05);
+    this.anyaMat.opacity = blobBase() * (1 - k);
+  }
+
+  dog(x: number, y: number): void {
+    this.dogMesh.position.set(x, y + GY, 0.3);
+  }
+
+  sentry(i: number, x: number, y: number): void {
+    this.sentries[i]?.position.set(x, y + GY, -0.35);
+  }
+}
+
+src/scenes/InsidePostFX.ts
+
+// Pendar (bloom) opsional untuk perangkat kuat. Dimuat dinamis: bila gagal (offline/CDN), game
+// tetap jalan tanpa efek. Vignette sengaja lewat CSS (#vignette di index.html) agar murah di semua perangkat.
+import * as THREE from "three";
+import { urlParam } from "./UrlFlags";
+
+type Sizable = { setSize(w: number, h: number): void };
+
+/** Bloom hanya untuk pointer halus (desktop/laptop); layar sentuh memakai sprite cahaya murah. ?fx=off mematikannya. */
+export const postFxWanted = (): boolean => urlParam("fx") !== "off" && matchMedia("(pointer: fine)").matches;
+
+export class InsidePostFX {
+  private constructor(private composer: { render(): void; setSize(w: number, h: number): void }, private bloom: Sizable) {}
+
+  static async create(
+    renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, w: number, h: number,
+  ): Promise<InsidePostFX | null> {
+    try {
+      const base = "three/examples/jsm/postprocessing/";
+      const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await Promise.all([
+        import(/* @vite-ignore */ base + "EffectComposer.js"),
+        import(/* @vite-ignore */ base + "RenderPass.js"),
+        import(/* @vite-ignore */ base + "UnrealBloomPass.js"),
+        import(/* @vite-ignore */ base + "OutputPass.js"),
+      ]);
+      const pr = renderer.getPixelRatio();
+      const target = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples: 4 }); // MSAA tetap hidup
+      const composer = new EffectComposer(renderer, target);
+      composer.setPixelRatio(pr);
+      composer.setSize(w, h);
+      composer.addPass(new RenderPass(scene, camera));
+      // pendar halus: lampu sorot, lampu belakang truk, neon terowongan
+      const bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.42, 0.75, 0.65);
+      composer.addPass(bloom);
+      composer.addPass(new OutputPass());
+      return new InsidePostFX(composer, bloom);
+    } catch (err) {
+      console.warn("PostFX dilewati:", err);
+      return null;
+    }
+  }
+
+  setSize(w: number, h: number): void {
+    this.composer.setSize(w, h);
+    this.bloom.setSize(w / 2, h / 2);
+  }
+
+  render(): void {
+    this.composer.render();
+  }
+}
+
+src/scenes/DepthFar.ts
+
+// L5 (siluet industri jauh, z −14…−35, hanya segmen non-hutan) dan L6 (langit gradien + cahaya pucat).
+import * as THREE from "three";
+import type { LevelData } from "../levels/LevelSchema";
+import { DEPTH_TUNE as T } from "../levels/levelConfig";
+import { rng } from "./FoliageGeo";
+import { InstPool, xf } from "./InstPool";
+import { segFrame } from "./SegmentLook";
+import { radialTexture } from "./ToonKit";
+
+const BASE = "#18293A";
+
+export class DepthFar {
+  private sky: THREE.Mesh;
+  private glow: THREE.Mesh;
+
+  constructor(scene: THREE.Scene, private level: LevelData, fog: THREE.Color, top: THREE.Color) {
+    // Langit tidak di-tone-map: fog dan scene.background juga tidak, jadi horizon langit = warna kabut.
+    this.sky = new THREE.Mesh(
+      new THREE.PlaneGeometry(900, 160),
+      new THREE.ShaderMaterial({
+        uniforms: { uTop: { value: top }, uHor: { value: fog } },
+        vertexShader: "varying float vY; void main(){ vY = position.y; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0);} ",
+        fragmentShader: `
+          uniform vec3 uTop; uniform vec3 uHor; varying float vY;
+          void main(){
+            float t = smoothstep(-10.0, 45.0, vY);
+            gl_FragColor = vec4(mix(uHor, uTop, t), 1.0);
+            #include <colorspace_fragment>
+          }`,
+        depthWrite: false,
+        fog: false,
+        toneMapped: false,
+      }),
+    );
+    this.sky.position.set(90, 20, -90);
+    scene.add(this.sky);
+    this.glow = new THREE.Mesh(
+      new THREE.PlaneGeometry(170, 70),
+      new THREE.MeshBasicMaterial({ map: radialTexture("rgba(125,170,200,0.5)"), transparent: true, opacity: 0.6, depthWrite: false, fog: false }),
+    );
+    this.glow.position.set(0, 11, -52);
+    this.glow.frustumCulled = false;
+    scene.add(this.glow);
+    this.buildIndustry(scene, fog);
+  }
+
+  private buildIndustry(scene: THREE.Scene, fog: THREE.Color): void {
+    const lv = this.level, r = rng(11);
+    const first = lv.segments.findIndex((_, i) => segFrame(lv, i) !== "forest");
+    const x0 = (first < 0 ? 0 : lv.segments[first]!.x0) - 6, x1 = lv.bounds.maxX + 24;
+    const mat = new THREE.MeshBasicMaterial({ color: "#ffffff" });
+    const box = new InstPool(new THREE.BoxGeometry(1, 1, 1), mat, 420);
+    const cyl = new InstPool(new THREE.CylinderGeometry(1, 1, 1, 14), mat, 60);
+    const cone = new InstPool(new THREE.CylinderGeometry(0.08, 1, 1, 14), mat, 60);
+    const taper = new InstPool(new THREE.CylinderGeometry(0.62, 1, 1, 10), mat, 40);
+    const col = (z: number) => new THREE.Color(BASE).lerp(fog, Math.min(0.85, T.fogMixL5 + 0.35 * ((-z - 14) / 21)));
+    const bar = (ax: number, ay: number, bx: number, by: number, z: number, th: number, c: THREE.Color) =>
+      box.add(xf((ax + bx) / 2, (ay + by) / 2, z, Math.atan2(by - ay, bx - ax), Math.hypot(bx - ax, by - ay), th, th), c);
+
+    for (let x = x0; x < x1; x += 8 + r() * 12) {
+      const z = -14 - r() * 21, c = col(z), k = r();
+      if (k < 0.3) { // silo + tutup kerucut
+        const rr = 2 + r() * 2, h = 9 + r() * 6;
+        cyl.add(xf(x, h / 2, z, 0, rr, h, rr), c);
+        cone.add(xf(x, h + 0.9, z, 0, rr * 1.02, 1.8, rr * 1.02), c);
+      } else if (k < 0.5) { // cerobong
+        const h = 18 + r() * 8;
+        taper.add(xf(x, h / 2, z, 0, 0.8, h, 0.8), c);
+      } else if (k < 0.8) { // bangunan + ventilasi atap
+        const w = 8 + r() * 8, h = 5 + r() * 6;
+        box.add(xf(x, h / 2, z, 0, w, h, 6), c);
+        box.add(xf(x + (r() - 0.5) * w * 0.5, h + 0.5, z, 0, 1.6, 1, 2), c);
+      } else { // menara kisi: dua kaki miring ke dalam, ikatan silang tiap tingkat
+        const H = 20 + r() * 8, w0 = 2.2, w1 = 0.5, n = 5;
+        const wy = (y: number) => w0 + (w1 - w0) * (y / H);
+        bar(x - w0, 0, x - w1, H, z, 0.25, c);
+        bar(x + w0, 0, x + w1, H, z, 0.25, c);
+        for (let i = 0; i < n; i++) {
+          const ya = (H * i) / n, yb = (H * (i + 1)) / n;
+          bar(x - wy(ya), ya, x + wy(ya), ya, z, 0.14, c);
+          bar(x - wy(ya), ya, x + wy(yb), yb, z, 0.12, c);
+          bar(x + wy(ya), ya, x - wy(yb), yb, z, 0.12, c);
+        }
+        box.add(xf(x, H + 0.3, z, 0, 2 * w1 + 1, 0.6, 1.4), c);
+      }
+    }
+    // tiang listrik + kabel melengkung (z −14,5 = tepi depan L5)
+    const pz = -14.5, pc = col(pz), wire: number[] = [];
+    let prev: THREE.Vector3 | null = null;
+    for (let x = x0 + 8; x < x1; x += 14) {
+      box.add(xf(x, 4.5, pz, 0, 0.18, 9, 0.18), pc);
+      box.add(xf(x, 8.4, pz, 0, 1.6, 0.1, 0.1), pc);
+      const t = new THREE.Vector3(x, 8.4, pz);
+      if (prev) {
+        for (let i = 0; i < 8; i++) {
+          const a = prev.clone().lerp(t, i / 8), b = prev.clone().lerp(t, (i + 1) / 8);
+          a.y -= Math.sin((Math.PI * i) / 8) * 0.9;
+          b.y -= Math.sin((Math.PI * (i + 1)) / 8) * 0.9;
+          wire.push(a.x, a.y, a.z, b.x, b.y, b.z);
+        }
+      }
+      prev = t;
+    }
+    for (const p of [box, cyl, cone, taper]) { p.finish(); scene.add(p.mesh); }
+    const wg = new THREE.BufferGeometry();
+    wg.setAttribute("position", new THREE.Float32BufferAttribute(wire, 3));
+    scene.add(new THREE.LineSegments(wg, new THREE.LineBasicMaterial({ color: pc })));
+  }
+
+  update(camX: number): void {
+    this.sky.position.x = camX;
+    this.glow.position.x = camX;
+  }
+}
+
+src/scenes/LightRigs.ts
+
+// Rig cahaya sorot menara (kerucut volumetrik + bercak tanah) dan senter penjaga.
+// Cahaya nyata TIDAK dimiliki rig: rig menulis SpotSpec, SpotPool yang memberi SpotLight (jumlah tetap).
+import * as THREE from "three";
+import type { LevelSearchlight, LevelSentry } from "../levels/LevelSchema";
+import { rgba } from "./GlowKit";
+import { type SpotSpec, newSpec } from "./SpotPool";
+import { coneGeometry, lightConeMaterial, radialTexture } from "./ToonKit";
+
+const DOWN = new THREE.Vector3(0, -1, 0);
+
+export class SearchlightRig {
+  readonly group = new THREE.Group();
+  readonly spec: SpotSpec;
+  private cone: THREE.Mesh;
+  private spot: THREE.Mesh;
+  private lamp: THREE.Mesh;
+  private on: number;
+  private tgt = new THREE.Vector3();
+  private dir = new THREE.Vector3();
+
+  constructor(private def: LevelSearchlight, private head: THREE.Vector3, colorHex: string) {
+    this.on = def.enabled ? 1 : 0; // sorot yang mati di JSON tidak berkedip hidup di frame pertama
+    this.spec = newSpec(colorHex, 0.55, 34);
+    this.spec.pos.copy(head);
+    this.cone = new THREE.Mesh(coneGeometry(def.spotRadius), lightConeMaterial(colorHex, 0.5));
+    this.cone.position.copy(head);
+    this.cone.frustumCulled = false;
+    this.spot = new THREE.Mesh(
+      new THREE.PlaneGeometry(def.spotRadius * 2.6, def.spotRadius * 4),
+      new THREE.MeshBasicMaterial({ map: radialTexture(rgba(colorHex, 0.55)), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    this.spot.rotation.x = -Math.PI / 2;
+    this.lamp = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 8), new THREE.MeshBasicMaterial({ color: colorHex }));
+    this.lamp.position.copy(head);
+    this.group.visible = this.on > 0.02;
+    this.group.add(this.cone, this.spot, this.lamp);
+  }
+
+  update(spotX: number, enabled: boolean, dt: number): void {
+    this.on += ((enabled ? 1 : 0) - this.on) * Math.min(1, dt * 6);
+    this.group.visible = this.on > 0.02;
+    this.tgt.set(spotX, this.def.aim.groundY, 0.2);
+    this.dir.subVectors(this.tgt, this.head);
+    const len = this.dir.length();
+    this.cone.quaternion.setFromUnitVectors(DOWN, this.dir.normalize());
+    this.cone.scale.set(1, len, 1);
+    (this.cone.material as THREE.ShaderMaterial).uniforms.uK.value = 0.5 * this.on;
+    this.spot.position.set(spotX, this.def.aim.groundY + 0.02, 0.4);
+    (this.spot.material as THREE.MeshBasicMaterial).opacity = this.on;
+    const s = this.spec;
+    s.on = this.on > 0.02;
+    s.x = spotX;
+    s.target.copy(this.tgt);
+    s.intensity = 60 * this.on;
+    s.angle = Math.atan(this.def.spotRadius / len) * 1.15;
+  }
+}
+
+/** Senter penjaga: kerucut sesuai vision (range, fov, aimDown) mengikuti arah patroli. */
+export class FlashlightRig {
+  readonly group = new THREE.Group();
+  readonly spec: SpotSpec;
+  private cone: THREE.Mesh;
+  private o = new THREE.Vector3();
+  private d = new THREE.Vector3();
+
+  constructor(private def: LevelSentry, colorHex: string) {
+    const half = ((def.vision.fovDeg / 2) * Math.PI) / 180;
+    const r = def.vision.rangeM * Math.tan(half);
+    this.cone = new THREE.Mesh(coneGeometry(r), lightConeMaterial(colorHex, 0.32));
+    this.cone.scale.set(1, def.vision.rangeM, 1);
+    this.cone.frustumCulled = false;
+    this.spec = newSpec(colorHex, 0.4, def.vision.rangeM * 1.6);
+    this.spec.angle = half;
+    this.spec.intensity = 40;
+    this.spec.on = def.enabled;
+    this.group.add(this.cone);
+  }
+
+  update(eye: { x: number; y: number }, dir: 1 | -1, alert: number): void {
+    const a = (this.def.vision.aimDownDeg * Math.PI) / 180;
+    this.d.set(Math.cos(a) * dir, -Math.sin(a), 0);
+    this.o.set(eye.x, eye.y - 0.45, 0.5);
+    this.cone.position.copy(this.o);
+    this.cone.quaternion.setFromUnitVectors(DOWN, this.d);
+    (this.cone.material as THREE.ShaderMaterial).uniforms.uK.value = 0.32 + alert * 0.4;
+    this.spec.x = eye.x;
+    this.spec.pos.copy(this.o);
+    this.spec.target.copy(this.o).addScaledVector(this.d, 5);
+  }
+}
+
+Laporan perbaikan setelah Prompt 2
+
+Berkas berubah (7): lightTune.ts, ShadowKit.ts, ContactShadows.ts, InsidePostFX.ts, DepthFar.ts, LightRigs.ts, dan satu berkas baru UrlFlags.ts. LevelLoader.ts tidak diubah.
+
+Per butir
+
+    shadowHalfH 3,5 menjadi 6.
+    setShadows kini ikut menandai InstancedMesh. Gundukan dan batu GroundContour memakai toon() buram, jadi sekarang menerima bayangan. Material transparan dan basic tetap dilewati, termasuk jejak kaki instanced.
+    Sky memakai toneMapped: false dan hanya colorspace_fragment. Kerucut cahaya tidak diubah.
+    ?shadow=off|low|high menimpa tingkat bayangan, dan ?fx=off membuat postFxWanted() false. Parameter dibaca di UrlFlags.ts dalam src/scenes/.
+    SearchlightRig memulai on dari def.enabled, dan FlashlightRig.spec.on mengikuti def.enabled.
+
+Nilai TUNE baru: hanya shadowHalfH, dari 3,5 ke 6. Tipe LIGHT_TUNE.shadowTier sekarang juga menerima "off".
+
+Keputusan yang perlu Anda ketahui
+
+    ?shadow=off berarti tanpa peta bayangan dan tanpa blob, supaya jadi pembanding yang bersih. AO gradien (dinding, kolong truk) tetap tampil. Kalau Anda ingin off hanya mematikan peta bayangan dengan blob tetap ada, itu setara low.
+    postFxWanted() tetap hanya true untuk pointer: fine. ?fx=off hanya mematikan, tidak memaksa menyalakan di HP.
+    Dengan halfH 6, kerapatan peta bayangan vertikal turun dari sekitar 146 ke 85 piksel per meter. Horizontal tetap 51 piksel per meter.
+    Saat bloom aktif, OutputPass men-tone-map seluruh gambar, termasuk langit dan latar, jadi kesamaan horizon tetap terjaga. Tanpa bloom (HP), langit, latar, dan kabut sama-sama tidak di-tone-map. Efek toneMapped: false hanya terlihat di jalur HP.
+    Kerucut senter penjaga yang enabled: false masih tampil sebagai kerucut visual. Hanya cahaya nyatanya yang mati. Saya tidak mengubahnya karena di luar daftar. Kalau semua penjaga di JSON enabled: true, ini tidak berpengaruh.
+
+Belum terverifikasi
+
+    npm run typecheck dan npm run sim belum dijalankan; di lingkungan saya tidak ada Node.
+    Render belum diuji di browser maupun HP.
+    Bayangan prop belakang di z=−3 belum dilihat, jadi belum pasti halfH 6 cukup. shadowBias dan shadowNormalBias belum dicek di peta yang lebih renggang.
+    Gundukan dan batu yang kini menerima bayangan belum dilihat. Belum jelas apakah terlihat natural atau terlalu gelap, karena material mereka sudah gelap.
+    ?shadow dan ?fx belum diuji dengan URL nyata. shadowTier() dihitung sekali saat pertama dipanggil, jadi mengubah URL butuh muat ulang halaman.
+

@@ -2,7 +2,9 @@
 import * as THREE from "three";
 import type { LevelHazard, LevelPlatform, LevelProp } from "./LevelSchema";
 import { PROP_COLORS as C, RENDER_TUNE } from "./levelConfig";
-import { groundTexture, radialTexture, toon } from "../scenes/ToonKit";
+import { LIGHT_COLORS as LC } from "./lightTune";
+import { floorWash, halo } from "../scenes/GlowKit";
+import { groundTexture, toon } from "../scenes/ToonKit";
 import { box, cyl, wireCage } from "./PropBuilders";
 
 const FRONT_Z = 5; // tepi depan lantai; sisanya membentang ke belakang
@@ -84,13 +86,15 @@ export function buildWarehouse(p: LevelProp): THREE.Object3D {
     g.add(c);
     if ((i + r) % 3 !== 1) for (const dx of [-0.06, 0.06]) g.add(box(0.035, 0.035, 0.02, eyeMat, cx + dx + (i % 2) * 0.15, cy - 0.12, -2.2));
   }
-  // lampu neon redup di plafon
+  // lampu neon redup di plafon: emissive + halo + bias cahaya lantai (tanpa PointLight)
   const neon = new THREE.MeshBasicMaterial({ color: C.fluorescent });
   for (const x of [5, 13, 20]) {
     g.add(box(1.4, 0.06, 0.18, neon, x, p.h - 0.5, -1.4));
-    const l = new THREE.PointLight("#7FD6F5", 6, 9, 1.8);
-    l.position.set(x, p.h - 1, -1.0);
-    g.add(l);
+    const h = halo(LC.warehouseNeon, 3.4, 1.7, 0.55);
+    h.position.set(x, p.h - 0.7, -1.2);
+    const w = floorWash(LC.warehouseNeon, 5.5, 3.6, 0.26);
+    w.position.set(x, 0.03, -1.0);
+    g.add(h, w);
   }
   return g;
 }
@@ -108,9 +112,12 @@ export function buildQuarantineCage(p: LevelProp): THREE.Object3D {
   hinge.add(door);
   g.add(hinge);
   g.userData.door = hinge;
-  const lamp = new THREE.PointLight("#BDEBFF", 3, 4, 2);
-  lamp.position.set(p.w / 2, p.h + 1.2, 0.4);
-  g.add(lamp);
+  // lampu sangkar: halo + bias lantai (tanpa PointLight)
+  const h = halo(LC.cageLamp, 1.8, 1.8, 0.5);
+  h.position.set(p.w / 2, p.h + 1.2, 0.4);
+  const w = floorWash(LC.cageLamp, 3, 2, 0.22);
+  w.position.set(p.w / 2, 0.03, -0.2);
+  g.add(h, w);
   return g;
 }
 
@@ -158,15 +165,17 @@ export function buildBunker(p: LevelProp): THREE.Object3D {
   g.add(box(p.w, 0.4, 4.6, toon("#121E2A"), p.w / 2 + 0.5, p.h + 0.2, -1.0)); // plafon terowongan
   g.add(box(p.w, p.h, 0.3, toon("#16242F", 0.2), p.w / 2 + 0.5, p.h / 2, -2.9)); // dinding belakang
   for (let x = 2; x < p.w; x += 2.4) g.add(box(0.2, p.h, 0.3, toon("#0F1922"), x, p.h / 2, -2.7));
+  // neon bunker: emissive + halo + bias lantai (tanpa PointLight)
   const neon = new THREE.MeshBasicMaterial({ color: C.fluorescent });
   for (const x of [3, 8, 13]) {
     g.add(box(1.6, 0.07, 0.2, neon, x, p.h - 0.08, -1.2));
-    const l = new THREE.PointLight("#7FE6FF", 9, 8, 1.6);
-    l.position.set(x, p.h - 0.6, -0.6);
-    g.add(l);
+    const h = halo(LC.bunkerNeon, 3.4, 1.6, 0.6);
+    h.position.set(x, p.h - 0.6, -0.8);
+    const w = floorWash(LC.bunkerNeon, 6, 3.4, 0.3);
+    w.position.set(x, 0.03, -1.0);
+    g.add(h, w);
   }
-  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: radialTexture("rgba(127,230,255,0.5)"), blending: THREE.AdditiveBlending, depthWrite: false }));
-  glow.scale.set(6, 3, 1);
+  const glow = halo(LC.bunkerNeon, 6, 3, 0.5);
   glow.position.set(4, p.h - 0.4, -0.5);
   g.add(glow);
   // gundukan tanah di atas terowongan

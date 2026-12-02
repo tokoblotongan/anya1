@@ -1,13 +1,18 @@
-// Proksi visual Anya, anjing Wire Fox Terrier, dan penjaga — primitif + animasi prosedural.
+// Proksi visual Anya, anjing Wire Fox Terrier, dan penjaga: primitif + animasi prosedural.
 // Hanya visual: posisi/pose dibaca dari Level1Logic. anya.glb (src/character3d/) bisa
 // menggantikan AnyaProxy kapan saja selama mengikuti antarmuka ActorView yang sama.
 import * as THREE from "three";
+import { LIGHT_COLORS as LC, LIGHT_TUNE as LT } from "../levels/lightTune";
 import { PROP_COLORS as C } from "../levels/levelConfig";
 import { toon } from "./ToonKit";
 import type { Pose } from "./PlayerController";
 
 export type ActorPose = { x: number; y: number; vx: number; facing: 1 | -1; pose: Pose; grounded: boolean; pushing: boolean; climbing: boolean; frozen: boolean };
 export interface ActorView { root: THREE.Object3D; update(s: ActorPose, dt: number): void }
+
+/** Material aktor: rim biru lebih kuat dan kabut dikurangi, supaya terbaca di depan latar. */
+const A = (hex: string, rim: number, rimHex: string, emissive = "#000000") =>
+  toon(hex, rim * LT.actorRimBoost, rimHex, emissive, LT.actorFogK);
 
 const caps = (r: number, len: number, mat: THREE.Material) => new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 4, 10), mat);
 const sph = (r: number, mat: THREE.Material) => new THREE.Mesh(new THREE.SphereGeometry(r, 14, 10), mat);
@@ -29,11 +34,11 @@ export class AnyaProxy implements ActorView {
   private dip = 0; // tekuk lutut sesaat saat mendarat
 
   constructor(accentHex: string, rimHex: string) {
-    const jacket = toon(accentHex, 0.9, rimHex);
-    const skin = toon(C.skin, 0.6, rimHex);
-    const hair = toon(C.hair, 0.8, rimHex);
-    const pants = toon(C.pants, 0.7, rimHex);
-    const boots = toon(C.boots, 0.6, rimHex);
+    const jacket = A(accentHex, 0.9, rimHex, LC.jacketGlow); // titik fokus hangat
+    const skin = A(C.skin, 0.6, rimHex);
+    const hair = A(C.hair, 0.8, rimHex);
+    const pants = A(C.pants, 0.7, rimHex);
+    const boots = A(C.boots, 0.6, rimHex);
     this.body.position.y = 0.62;
     this.root.add(this.body);
     this.body.add(this.torso);
@@ -57,7 +62,7 @@ export class AnyaProxy implements ActorView {
     const bangs = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.06, 0.05), hair);
     bangs.position.set(0, 0.82, 0.1);
     this.torso.add(coat, chest, collar, hood, head, hairCap, bob, bangs);
-    // kaki: paha → lutut → betis + bot
+    // kaki: paha, lutut, betis + bot
     const mkLeg = (side: number): [THREE.Group, THREE.Group] => {
       const thigh = limb(caps(0.06, 0.2, pants), 0.15);
       thigh.position.set(0.08 * side, 0, 0);
@@ -86,7 +91,7 @@ export class AnyaProxy implements ActorView {
     this.armL = mkArm(1);
     this.armR = mkArm(-1);
     // tali tuntun kosong yang tergulung di tangan (cerita tanpa kata)
-    this.leash = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.012, 5, 14), toon("#1B1F25", 0.5, rimHex));
+    this.leash = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.012, 5, 14), A("#1B1F25", 0.5, rimHex));
     this.leash.position.set(0, -0.42, 0.02);
     this.armR.add(this.leash);
   }
@@ -143,8 +148,8 @@ export class DogProxy implements ActorView {
   private yaw = -Math.PI / 2;
 
   constructor(rimHex: string) {
-    const white = toon(C.dogWhite, 1.1, rimHex);
-    const patch = toon(C.dogPatch, 0.6, rimHex);
+    const white = A(C.dogWhite, 1.1, rimHex);
+    const patch = A(C.dogPatch, 0.6, rimHex);
     const body = caps(0.12, 0.3, white);
     body.rotation.x = Math.PI / 2;
     body.position.y = 0.33;
@@ -157,7 +162,7 @@ export class DogProxy implements ActorView {
     const skull = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.17), white);
     const snout = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.09, 0.13), white);
     snout.position.set(0, -0.03, 0.13);
-    const nose = sph(0.025, toon("#0B0B0B"));
+    const nose = sph(0.025, A("#0B0B0B", 0, rimHex));
     nose.position.set(0, -0.01, 0.2);
     for (const s of [-1, 1]) {
       const ear = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.08, 4), patch);
@@ -168,7 +173,7 @@ export class DogProxy implements ActorView {
     this.head.add(skull, snout, nose);
     this.root.add(this.head);
     // kalung transmiter logam + kunci akses tergantung
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.018, 6, 14), toon("#3A4652", 0.8, "#CBEAF8"));
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.018, 6, 14), A("#3A4652", 0.8, "#CBEAF8"));
     collar.rotation.x = Math.PI / 2 - 0.4;
     collar.position.set(0, 0.4, 0.18);
     const key = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.08, 0.012), new THREE.MeshToonMaterial({ color: "#9FA9A0", emissive: "#2C3A3E" }));
@@ -211,16 +216,16 @@ export class DogProxy implements ActorView {
 /** Penjaga bermantel di catwalk dengan senter. */
 export function buildSentry(rimHex: string): THREE.Group {
   const g = new THREE.Group();
-  const coat = toon("#0E161E", 0.7, rimHex);
+  const coat = A("#0E161E", 0.7, rimHex);
   const body = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.3, 1.25, 10), coat);
   body.position.y = 0.95;
-  const head = sph(0.13, toon("#1A222A", 0.6, rimHex));
+  const head = sph(0.13, A("#1A222A", 0.6, rimHex));
   head.position.y = 1.72;
   const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.04, 12), coat);
   hat.position.y = 1.82;
   const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.13, 0.14, 10), coat);
   crown.position.y = 1.9;
-  const legs = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.4, 0.2), toon("#080C10"));
+  const legs = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.4, 0.2), A("#080C10", 0, rimHex));
   legs.position.y = 0.2;
   const arm = caps(0.06, 0.4, coat);
   arm.rotation.x = -1.1;

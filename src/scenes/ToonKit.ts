@@ -1,13 +1,16 @@
 // Material cel-shading + rim light biru, dan tekstur kanvas prosedural (tanpa file aset).
 import * as THREE from "three";
+import { LIGHT_TUNE } from "../levels/lightTune";
 
 let gradient: THREE.DataTexture | null = null;
 
-/** Gradien 3 tingkat untuk MeshToonMaterial (bayangan tegas ala anime). */
+/** Gradien 4 tingkat untuk MeshToonMaterial (bayangan bertahap, lebih mirip lukisan). */
 export function toonGradient(): THREE.DataTexture {
   if (gradient) return gradient;
-  const data = new Uint8Array([60, 60, 60, 255, 150, 150, 150, 255, 255, 255, 255, 255]);
-  gradient = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
+  const steps = LIGHT_TUNE.toonSteps;
+  const data = new Uint8Array(steps.length * 4);
+  steps.forEach((v, i) => data.set([v, v, v, 255], i * 4));
+  gradient = new THREE.DataTexture(data, steps.length, 1, THREE.RGBAFormat);
   gradient.minFilter = THREE.NearestFilter;
   gradient.magFilter = THREE.NearestFilter;
   gradient.needsUpdate = true;
@@ -16,25 +19,43 @@ export function toonGradient(): THREE.DataTexture {
 
 const cache = new Map<string, THREE.Material>();
 
-/** Toon + rim fresnel. rim=0 → tanpa rim (untuk properti latar). */
-export function toon(hex: string, rim = 0.0, rimHex = "#7FB4E0", emissive = "#000000"): THREE.MeshToonMaterial {
-  const key = `${hex}|${rim}|${rimHex}|${emissive}`;
+const FOG_PATCH = `
+  #ifdef USE_FOG
+    #ifdef FOG_EXP2
+      float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
+    #else
+      float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+    #endif
+    gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor * uFogK );
+  #endif
+`;
+
+/**
+ * Toon + rim fresnel. rim=0: tanpa rim (properti latar).
+ * fogK < 1 mengurangi pengaruh kabut pada material ini (dipakai aktor agar lebih terbaca).
+ */
+export function toon(hex: string, rim = 0.0, rimHex = "#7FB4E0", emissive = "#000000", fogK = 1): THREE.MeshToonMaterial {
+  const key = `${hex}|${rim}|${rimHex}|${emissive}|${fogK}`;
   const hit = cache.get(key);
   if (hit) return hit as THREE.MeshToonMaterial;
   const m = new THREE.MeshToonMaterial({ color: hex, gradientMap: toonGradient(), emissive });
-  if (rim > 0) {
+  if (rim > 0 || fogK < 1) {
     const rimColor = new THREE.Color(rimHex);
     m.onBeforeCompile = (sh) => {
       sh.uniforms.uRim = { value: rimColor };
       sh.uniforms.uRimK = { value: rim };
-      sh.fragmentShader = "uniform vec3 uRim; uniform float uRimK;\n" + sh.fragmentShader;
-      const inject = `
-        float rimF = 1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
-        outgoingLight += uRim * pow(rimF, 2.6) * uRimK;
-      `;
-      sh.fragmentShader = sh.fragmentShader
-        .replace("#include <opaque_fragment>", inject + "\n#include <opaque_fragment>")
-        .replace("#include <output_fragment>", inject + "\n#include <output_fragment>");
+      sh.uniforms.uFogK = { value: fogK };
+      sh.fragmentShader = "uniform vec3 uRim; uniform float uRimK; uniform float uFogK;\n" + sh.fragmentShader;
+      if (rim > 0) {
+        const inject = `
+          float rimF = 1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
+          outgoingLight += uRim * pow(rimF, 2.6) * uRimK;
+        `;
+        sh.fragmentShader = sh.fragmentShader
+          .replace("#include <opaque_fragment>", inject + "\n#include <opaque_fragment>")
+          .replace("#include <output_fragment>", inject + "\n#include <output_fragment>");
+      }
+      if (fogK < 1) sh.fragmentShader = sh.fragmentShader.replace("#include <fog_fragment>", FOG_PATCH);
     };
     m.customProgramCacheKey = () => key;
   }
@@ -94,7 +115,7 @@ export function posterTexture(): THREE.CanvasTexture {
   return t;
 }
 
-/** Bercak radial lembut (genangan cahaya sorot di tanah, lampu, glow). */
+/** Bercak radial lembut (genangan cahaya, halo lampu, blob bayangan). */
 export function radialTexture(inner = "rgba(255,255,255,1)", outer = "rgba(255,255,255,0)"): THREE.CanvasTexture {
   const [c, g] = canvas(128, 128);
   const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
@@ -103,7 +124,9 @@ export function radialTexture(inner = "rgba(255,255,255,1)", outer = "rgba(255,2
   gr.addColorStop(1, outer);
   g.fillStyle = gr;
   g.fillRect(0, 0, 128, 128);
-  return new THREE.CanvasTexture(c);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }
 
 /** Tanah lumpur basah dengan noise halus. */
@@ -122,7 +145,7 @@ export function groundTexture(baseHex: string): THREE.CanvasTexture {
   return t;
 }
 
-/** Kerucut cahaya volumetrik palsu (additive, fade di tepi & ujung). */
+/** Kerucut cahaya volumetrik palsu (additive, fade di tepi dan ujung). */
 export function lightConeMaterial(hex: string, strength = 0.55): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: { uColor: { value: new THREE.Color(hex) }, uK: { value: strength } },
@@ -141,6 +164,8 @@ export function lightConeMaterial(hex: string, strength = 0.55): THREE.ShaderMat
         float edge = pow(abs(dot(normalize(vN), normalize(vV))), 1.6);
         float along = mix(1.0, 0.35, vT) * smoothstep(0.0, 0.06, vT);
         gl_FragColor = vec4(uColor * edge * along * uK, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }`,
     transparent: true,
     depthWrite: false,
@@ -157,7 +182,7 @@ export function coneGeometry(radius: number): THREE.BufferGeometry {
   return g;
 }
 
-/** Sinar kabut: memudar halus di kiri-kanan (gradasi horizontal) dan atas-bawah, tanpa tepi kotak. */
+/** Sinar kabut: memudar halus di kiri-kanan dan atas-bawah, tanpa tepi kotak. */
 export function softRayTexture(): THREE.CanvasTexture {
   const [c, g] = canvas(256, 256);
   const h = g.createLinearGradient(0, 0, 256, 0);
@@ -173,5 +198,7 @@ export function softRayTexture(): THREE.CanvasTexture {
   v.addColorStop(1, "rgba(255,255,255,0)");
   g.fillStyle = v;
   g.fillRect(0, 0, 256, 256);
-  return new THREE.CanvasTexture(c);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }

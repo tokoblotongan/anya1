@@ -1,10 +1,13 @@
-// Atmosfer 2.5D ala INSIDE: cahaya dingin + rim biru es, berkas cahaya kabut, hujan miring, kilat alarm.
-// Lapisan kedalaman (bingkai depan, hutan, siluet industri, langit, kabut) ada di DepthStack.
+// Atmosfer 2.5D ala INSIDE: cahaya dingin + rim biru es, bulan pembawa bayangan, berkas cahaya kabut,
+// hujan miring, lampu alarm (emissive + halo, tanpa PointLight). Lapisan kedalaman ada di DepthStack.
 import * as THREE from "three";
 import type { LevelData } from "../levels/LevelSchema";
 import { CAMERA_TUNE, PROP_COLORS as C, RENDER_TUNE } from "../levels/levelConfig";
+import { LIGHT_TUNE } from "../levels/lightTune";
 import { DepthStack } from "./DepthStack";
+import { halo } from "./GlowKit";
 import { type ViewInfo, blendedLook, defaultView, segmentWeights } from "./SegmentLook";
+import { MoonRig } from "./ShadowKit";
 import { softRayTexture } from "./ToonKit";
 
 /** Kedalaman z untuk faktor paralaks p pada kamera perspektif berjarak D. */
@@ -13,10 +16,11 @@ export const depthForParallax = (p: number, D = CAMERA_TUNE.distance) => D * (1 
 export class AtmosphereFX {
   private rain?: THREE.LineSegments;
   private rainPos?: Float32Array;
-  private alarmLights: THREE.PointLight[] = [];
   private beacons: THREE.Mesh[] = [];
+  private halos: THREE.Sprite[] = [];
   private rays: THREE.Mesh[] = [];
   private depth: DepthStack;
+  private moon: MoonRig;
   private fogObj: THREE.FogExp2;
   private w: number[] = [];
 
@@ -29,18 +33,22 @@ export class AtmosphereFX {
     this.fogObj = new THREE.FogExp2(fogColor, level.look.fogDensity);
     scene.fog = this.fogObj;
 
-    // cahaya: langit biru, kunci dingin dari depan-atas, rim biru dari belakang
-    scene.add(new THREE.HemisphereLight(pal.bgFogHorizonHex, pal.fgSilhouetteHex, 1.1));
-    const key = new THREE.DirectionalLight(pal.keyLightColdHex, 0.55);
-    key.position.set(-6, 12, 10);
+    // cahaya: langit biru, bulan dari depan-atas-kiri (pembawa bayangan di HIGH), rim biru dari belakang
+    scene.add(new THREE.HemisphereLight(pal.bgFogHorizonHex, pal.fgSilhouetteHex, LIGHT_TUNE.hemiIntensity));
+    this.moon = new MoonRig(scene, pal.keyLightColdHex);
     const rim = new THREE.DirectionalLight(pal.rimLightBlueHex, 1.8);
     rim.position.set(4, 7, -12);
-    scene.add(key, rim);
+    scene.add(rim);
 
     this.depth = new DepthStack(scene, level, fogColor, top);
     if (level.look.rain) this.buildRain();
     this.buildSoftRays();
     this.buildAlarm();
+  }
+
+  /** Kamera bayangan bulan mengikuti pemain. */
+  follow(x: number, y: number): void {
+    this.moon.follow(x, y);
   }
 
   /** Berkas cahaya miring menembus kabut hutan; tanpa SpotLight, hanya bidang bertekstur lembut. */
@@ -80,17 +88,18 @@ export class AtmosphereFX {
     p.set([x, y, z, x - RENDER_TUNE.rainSlant * len, y - len, z], i * 6);
   }
 
+  /** Lampu alarm: bola emissive + halo biru yang berkedip. Selalu ada di scene, jadi shader tidak rekompilasi. */
   private buildAlarm(): void {
     const at = this.level.props.find((p) => p.interactable === "rescueDog");
     const gate = this.level.props.find((p) => p.interactable === "unlockGate");
     for (const x of [at ? at.x + 3 : 0, gate ? gate.x - 2 : 0, gate ? gate.x - 12 : 0]) {
-      const l = new THREE.PointLight(C.alarmBlue, 0, 14, 1.4);
-      l.position.set(x, 4.2, 0.8);
       const b = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), new THREE.MeshBasicMaterial({ color: "#123049" }));
       b.position.set(x, 4.4, -1.8);
-      this.scene.add(l, b);
-      this.alarmLights.push(l);
+      const h = halo(C.alarmBlue, 3.4, 3.4, 0);
+      h.position.set(x, 4.4, -1.6);
+      this.scene.add(b, h);
       this.beacons.push(b);
+      this.halos.push(h);
     }
   }
 
@@ -115,8 +124,10 @@ export class AtmosphereFX {
       }
       (this.rain.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     }
-    const on = alarm && Math.sin(time * 9) > 0;
-    this.alarmLights.forEach((l, i) => (l.intensity = alarm ? (Math.sin(time * 9 + i) > 0 ? 18 : 2) : 0));
-    for (const b of this.beacons) (b.material as THREE.MeshBasicMaterial).color.set(on ? "#7CC8FF" : "#123049");
+    for (let i = 0; i < this.halos.length; i++) {
+      const on = alarm && Math.sin(time * 9 + i) > 0;
+      this.halos[i].material.opacity = alarm ? (on ? 0.95 : 0.12) : 0;
+      (this.beacons[i].material as THREE.MeshBasicMaterial).color.set(on ? "#7CC8FF" : "#123049");
+    }
   }
 }

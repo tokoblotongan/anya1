@@ -14,14 +14,22 @@ export class DepthFar {
   private glow: THREE.Mesh;
 
   constructor(scene: THREE.Scene, private level: LevelData, fog: THREE.Color, top: THREE.Color) {
+    // Langit tidak di-tone-map: fog dan scene.background juga tidak, jadi horizon langit = warna kabut.
     this.sky = new THREE.Mesh(
       new THREE.PlaneGeometry(900, 160),
       new THREE.ShaderMaterial({
         uniforms: { uTop: { value: top }, uHor: { value: fog } },
         vertexShader: "varying float vY; void main(){ vY = position.y; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0);} ",
-        fragmentShader: "uniform vec3 uTop; uniform vec3 uHor; varying float vY; void main(){ float t = smoothstep(-10.0, 45.0, vY); gl_FragColor = vec4(mix(uHor, uTop, t), 1.0);} ",
+        fragmentShader: `
+          uniform vec3 uTop; uniform vec3 uHor; varying float vY;
+          void main(){
+            float t = smoothstep(-10.0, 45.0, vY);
+            gl_FragColor = vec4(mix(uHor, uTop, t), 1.0);
+            #include <colorspace_fragment>
+          }`,
         depthWrite: false,
         fog: false,
+        toneMapped: false,
       }),
     );
     this.sky.position.set(90, 20, -90);

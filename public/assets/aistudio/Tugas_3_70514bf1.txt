@@ -1,0 +1,950 @@
+Saya hanya bisa melihat versi lama AtmosphereFX, Level1Scene, LevelLoader dan ToonKit (sebelum Prompt 1 dan 2). Lampiran "kode terbaru" tidak ikut terkirim di pesan ini, dan hasil Prompt 1 dan 2 tidak ada di konteks saya. Menulis ulang tiga berkas itu dari ingatan berisiko menghapus pekerjaan sebelumnya, misalnya SpotPool, DepthStack dan MoonRig. Karena itu Prompt 3 saya kerjakan sebagai 8 modul baru yang berdiri sendiri. Tiga berkas lama cukup diberi sisipan kecil yang saya tulis di bagian bawah.
+
+src/levels/fxTune.ts
+
+// Konstanta TUNE Prompt 3: hujan, pantulan genangan, dinding lumpur, film, kamera. Semua belum diukur di perangkat nyata.
+const TUNE = <T>(v: T): T => v;
+
+export type RainLayerSpec = {
+  z: number; // kedalaman plane (kamera di z=20)
+  tile: number; // ukuran satu ulangan tekstur (m)
+  opacity: number;
+  fall: number; // laju jatuh (m/dtk)
+  widthPx: number; // tebal goresan pada tekstur 512 px
+  count: number; // jumlah goresan per tile
+  lenPx: [number, number];
+  follow: number; // 0..1 seberapa kuat pola mengikuti dunia (paralaks)
+  color: string;
+};
+
+export const RAIN_TUNE = {
+  slantDeg: TUNE(12),
+  defaultDensity: TUNE(0.8), // dipakai bila segmen tak punya look.rainDensity
+  smoothSec: TUNE(1.6), // konstanta waktu perpindahan kepadatan antar segmen
+  crossfadeM: TUNE(5), // lebar zona peralihan di batas segmen
+  texHigh: TUNE(512),
+  texLow: TUNE(256),
+  lowLayers: TUNE(2), // tier low: hanya layer terdekat dan terjauh
+  lowOpacityK: TUNE(0.85),
+  renderOrder: TUNE(20), // digambar setelah kabut dan sinar kabut, tambahan aditif, jadi tidak tertutup
+  layers: TUNE<RainLayerSpec[]>([
+    { z: 3.4, tile: 6.5, opacity: 0.2, fall: 15, widthPx: 1.5, count: 22, lenPx: [110, 190], follow: 0.8, color: "#C6DDEB" },
+    { z: -4.5, tile: 5.5, opacity: 0.17, fall: 12, widthPx: 1.1, count: 34, lenPx: [80, 150], follow: 0.5, color: "#A9C6D9" },
+    { z: -15, tile: 8, opacity: 0.11, fall: 9, widthPx: 0.8, count: 52, lenPx: [60, 110], follow: 0.25, color: "#8EAEC4" },
+  ]),
+};
+
+export const REFLECT_TUNE = {
+  streakWidth: TUNE(0.42),
+  streakLen: TUNE(3.2), // panjang goresan ke arah kamera (m); 1 m z kira-kira 0,19 m di layar
+  frontZ: TUNE(4.6), // goresan tidak melewati tepi depan lantai (z=5)
+  tailK: TUNE(0.85),
+  neonK: TUNE(0.6),
+  lampK: TUNE(0.5),
+  searchK: TUNE(0.75),
+  searchWidth: TUNE(0.6),
+  searchLen: TUNE(2.8),
+  puddleOpacity: TUNE(0.6),
+  puddleSize: TUNE<[number, number]>([2.1, 1.4]),
+  rippleMax: TUNE(10),
+  rippleMaxLow: TUNE(4),
+  rippleEverySec: TUNE<[number, number]>([0.35, 1.2]),
+  rippleLifeSec: TUNE(1.3),
+  rippleDiameter: TUNE(0.9),
+  rippleK: TUNE(0.55),
+  rippleColor: TUNE("#BCD8EA"),
+  viewRangeM: TUNE(14), // riak hanya muncul di genangan sedekat ini dari kamera
+};
+
+export const MUD_TUNE = {
+  layerH: TUNE<[number, number]>([0.32, 0.7]),
+  protrude: TUNE<[number, number]>([0.03, 0.3]),
+  jitter: TUNE(0.07),
+  segM: TUNE(1.1),
+  zFront: TUNE(4.8),
+  zBack: TUNE(-14),
+  lipW: TUNE(0.09),
+  lipOpacity: TUNE(0.55),
+  lipColor: TUNE("#6C93AA"),
+  rim: TUNE(0.3),
+  tones: TUNE(["#151D24", "#1D1B1A", "#10191F"]),
+  seed: TUNE(31),
+};
+
+export const FILM_TUNE = {
+  grainTilePx: TUNE(160),
+  grainAmp: TUNE(0.16),
+  grainAlpha: TUNE(0.55),
+  grainSteps: TUNE(8),
+  grainFps: TUNE(10),
+  vignetteInner: TUNE(0.5),
+  vignetteStrength: TUNE(0.34),
+  legacyVignetteK: TUNE(0.5), // #vignette lama di index.html diredam agar tidak menumpuk
+};
+
+export const FEEL_TUNE = {
+  lookSmoothSec: TUNE(0.9), // easing lookAhead (smooth damp)
+  idleLookK: TUNE(0.35), // sisa lookAhead saat diam
+  breathAmpX: TUNE(0.02), // meter, batas total napas 0,05
+  breathAmpY: TUNE(0.03),
+  breathPeriodSec: TUNE<[number, number]>([11, 7]),
+};
+
+src/scenes/FxKit.ts
+
+// Alat bersama Prompt 3: deteksi tier, RNG berbenih, tekstur kanvas (goresan hujan, genangan).
+import * as THREE from "three";
+import type { RainLayerSpec } from "../levels/fxTune";
+import { shadowTier } from "./ShadowKit";
+
+/** low untuk layar sentuh atau ?shadow=low. ?shadow=off mengikuti jenis pointer. */
+export function lowTier(): boolean {
+  const t = shadowTier();
+  if (t === "low") return true;
+  if (t === "high") return false;
+  return typeof matchMedia === "function" ? !matchMedia("(pointer: fine)").matches : false;
+}
+
+export function canvas2d(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  return [c, c.getContext("2d")!];
+}
+
+export function seeded(seed: number): () => number {
+  let s = seed % 2147483647;
+  if (s <= 0) s += 2147483646;
+  return () => (s = (s * 16807) % 2147483647) / 2147483647;
+}
+
+const hexRgb = (hex: string): [number, number, number] => {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+};
+
+/** Tekstur goresan hujan yang bisa diulang mulus (setiap goresan digambar dengan pembungkus 3x3). */
+export function rainStreakTexture(size: number, spec: RainLayerSpec, slantRad: number, seed: number): THREE.CanvasTexture {
+  const [c, g] = canvas2d(size, size);
+  const rnd = seeded(seed);
+  const k = size / 512;
+  const [r, gg, b] = hexRgb(spec.color);
+  const sn = Math.sin(slantRad), cs = Math.cos(slantRad);
+  g.lineCap = "round";
+  for (let i = 0; i < spec.count; i++) {
+    const x = rnd() * size, y = rnd() * size;
+    const len = (spec.lenPx[0] + rnd() * (spec.lenPx[1] - spec.lenPx[0])) * k;
+    const w = Math.max(0.9, spec.widthPx * k * (0.7 + rnd() * 0.6));
+    const a = 0.4 + rnd() * 0.6;
+    const dx = -len * sn, dy = len * cs; // turun ke kiri: bentuk "/"
+    for (const ox of [-size, 0, size]) for (const oy of [-size, 0, size]) {
+      const x0 = x + ox, y0 = y + oy;
+      if (Math.max(x0, x0 + dx) < -w || Math.min(x0, x0 + dx) > size + w || y0 > size + w || y0 + dy < -w) continue;
+      const gr = g.createLinearGradient(x0, y0, x0 + dx, y0 + dy);
+      gr.addColorStop(0, `rgba(${r},${gg},${b},0)`); // ekor memudar
+      gr.addColorStop(0.65, `rgba(${r},${gg},${b},${a * 0.45})`);
+      gr.addColorStop(1, `rgba(${r},${gg},${b},${a})`); // kepala tetesan
+      g.strokeStyle = gr;
+      g.lineWidth = w;
+      g.beginPath();
+      g.moveTo(x0, y0);
+      g.lineTo(x0 + dx, y0 + dy);
+      g.stroke();
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  return t;
+}
+
+let puddleTex: THREE.CanvasTexture | null = null;
+/** Wadah genangan: bercak gelap bulat bertepi lembut (diskalakan jadi elips). */
+export function puddleTexture(): THREE.CanvasTexture {
+  if (puddleTex) return puddleTex;
+  const [c, g] = canvas2d(128, 128);
+  const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, "rgba(3,9,15,0.9)");
+  gr.addColorStop(0.55, "rgba(3,9,15,0.55)");
+  gr.addColorStop(1, "rgba(3,9,15,0)");
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 128, 128);
+  puddleTex = new THREE.CanvasTexture(c);
+  puddleTex.colorSpace = THREE.SRGBColorSpace;
+  return puddleTex;
+}
+
+src/scenes/RainLayers.ts
+
+// Hujan: 2-3 plane bertekstur goresan yang bergulir (pengganti 1500 LineSegments).
+// Tidak ada partikel dan tidak ada acak per frame, jadi tidak berkedip. Tekstur bermipmap agar goresan tipis tidak bergemerlap.
+import * as THREE from "three";
+import { RAIN_TUNE as T, type RainLayerSpec } from "../levels/fxTune";
+import type { LevelData } from "../levels/LevelSchema";
+import { lowTier, rainStreakTexture } from "./FxKit";
+
+type SegLook = { x0: number; x1: number; look?: { rainDensity?: number } };
+type Layer = {
+  spec: RainLayerSpec; mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; tex: THREE.CanvasTexture; ax: number; ay: number;
+};
+
+export class RainLayers {
+  private layers: Layer[] = [];
+  private knots: [number, number][] = [];
+  private density: number;
+  private lowK: number;
+  private slant = Math.tan(THREE.MathUtils.degToRad(T.slantDeg));
+  private dir = new THREE.Vector3();
+
+  constructor(private scene: THREE.Scene, level: LevelData) {
+    const low = lowTier();
+    this.lowK = low ? T.lowOpacityK : 1;
+    const segs = (level.segments as unknown as SegLook[]).slice().sort((a, b) => a.x0 - b.x0);
+    const c = T.crossfadeM / 2;
+    for (const s of segs) {
+      const d = s.look?.rainDensity ?? T.defaultDensity;
+      this.knots.push([s.x0 + c, d], [s.x1 - c, d]);
+    }
+    this.density = this.sample(level.spawn.x);
+
+    const all = T.layers;
+    const specs = low ? [all[0]!, all[all.length - 1]!].slice(0, Math.max(1, T.lowLayers)) : all;
+    const slantRad = THREE.MathUtils.degToRad(T.slantDeg);
+    specs.forEach((spec, i) => {
+      const tex = rainStreakTexture(low ? T.texLow : T.texHigh, spec, slantRad, 101 + i * 17);
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+      });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+      mesh.renderOrder = T.renderOrder;
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      scene.add(mesh);
+      this.layers.push({ spec, mesh, mat, tex, ax: 0, ay: 0 });
+    });
+  }
+
+  /** Kepadatan di posisi x: interpolasi halus antar segmen. */
+  private sample(x: number): number {
+    const k = this.knots;
+    if (!k.length) return T.defaultDensity;
+    if (x <= k[0]![0]) return k[0]![1];
+    for (let i = 1; i < k.length; i++) {
+      const [x1, d1] = k[i]!;
+      if (x <= x1) {
+        const [x0, d0] = k[i - 1]!;
+        const t = x1 === x0 ? 1 : (x - x0) / (x1 - x0);
+        return d0 + (d1 - d0) * t * t * (3 - 2 * t);
+      }
+    }
+    return k[k.length - 1]![1];
+  }
+
+  update(dt: number, camera: THREE.PerspectiveCamera, camX: number): void {
+    this.density += (this.sample(camX) - this.density) * (1 - Math.exp(-dt / T.smoothSec));
+    camera.getWorldDirection(this.dir);
+    const dz = Math.max(0.2, -this.dir.z);
+    const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+    for (const L of this.layers) {
+      const s = L.spec;
+      const op = s.opacity * this.density * this.lowK;
+      L.mesh.visible = op > 0.004;
+      if (!L.mesh.visible) continue;
+      L.mat.opacity = op;
+      const dist = camera.position.z - s.z;
+      const vh = 2 * dist * tanH;
+      const h = vh * 1.3, w = vh * camera.aspect * 1.15;
+      const t = dist / dz;
+      const cx = camera.position.x + this.dir.x * t;
+      const cy = camera.position.y + this.dir.y * t;
+      L.mesh.position.set(cx, cy, s.z);
+      L.mesh.scale.set(w, h, 1);
+      L.tex.repeat.set(w / s.tile, h / s.tile);
+      const v = (dt * s.fall) / s.tile;
+      L.ay = (L.ay + v) % 1;
+      L.ax = (L.ax + v * this.slant) % 1; // gulir searah goresan
+      L.tex.offset.set((L.ax + (s.follow * (cx - w / 2)) / s.tile) % 1, L.ay);
+    }
+  }
+
+  dispose(): void {
+    for (const L of this.layers) {
+      this.scene.remove(L.mesh);
+      L.mesh.geometry.dispose();
+      L.mat.dispose();
+      L.tex.dispose();
+    }
+    this.layers.length = 0;
+  }
+}
+
+src/scenes/ReflectionSources.ts
+
+// Sumber cahaya statis untuk pantulan genangan, diturunkan dari data level (tanpa geometri tambahan di JSON).
+import { REFLECT_TUNE as T } from "../levels/fxTune";
+import type { LevelData } from "../levels/LevelSchema";
+import { LIGHT_COLORS } from "../levels/lightTune";
+
+export type Streak = { x: number; y: number; z0: number; len: number; w: number; color: string; k: number };
+export type PuddleSpot = { x: number; y: number; z: number; w: number; d: number };
+
+const lenFrom = (z0: number): number => Math.max(0.6, Math.min(T.streakLen, T.frontZ - z0));
+
+export function collectReflections(d: LevelData): { streaks: Streak[]; puddles: PuddleSpot[] } {
+  const streaks: Streak[] = [];
+  const puddles: PuddleSpot[] = [];
+  const add = (x: number, y: number, z0: number, color: string, k: number, w = T.streakWidth, puddle = true): void => {
+    const len = lenFrom(z0);
+    streaks.push({ x, y, z0, len, w, color, k });
+    if (puddle) puddles.push({ x, y, z: z0 + len * 0.38, w: T.puddleSize[0], d: T.puddleSize[1] });
+  };
+  for (const p of d.props) {
+    if (p.kind === "truck") {
+      // dua lampu belakang merah; genangan satu di belakang truk
+      for (const z of [-1.2, 0.7]) add(p.x - 0.12, p.y, z, LIGHT_COLORS.tailRed, T.tailK, T.streakWidth * 0.85, false);
+      puddles.push({ x: p.x - 1.0, y: p.y, z: 1.0, w: 2.6, d: 1.6 });
+    } else if (p.kind === "warehouse") {
+      for (const dx of [5, 13, 20]) if (dx < p.w - 0.5) add(p.x + dx, p.y, -1.4, LIGHT_COLORS.warehouseNeon, T.neonK);
+    } else if (p.kind === "bunker") {
+      for (const dx of [3, 8, 13]) if (dx < p.w - 0.5) add(p.x + dx, p.y, -1.2, LIGHT_COLORS.bunkerNeon, T.neonK);
+    } else if (p.kind === "quarantine_cage") {
+      add(p.x + p.w / 2, p.y, 0.4, LIGHT_COLORS.cageLamp, T.lampK, T.streakWidth * 0.7);
+    }
+  }
+  return { streaks, puddles };
+}
+
+src/scenes/PuddleFX.ts
+
+// Tanah basah: goresan pantulan vertikal (quad aditif yang bergoyang halus), wadah genangan, dan riak sesekali.
+// Tiga draw call: genangan, goresan, riak (semua InstancedMesh).
+import * as THREE from "three";
+import { REFLECT_TUNE as T } from "../levels/fxTune";
+import type { LevelData, LevelSearchlight } from "../levels/LevelSchema";
+import { LIGHT_COLORS } from "../levels/lightTune";
+import { searchlightSpotX } from "./Detection";
+import { lowTier, puddleTexture } from "./FxKit";
+import { collectReflections, type PuddleSpot } from "./ReflectionSources";
+
+const INST_VS = (varyings: string, body: string) => `
+  attribute vec3 aColor; attribute float aPhase; attribute float aK;
+  varying vec2 vUv; varying vec3 vCol; varying float vK; varying float vPh;
+  ${varyings}
+  void main(){
+    vUv = uv; vCol = aColor; vK = aK; vPh = aPhase; ${body}
+    mat4 m = modelMatrix;
+    #ifdef USE_INSTANCING
+      m = m * instanceMatrix;
+    #endif
+    gl_Position = projectionMatrix * viewMatrix * m * vec4(position, 1.0);
+  }`;
+
+const STREAK_FS = `
+  uniform float uTime;
+  varying vec2 vUv; varying vec3 vCol; varying float vK; varying float vPh;
+  void main(){
+    float v = vUv.y;              // 1 di sumber (jauh), 0 ke arah kamera
+    float away = 1.0 - v;
+    float x = vUv.x - 0.5;
+    float wob = sin(uTime*1.6 + vPh + away*7.0)*0.05 + sin(uTime*2.7 + vPh*1.7 + away*15.0)*0.022;
+    x += wob * (0.25 + away);
+    float core = exp(-x*x*150.0);
+    float halo = exp(-x*x*28.0)*0.38;
+    float bands = 0.72 + 0.28*sin(away*34.0 - uTime*1.3 + vPh*2.0);
+    float fadeIn = 1.0 - smoothstep(0.93, 1.0, v);
+    float tail = smoothstep(0.0, 0.55, v);
+    float a = (core + halo) * bands * fadeIn * tail * vK;
+    gl_FragColor = vec4(vCol, clamp(a, 0.0, 1.0));
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }`;
+
+const RIPPLE_FS = `
+  uniform vec3 uColor; uniform float uK;
+  varying vec2 vUv; varying vec3 vCol; varying float vK; varying float vPh;
+  void main(){
+    float r = length(vUv - 0.5) * 2.0;
+    float t = vK;                 // kemajuan 0..1
+    float ring = 1.0 - smoothstep(0.0, 0.10, abs(r - t));
+    float ring2 = (1.0 - smoothstep(0.0, 0.07, abs(r - t*0.62))) * 0.5;
+    float a = (ring + ring2) * (1.0-t)*(1.0-t) * uK * (1.0 - step(1.0, r)) * (1.0 - step(1.0, t));
+    gl_FragColor = vec4(uColor, a);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }`;
+
+const flat = (): THREE.BufferGeometry => new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2); // uv.y=1 menuju -z
+const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S = new THREE.Vector3();
+
+function place(m: THREE.InstancedMesh, i: number, x: number, y: number, z: number, sx: number, sz: number): void {
+  M.compose(V.set(x, y, z), Q.identity(), S.set(sx, 1, sz));
+  m.setMatrixAt(i, M);
+}
+
+type Dyn = { l: LevelSearchlight; i: number; on: number };
+type Ripple = { age: number; life: number; on: boolean };
+
+export class PuddleFX {
+  private group = new THREE.Group();
+  private streakMesh: THREE.InstancedMesh | null = null;
+  private puddleMesh: THREE.InstancedMesh | null = null;
+  private rippleMesh: THREE.InstancedMesh;
+  private kAttr: THREE.InstancedBufferAttribute | null = null;
+  private rK: THREE.InstancedBufferAttribute;
+  private dyn: Dyn[] = [];
+  private puddles: PuddleSpot[];
+  private ripples: Ripple[] = [];
+  private timer = 0.5;
+  private mats: THREE.Material[] = [];
+
+  constructor(private scene: THREE.Scene, level: LevelData) {
+    const { streaks, puddles } = collectReflections(level);
+    this.puddles = puddles;
+
+    if (puddles.length) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: puddleTexture(), transparent: true, opacity: T.puddleOpacity, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+      });
+      const pm = new THREE.InstancedMesh(flat(), mat, puddles.length);
+      puddles.forEach((p, i) => place(pm, i, p.x, p.y + 0.012, p.z, p.w, p.d));
+      pm.renderOrder = 1;
+      this.puddleMesh = pm;
+      this.mats.push(mat);
+      this.group.add(pm);
+    }
+
+    const lights = level.searchlights;
+    const n = streaks.length + lights.length;
+    if (n > 0) {
+      const geo = flat();
+      const col = new Float32Array(n * 3), ph = new Float32Array(n), kk = new Float32Array(n);
+      const c = new THREE.Color();
+      const streakMat = new THREE.ShaderMaterial({
+        uniforms: { uTime: { value: 0 } }, vertexShader: INST_VS("", ""), fragmentShader: STREAK_FS,
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+      });
+      const sm = new THREE.InstancedMesh(geo, streakMat, n);
+      streaks.forEach((s, i) => {
+        place(sm, i, s.x, s.y + 0.025, s.z0 + s.len / 2, s.w, s.len);
+        c.set(s.color);
+        col.set([c.r, c.g, c.b], i * 3);
+        ph[i] = i * 1.37;
+        kk[i] = s.k;
+      });
+      lights.forEach((l, j) => {
+        const i = streaks.length + j;
+        c.set(LIGHT_COLORS.beamCyan);
+        col.set([c.r, c.g, c.b], i * 3);
+        ph[i] = i * 2.11;
+        kk[i] = 0;
+        place(sm, i, l.pivot.x, l.aim.groundY + 0.025, 0.2 + T.searchLen / 2, T.searchWidth, T.searchLen);
+        this.dyn.push({ l, i, on: l.enabled ? 1 : 0 });
+      });
+      this.kAttr = new THREE.InstancedBufferAttribute(kk, 1).setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute("aColor", new THREE.InstancedBufferAttribute(col, 3));
+      geo.setAttribute("aPhase", new THREE.InstancedBufferAttribute(ph, 1));
+      geo.setAttribute("aK", this.kAttr);
+      sm.frustumCulled = false; // posisi sorot berubah tiap frame
+      sm.renderOrder = 2;
+      this.streakMesh = sm;
+      this.mats.push(streakMat);
+      this.group.add(sm);
+    }
+
+    // riak: kolam tetap; slot kosong berskala 0
+    const rn = lowTier() ? T.rippleMaxLow : T.rippleMax;
+    const rgeo = flat();
+    this.rK = new THREE.InstancedBufferAttribute(new Float32Array(rn).fill(2), 1).setUsage(THREE.DynamicDrawUsage);
+    rgeo.setAttribute("aColor", new THREE.InstancedBufferAttribute(new Float32Array(rn * 3), 3));
+    rgeo.setAttribute("aPhase", new THREE.InstancedBufferAttribute(new Float32Array(rn), 1));
+    rgeo.setAttribute("aK", this.rK);
+    const rippleMat = new THREE.ShaderMaterial({
+      uniforms: { uColor: { value: new THREE.Color(T.rippleColor) }, uK: { value: T.rippleK } },
+      vertexShader: INST_VS("", ""), fragmentShader: RIPPLE_FS,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+    });
+    this.rippleMesh = new THREE.InstancedMesh(rgeo, rippleMat, rn);
+    this.rippleMesh.frustumCulled = false;
+    this.rippleMesh.renderOrder = 3;
+    M.makeScale(0, 0, 0);
+    for (let i = 0; i < rn; i++) {
+      this.rippleMesh.setMatrixAt(i, M);
+      this.ripples.push({ age: 0, life: 1, on: false });
+    }
+    this.mats.push(rippleMat);
+    this.group.add(this.rippleMesh);
+    this.group.name = "puddleFX";
+    scene.add(this.group);
+  }
+
+  update(dt: number, time: number, camX: number, lightOn: Record<string, boolean>): void {
+    if (this.streakMesh && this.kAttr) {
+      (this.streakMesh.material as THREE.ShaderMaterial).uniforms.uTime!.value = time;
+      if (this.dyn.length) {
+        const k = 1 - Math.exp(-dt * 6);
+        for (const d of this.dyn) {
+          d.on += ((lightOn[d.l.id] ? 1 : 0) - d.on) * k;
+          const x = searchlightSpotX(d.l, time);
+          place(this.streakMesh, d.i, x, d.l.aim.groundY + 0.025, 0.2 + T.searchLen / 2, T.searchWidth, T.searchLen);
+          this.kAttr.setX(d.i, T.searchK * d.on);
+        }
+        this.streakMesh.instanceMatrix.needsUpdate = true;
+        this.kAttr.needsUpdate = true;
+      }
+    }
+    this.updateRipples(dt, camX);
+  }
+
+  private updateRipples(dt: number, camX: number): void {
+    if (!this.puddles.length) return;
+    this.timer -= dt;
+    if (this.timer <= 0) {
+      this.timer = T.rippleEverySec[0] + Math.random() * (T.rippleEverySec[1] - T.rippleEverySec[0]);
+      for (let a = 0; a < 4; a++) {
+        const p = this.puddles[(Math.random() * this.puddles.length) | 0]!;
+        if (Math.abs(p.x - camX) > T.viewRangeM) continue;
+        const slot = this.ripples.findIndex((r) => !r.on);
+        if (slot < 0) break;
+        const ang = Math.random() * Math.PI * 2, rad = Math.sqrt(Math.random()) * 0.8;
+        const dia = T.rippleDiameter * (0.7 + Math.random() * 0.6);
+        place(this.rippleMesh, slot, p.x + Math.cos(ang) * rad * (p.w / 2), p.y + 0.03, p.z + Math.sin(ang) * rad * (p.d / 2), dia, dia);
+        const r = this.ripples[slot]!;
+        r.on = true; r.age = 0; r.life = T.rippleLifeSec * (0.8 + Math.random() * 0.4);
+        break;
+      }
+    }
+    let active = false;
+    this.ripples.forEach((r, i) => {
+      if (!r.on) return;
+      r.age += dt;
+      active = true;
+      if (r.age >= r.life) {
+        r.on = false;
+        M.makeScale(0, 0, 0);
+        this.rippleMesh.setMatrixAt(i, M);
+        this.rK.setX(i, 2);
+      } else this.rK.setX(i, r.age / r.life);
+    });
+    if (active || this.timer > T.rippleEverySec[1] - 0.05) {
+      this.rippleMesh.instanceMatrix.needsUpdate = true;
+      this.rK.needsUpdate = true;
+    }
+  }
+
+  dispose(): void {
+    this.scene.remove(this.group);
+    for (const o of [this.streakMesh, this.puddleMesh, this.rippleMesh]) o?.geometry.dispose();
+    for (const m of this.mats) m.dispose();
+  }
+}
+
+src/levels/MudWalls.ts
+
+// Dinding lumpur berstrata untuk sisi parit dan tebing: lapisan bertonjolan tidak rata, undakan yang
+// menangkap kilau basah di tepinya. Menggantikan sisi kotak polos lantai (veneer di depan sisi platform).
+import * as THREE from "three";
+import { seeded } from "../scenes/FxKit";
+import { setShadows } from "../scenes/ShadowKit";
+import { toon } from "../scenes/ToonKit";
+import { MUD_TUNE as T } from "./fxTune";
+import type { LevelData } from "./LevelSchema";
+
+type Buf = { pos: number[]; nor: number[]; idx: number[] };
+type Edge = { x: number; dir: 1 | -1; yBot: number; yTop: number };
+const newBuf = (): Buf => ({ pos: [], nor: [], idx: [] });
+
+/** Empat titik, urutan putaran disesuaikan otomatis agar normal menghadap n. */
+function quad(b: Buf, p: number[][], n: [number, number, number]): void {
+  const a = p[0]!, c = p[1]!, d = p[2]!;
+  const ux = c[0]! - a[0]!, uy = c[1]! - a[1]!, uz = c[2]! - a[2]!;
+  const vx = d[0]! - a[0]!, vy = d[1]! - a[1]!, vz = d[2]! - a[2]!;
+  const dot = (uy * vz - uz * vy) * n[0] + (uz * vx - ux * vz) * n[1] + (ux * vy - uy * vx) * n[2];
+  const i = b.pos.length / 3;
+  for (const v of p) { b.pos.push(v[0]!, v[1]!, v[2]!); b.nor.push(n[0], n[1], n[2]); }
+  if (dot >= 0) b.idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
+  else b.idx.push(i, i + 2, i + 1, i, i + 3, i + 2);
+}
+
+function addWall(body: Buf[], lip: Buf, e: Edge, rnd: () => number): void {
+  const { x, dir: s, yBot, yTop } = e;
+  const nz = Math.max(2, Math.round((T.zFront - T.zBack) / T.segM));
+  const dz = (T.zFront - T.zBack) / nz;
+  const top = yTop - 0.03; // sedikit di bawah permukaan tanah agar tak z-fight
+  const ys: number[] = [yBot];
+  while (ys[ys.length - 1]! < top) {
+    const h = T.layerH[0] + rnd() * (T.layerH[1] - T.layerH[0]);
+    let y = Math.min(top, ys[ys.length - 1]! + h);
+    if (top - y < 0.12) y = top;
+    ys.push(y);
+  }
+  const L = ys.length - 1;
+  // tonjolan per lapisan x per segmen: lapisan keras menonjol, lapisan lunak masuk
+  const P: number[][] = [];
+  for (let l = 0; l < L; l++) {
+    const hard = rnd() < 0.45;
+    const base = l === L - 1 ? 0.12 : hard ? T.protrude[1] * (0.7 + 0.3 * rnd()) : T.protrude[0] + rnd() * 0.06;
+    const row: number[] = [];
+    for (let k = 0; k < nz; k++) row.push(Math.max(0, base + (rnd() - 0.5) * 2 * T.jitter));
+    P.push(row);
+  }
+  for (let l = 0; l < L; l++) {
+    const y0 = ys[l]!, y1 = ys[l + 1]!;
+    for (let k = 0; k < nz; k++) {
+      const z0 = T.zBack + k * dz, z1 = z0 + dz;
+      const p = P[l]![k]!, xf = x + s * p;
+      const tb = body[(l * 5 + (k % 5 === 0 ? 1 : 0)) % body.length]!;
+      quad(tb, [[xf, y0, z0], [xf, y0, z1], [xf, y1, z1], [xf, y1, z0]], [s, 0, 0]);
+      const pn = l + 1 < L ? P[l + 1]![k]! : 0;
+      if (p > pn + 0.02) { // undakan: permukaan atas yang terlihat dari kamera
+        const xn = x + s * pn;
+        quad(tb, [[xn, y1, z0], [xf, y1, z0], [xf, y1, z1], [xn, y1, z1]], [0, 1, 0]);
+        const xi = x + s * (p - Math.min(T.lipW, p - pn)); // kilau basah di tepi undakan
+        quad(lip, [[xi, y1 + 0.004, z0], [xf, y1 + 0.004, z0], [xf, y1 + 0.004, z1], [xi, y1 + 0.004, z1]], [0, 1, 0]);
+      }
+      if (k + 1 < nz) { // bidang samping bila tetangga berbeda tonjolan
+        const pnx = P[l]![k + 1]!;
+        if (Math.abs(p - pnx) > 0.02) {
+          const xa = x + s * p, xb = x + s * pnx;
+          quad(tb, [[xa, y0, z1], [xb, y0, z1], [xb, y1, z1], [xa, y1, z1]], [0, 0, p > pnx ? 1 : -1]);
+        }
+      }
+    }
+  }
+}
+
+function findEdges(d: LevelData): Edge[] {
+  const out: Edge[] = [];
+  for (const pl of d.platforms) {
+    if (pl.kind !== "ground") continue;
+    const top = pl.y + pl.h;
+    for (const dir of [-1, 1] as const) {
+      const ex = dir < 0 ? pl.x : pl.x + pl.w;
+      if (ex <= d.bounds.minX + 0.5 || ex >= d.bounds.maxX - 0.5) continue;
+      const touching = d.platforms.some(
+        (o) => o !== pl && o.kind !== "catwalk" && o.x <= ex + 0.05 && o.x + o.w >= ex - 0.05 && o.y < top && o.y + o.h > pl.y,
+      );
+      if (touching) continue;
+      const hz = d.hazards.find((h) => ex >= h.x - 0.3 && ex <= h.x + h.w + 0.3);
+      const yBot = hz ? -hz.depth - 0.3 : pl.y; // parit: turun sampai bawah muka air
+      if (top - yBot > 0.3) out.push({ x: ex, dir, yBot, yTop: top });
+    }
+  }
+  return out;
+}
+
+function toGeo(b: Buf): THREE.BufferGeometry | null {
+  if (!b.idx.length) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(b.pos, 3));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(b.nor, 3));
+  g.setIndex(new THREE.BufferAttribute(new Uint32Array(b.idx), 1));
+  return g;
+}
+
+export function buildMudWalls(data: LevelData): THREE.Group {
+  const g = new THREE.Group();
+  g.name = "mudWalls";
+  const body = T.tones.map(newBuf);
+  const lip = newBuf();
+  const rnd = seeded(T.seed);
+  for (const e of findEdges(data)) addWall(body, lip, e, rnd);
+  body.forEach((b, i) => {
+    const geo = toGeo(b);
+    if (geo) g.add(new THREE.Mesh(geo, toon(T.tones[i]!, T.rim)));
+  });
+  const lg = toGeo(lip);
+  if (lg) {
+    const lm = new THREE.Mesh(lg, new THREE.MeshBasicMaterial({
+      color: T.lipColor, transparent: true, opacity: T.lipOpacity, depthWrite: false, fog: false,
+      blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+    }));
+    lm.renderOrder = 1;
+    g.add(lm);
+  }
+  setShadows(g, false, true); // dinding hanya menerima bayangan; lip basic dilewati
+  return g;
+}
+
+src/scenes/FilmOverlay.ts
+
+// Film: grain halus + vignette lembut dalam SATU elemen DOM (id tetap, dipakai ulang saat replay).
+// Tier low: vignette saja, tanpa blend dan tanpa animasi grain.
+import { FILM_TUNE as T } from "../levels/fxTune";
+import { lowTier, seeded } from "./FxKit";
+
+export const FILM_ID = "anya-film";
+const STYLE_ID = "anya-film-style";
+let noiseUrl: string | null = null;
+
+function noise(): string {
+  if (noiseUrl) return noiseUrl;
+  const s = T.grainTilePx;
+  const c = document.createElement("canvas");
+  c.width = c.height = s;
+  const g = c.getContext("2d")!;
+  const img = g.createImageData(s, s);
+  const r = seeded(77);
+  for (let i = 0; i < s * s; i++) {
+    const v = Math.max(0, Math.min(255, 128 + (r() - 0.5) * 2 * T.grainAmp * 255)); // abu netral 128 untuk overlay
+    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v;
+    img.data[i * 4 + 3] = Math.round(T.grainAlpha * 255);
+  }
+  g.putImageData(img, 0, 0);
+  return (noiseUrl = c.toDataURL("image/png"));
+}
+
+function injectStyle(): void {
+  if (document.getElementById(STYLE_ID)) return;
+  const r = seeded(5), s = T.grainTilePx, n = T.grainSteps;
+  let kf = "";
+  for (let i = 0; i < n; i++) kf += `${((i / n) * 100).toFixed(2)}%{background-position:center,${Math.round(r() * s)}px ${Math.round(r() * s)}px}`;
+  const st = document.createElement("style");
+  st.id = STYLE_ID;
+  st.textContent =
+    `@keyframes anya-grain{${kf}100%{background-position:center,0 0}}` +
+    `#${FILM_ID}.grain{animation:anya-grain ${n / T.grainFps}s steps(1,end) infinite}` +
+    `@media (prefers-reduced-motion:reduce){#${FILM_ID}.grain{animation:none}}`;
+  document.head.appendChild(st);
+}
+
+export function ensureFilmOverlay(host: HTMLElement): HTMLElement {
+  injectStyle();
+  let el = document.getElementById(FILM_ID);
+  if (!el) {
+    el = document.createElement("div");
+    el.id = FILM_ID;
+  }
+  if (el.parentElement !== host) host.appendChild(el);
+  const low = lowTier();
+  c
+
+onst vg = `radial-gradient(ellipse at center, rgba(2,6,10,0) ${T.vignetteInner * 100}%, rgba(2,6,10,${T.vignetteStrength}) 100%)`;
+  const st = el.style;
+  st.position = "absolute";
+  st.inset = "0";
+  st.pointerEvents = "none";
+  st.zIndex = "1";
+  st.mixBlendMode = low ? "normal" : "overlay";
+  st.backgroundImage = low ? vg : `${vg}, url(${noise()})`;
+  st.backgroundSize = low ? "100% 100%" : `100% 100%, ${T.grainTilePx}px ${T.grainTilePx}px`;
+  st.backgroundRepeat = low ? "no-repeat" : "no-repeat, repeat";
+  st.backgroundPosition = low ? "center" : "center, 0 
+
+
+Belum lengkap. Jawaban sebelumnya terpotong di tengah FilmOverlay.ts, jadi tiga hal belum terkirim: FilmOverlay.ts yang utuh, CameraFeel.ts dan LookFX.ts, serta sisipan untuk tiga berkas lama dan laporan. Berikut sisanya. Berkas yang sudah terkirim utuh tidak saya ulang: fxTune.ts, FxKit.ts, RainLayers.ts, ReflectionSources.ts, PuddleFX.ts, MudWalls.ts. Pakai FilmOverlay.ts di bawah dan abaikan yang terpotong.
+
+src/scenes/FilmOverlay.ts
+
+// Film: grain halus + vignette lembut dalam SATU elemen DOM (id tetap, dipakai ulang saat replay).
+// Tier low: vignette saja, tanpa blend dan tanpa animasi grain.
+import { FILM_TUNE as T } from "../levels/fxTune";
+import { lowTier, seeded } from "./FxKit";
+
+export const FILM_ID = "anya-film";
+const STYLE_ID = "anya-film-style";
+let noiseUrl: string | null = null;
+
+function noise(): string {
+  if (noiseUrl) return noiseUrl;
+  const s = T.grainTilePx;
+  const c = document.createElement("canvas");
+  c.width = c.height = s;
+  const g = c.getContext("2d")!;
+  const img = g.createImageData(s, s);
+  const r = seeded(77);
+  for (let i = 0; i < s * s; i++) {
+    const v = Math.max(0, Math.min(255, 128 + (r() - 0.5) * 2 * T.grainAmp * 255)); // abu netral 128 untuk overlay
+    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v;
+    img.data[i * 4 + 3] = Math.round(T.grainAlpha * 255);
+  }
+  g.putImageData(img, 0, 0);
+  return (noiseUrl = c.toDataURL("image/png"));
+}
+
+function injectStyle(): void {
+  if (document.getElementById(STYLE_ID)) return;
+  const r = seeded(5), s = T.grainTilePx, n = T.grainSteps;
+  let kf = "";
+  for (let i = 0; i < n; i++) {
+    kf += `${((i / n) * 100).toFixed(2)}%{background-position:center,${Math.round(r() * s)}px ${Math.round(r() * s)}px}`;
+  }
+  const st = document.createElement("style");
+  st.id = STYLE_ID;
+  st.textContent =
+    `@keyframes anya-grain{${kf}100%{background-position:center,0 0}}` +
+    `#${FILM_ID}.grain{animation:anya-grain ${n / T.grainFps}s steps(1,end) infinite}` +
+    `@media (prefers-reduced-motion:reduce){#${FILM_ID}.grain{animation:none}}`;
+  document.head.appendChild(st);
+}
+
+export function ensureFilmOverlay(host: HTMLElement): HTMLElement {
+  injectStyle();
+  let el = document.getElementById(FILM_ID);
+  if (!el) {
+    el = document.createElement("div");
+    el.id = FILM_ID;
+  }
+  if (el.parentElement !== host) host.appendChild(el);
+  const low = lowTier();
+  const vg = `radial-gradient(ellipse at center, rgba(2,6,10,0) ${T.vignetteInner * 100}%, rgba(2,6,10,${T.vignetteStrength}) 100%)`;
+  const st = el.style;
+  st.position = "absolute";
+  st.inset = "0";
+  st.pointerEvents = "none";
+  st.zIndex = "1";
+  st.mixBlendMode = low ? "normal" : "overlay";
+  st.backgroundImage = low ? vg : `${vg}, url(${noise()})`;
+  st.backgroundSize = low ? "100% 100%" : `100% 100%, ${T.grainTilePx}px ${T.grainTilePx}px`;
+  st.backgroundRepeat = low ? "no-repeat" : "no-repeat, repeat";
+  st.backgroundPosition = low ? "center" : "center, 0 0";
+  el.classList.toggle("grain", !low);
+  // vignette lama di index.html diredam agar tidak menumpuk dengan yang baru
+  const legacy = document.getElementById("vignette");
+  if (legacy) legacy.style.opacity = String(T.legacyVignetteK);
+  return el;
+}
+
+src/scenes/CameraFeel.ts
+
+// Kamera sinematik: easing lookAhead halus (smooth damp) dan "napas" kamera sangat kecil (maks 0,05 m).
+// Pengikutan posisi tetap eksponensial seperti sebelumnya (CAMERA_TUNE.followLerp).
+import { FEEL_TUNE as F } from "../levels/fxTune";
+import { CAMERA_TUNE, PLAYER_TUNE } from "../levels/levelConfig";
+
+export class CameraFeel {
+  x: number;
+  y: number;
+  bx = 0; // napas, meter
+  by = 0;
+  private look = 0;
+  private lookV = 0;
+
+  constructor(x: number, y: number) {
+    this.x = x;
+    this.y = y;
+  }
+
+  update(dt: number, px: number, py: number, vx: number, facing: 1 | -1, lookAheadM: number): void {
+    const speedK = Math.min(1, Math.abs(vx) / PLAYER_TUNE.runSpeed);
+    const target = facing * lookAheadM * (F.idleLookK + (1 - F.idleLookK) * speedK);
+    const omega = 2 / Math.max(0.05, F.lookSmoothSec);
+    const x = omega * dt;
+    const e = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+    const change = this.look - target;
+    const temp = (this.lookV + omega * change) * dt;
+    this.lookV = (this.lookV - omega * temp) * e;
+    this.look = target + (change + temp) * e;
+    const k = 1 - Math.exp(-dt * CAMERA_TUNE.followLerp);
+    this.x += (px + this.look - this.x) * k;
+    this.y += (Math.max(0, py * 0.7) - this.y) * k;
+  }
+
+  /** Mengisi bx/by. Amplitudo dibatasi 0,05 m; tanpa rotasi, hanya geser. */
+  breath(time: number): void {
+    const ax = Math.min(0.05, F.breathAmpX), ay = Math.min(0.05, F.breathAmpY);
+    this.by = ay * Math.sin((time * Math.PI * 2) / F.breathPeriodSec[0]);
+    this.bx = ax * Math.sin((time * Math.PI * 2) / F.breathPeriodSec[1] + 1.3);
+  }
+}
+
+src/scenes/LookFX.ts
+
+// Pintu tunggal Prompt 3: hujan + pantulan genangan + overlay film. Level1Scene cukup memanggil ini.
+import type * as THREE from "three";
+import type { LevelData } from "../levels/LevelSchema";
+import { ensureFilmOverlay } from "./FilmOverlay";
+import { PuddleFX } from "./PuddleFX";
+import { RainLayers } from "./RainLayers";
+
+export class LookFX {
+  private rain: RainLayers;
+  private puddles: PuddleFX;
+
+  constructor(scene: THREE.Scene, level: LevelData, host: HTMLElement) {
+    this.rain = new RainLayers(scene, level);
+    this.puddles = new PuddleFX(scene, level);
+    ensureFilmOverlay(host);
+  }
+
+  /** Panggil SETELAH kamera diperbarui pada frame itu. */
+  update(dt: number, camera: THREE.PerspectiveCamera, time: number, camX: number, lightOn: Record<string, boolean>): void {
+    this.rain.update(dt, camera, camX);
+    this.puddles.update(dt, time, camX, lightOn);
+  }
+
+  /** Overlay film sengaja tidak dibuang: dipakai ulang lewat id agar tidak menumpuk saat replay. */
+  dispose(): void {
+    this.rain.dispose();
+    this.puddles.dispose();
+  }
+}
+
+Sisipan untuk tiga berkas lama
+
+Saya tidak bisa menulis ulang berkas ini secara utuh karena versi terbarunya tidak ada di konteks saya. Kalau Anda tempelkan Level1Scene.ts, LevelLoader.ts dan AtmosphereFX.ts (atau DepthStack.ts bila kabut ada di sana), saya kirim versi lengkapnya.
+
+src/scenes/Level1Scene.ts
+
+import { CameraFeel } from "./CameraFeel";
+import { LookFX } from "./LookFX";
+
+private look: LookFX;
+private feel: CameraFeel;
+
+// konstruktor, setelah this.atmo = new AtmosphereFX(...):
+this.look = new LookFX(this.scene, data, host);
+this.feel = new CameraFeel(data.spawn.x, data.spawn.y);
+
+// frame(), setelah `const L = this.logic;` (updateCamera sudah dipanggil sebelumnya):
+this.look.update(dt, this.camera, L.time, this.camX, L.lightOn);
+
+// renderStill(), setelah this.updateCamera(1):
+this.look.update(0.016, this.camera, 0, this.camX, {});
+
+// updateCamera: ganti baris tx/ty/k/camX/camY dan posisi kamera. Sisanya (clamp minX/maxX) tetap:
+const p = this.logic.player;
+const cf = this.loaded.data.look.cameraFollow;
+this.feel.update(dt, p.x, p.y, p.vx, p.facing, cf.lookAheadM);
+this.camX = this.feel.x;
+this.camY = this.feel.y;
+this.feel.breath(this.logic.time);
+const { minX, maxX } = this.loaded.data.bounds;
+const cx = Math.max(minX + 5, Math.min(maxX - 5, this.camX)) + this.feel.bx;
+this.camera.position.set(cx, this.camY + CAMERA_TUNE.heightAbovePlayer + 0.4 + this.feel.by, CAMERA_TUNE.distance);
+this.camera.lookAt(cx, this.camY + CAMERA_TUNE.lookAtAbovePlayer + this.feel.by, 0);
+
+src/levels/LevelLoader.ts
+
+import { buildMudWalls } from "./MudWalls";
+// setelah loop hazards: 
+root.add(buildMudWalls(data));
+
+Biarkan look.rain di JSON tetap false. Hujan baru tidak memakai flag itu, hanya segments[].look.rainDensity. Kalau flag dinyalakan, LineSegments lama ikut muncul.
+Laporan
+
+Berkas baru (11): fxTune.ts, MudWalls.ts, FxKit.ts, RainLayers.ts, ReflectionSources.ts, PuddleFX.ts, FilmOverlay.ts, CameraFeel.ts, LookFX.ts. Semuanya di bawah 300 baris. Hitungan "11" saya di atas keliru: jumlah yang benar 9 berkas baru. Berkas lama yang butuh sisipan: Level1Scene.ts dan LevelLoader.ts.
+
+Butir per tugas
+
+    A, hujan: 3 plane streak miring 12° yang bergulir, tanpa partikel dan tanpa acak per frame. Makin jauh makin tipis dan pucat, lajunya berbeda per layer. Kepadatan diinterpolasi halus dari rainDensity antar segmen. Tier low memakai 2 layer, tekstur 256 dan opasitas 0,85×.
+    B, tanah basah: wadah genangan gelap, goresan pantulan aditif yang bergoyang halus, dan riak sesekali. Sumbernya lampu belakang truk (merah), sorot menara (cyan, mengikuti bercak), neon gudang dan bunker, serta lampu kandang. Dinding lumpur berstrata dipasang di sisi lantai yang menghadap parit dan di tepi lantai lain yang terbuka, dengan kilau basah di tepi undakan.
+    C, film: satu elemen #anya-film dengan grain dan vignette bermode overlay, dipakai ulang lewat id. Kamera memakai smooth damp untuk lookAhead dan napas maksimal 0,03 m (di bawah batas 0,05).
+    D, kabut dan sinar kabut: hujan digambar paling akhir (renderOrder 20) dan bersifat aditif, jadi tidak tertutup kabut atau sinar. Kabut dan sinar kabut sendiri belum saya ubah.
+
+Nilai TUNE baru (semua di fxTune.ts): RAIN_TUNE (3 layer: opasitas 0,20/0,17/0,11, laju jatuh 15/12/9 m/dtk, kemiringan 12°), REFLECT_TUNE (goresan 0,42 × 3,2 m, riak 4 sampai 10 slot), MUD_TUNE, FILM_TUNE (vignette 0,34, grain 10 fps), FEEL_TUNE (smooth 0,9 dtk, napas 0,02 dan 0,03 m).
+
+Belum terverifikasi
+
+    npm run typecheck dan npm run sim belum dijalankan. Lingkungan saya tidak punya Node.
+    Tidak ada satu pun yang diuji di browser atau HP.
+    Saya tidak bisa melihat AtmosphereFX, DepthStack dan Level1Scene versi terbaru. Arah kabut belum disamakan dengan hujan: dulu kabut melayang ke kanan, sedangkan hujan jatuh ke kiri. Ini perlu satu perubahan tanda di kode kabut.
+    Goresan pantulan berupa quad datar di tanah yang memanjang ke arah kamera. Panjang 3,2 m di tanah hanya sekitar 0,6 m di layar, jadi mungkin terlihat lebih pendek dari yang Anda bayangkan. Perlu dicek langsung.
+    Sorot menara ikut memantul di tanah mana pun, bukan hanya di genangan.
+    findEdges di MudWalls.ts menebak tepi lantai dari data platform. Saya belum melihat apakah g1 dan g2 benar-benar terpilih, dan belum tahu tinggi y dan h lantai sebenarnya.
+    #vignette di index.html saya redam jadi 0,5 lewat JS karena index.html tidak boleh diubah.
+    Segmen s5 (bunker) punya rainDensity 0,5 di JSON. Hujan di dalam terowongan mungkin janggal, dan bisa diturunkan di JSON.
+    Performa belum diukur. Penambahan ada 2 sampai 3 quad layar penuh untuk hujan, 3 draw call untuk pantulan, dan satu overlay mix-blend-mode di atas canvas.

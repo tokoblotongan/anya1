@@ -3,7 +3,9 @@
 import * as THREE from "three";
 import type { LevelProp } from "./LevelSchema";
 import { PROP_COLORS as C } from "./levelConfig";
-import { chainLinkTexture, posterTexture, radialTexture, toon } from "../scenes/ToonKit";
+import { LIGHT_COLORS } from "./lightTune";
+import { floorWash, halo } from "../scenes/GlowKit";
+import { chainLinkTexture, posterTexture, toon } from "../scenes/ToonKit";
 
 export type BuildCtx = { palette: { hazardAccentHex: string; rimLightBlueHex: string; playGroundHex: string } };
 
@@ -88,7 +90,7 @@ export function buildFenceGap(p: LevelProp): THREE.Object3D {
   return g;
 }
 
-/** Jejak tapak kaki anjing kecil di lumpur — kompas alami tanpa UI. */
+/** Jejak tapak kaki anjing kecil di lumpur: kompas alami tanpa UI. */
 export function buildFootprints(p: LevelProp, skip: [number, number][]): THREE.Object3D {
   const geo = new THREE.CircleGeometry(0.045, 6);
   geo.rotateX(-Math.PI / 2);
@@ -106,11 +108,10 @@ export function buildFootprints(p: LevelProp, skip: [number, number][]): THREE.O
     inst.setMatrixAt(n++, m);
   }
   inst.count = n;
-  inst.computeBoundingSphere();
   return inst;
 }
 
-export function buildCages(_p: LevelProp): THREE.Object3D {
+export function buildCages(p: LevelProp): THREE.Object3D {
   const g = new THREE.Group();
   const spots = [[0.4, 0, 0.5, 0], [1.8, 0, -0.9, 0.3], [3.2, 0, 0.9, -0.2], [4.6, 0, -0.4, 1.57], [6.5, 0, 0.3, 0.6]];
   spots.forEach(([x, , z, rot], i) => {
@@ -199,16 +200,20 @@ export function buildTruck(p: LevelProp, ctx: BuildCtx): THREE.Object3D {
     w.position.set(x, 0.42, z);
     g.add(w);
   }
-  // lampu belakang merah (aksen hangat) + glow
+  // lampu belakang merah + halo di kabut + bias merah di tanah (tanpa PointLight)
   const red = new THREE.MeshBasicMaterial({ color: ctx.palette.hazardAccentHex });
-  for (const z of [-1.2, 0.7]) g.add(box(0.05, 0.18, 0.28, red, -0.02, clear + 0.45, z));
-  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: radialTexture("rgba(184,41,37,0.9)"), blending: THREE.AdditiveBlending, depthWrite: false }));
-  glow.scale.set(3.2, 2.2, 1);
-  glow.position.set(-0.3, clear + 0.45, 0.6);
-  g.add(glow);
-  const pl = new THREE.PointLight(ctx.palette.hazardAccentHex, 7, 9, 1.6);
-  pl.position.set(-0.8, clear + 0.6, 0.4);
-  g.add(pl);
+  for (const z of [-1.2, 0.7]) {
+    g.add(box(0.05, 0.18, 0.28, red, -0.02, clear + 0.45, z));
+    const h = halo(LIGHT_COLORS.tailRed, 1.1, 1.1, 0.95);
+    h.position.set(-0.12, clear + 0.45, z);
+    g.add(h);
+  }
+  const fogHalo = halo(LIGHT_COLORS.tailRed, 5.2, 3.2, 0.38);
+  fogHalo.position.set(-0.7, clear + 0.55, -0.25);
+  g.add(fogHalo);
+  const wash = floorWash(LIGHT_COLORS.tailRed, 3.4, 3.6, 0.4);
+  wash.position.set(-1.7, 0.03, -0.25);
+  g.add(wash);
   return g;
 }
 

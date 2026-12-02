@@ -1,16 +1,22 @@
 // Pengendali utama Level 1: renderer, kamera side-scrolling, sinkron logika → visual, event.
 import * as THREE from "three";
 import { CAMERA_TUNE, RENDER_TUNE } from "../levels/levelConfig";
+import { LIGHT_COLORS, LIGHT_TUNE } from "../levels/lightTune";
 import { type LoadedLevel, loadLevel } from "../levels/LevelLoader";
 import { AtmosphereFX } from "./AtmosphereFX";
 import type { AudioFX } from "./AudioFX";
+import { CameraFeel } from "./CameraFeel";
+import { ActorBlobs } from "./ContactShadows";
 import { searchlightSpotX, sentryEye } from "./Detection";
 import type { InputControls } from "./InputControls";
 import { Level1Logic } from "./Level1Logic";
 import { InsidePostFX, postFxWanted } from "./InsidePostFX";
 import { FlashlightRig, SearchlightRig } from "./LightRigs";
+import { LookFX } from "./LookFX";
 import { AnyaProxy, buildSentry, DogProxy } from "./ProxyActors";
 import type { ViewInfo } from "./SegmentLook";
+import { applyRendererShadows, setShadows } from "./ShadowKit";
+import { type SpotSpec, SpotPool } from "./SpotPool";
 
 export type SceneHooks = {
   setFade(v: number): void;
@@ -20,17 +26,6 @@ export type SceneHooks = {
 
 const STEP = 1 / 120;
 
-const isSoftwareGl = (() => {
-  if (typeof document === "undefined") return false;
-  const gl = document.createElement("canvas").getContext("webgl2");
-  if (!gl) return true;
-  const ext = gl.getExtension("WEBGL_debug_renderer_info");
-  const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-  const gpu = String(gl.getParameter(param));
-  gl.getExtension("WEBGL_lose_context")?.loseContext();
-  return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-})();
-
 export class Level1Scene {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -38,11 +33,16 @@ export class Level1Scene {
   readonly logic: Level1Logic;
   private loaded: LoadedLevel;
   private atmo: AtmosphereFX;
+  private look: LookFX;
+  private feel: CameraFeel;
   private anya: AnyaProxy;
   private dog: DogProxy;
   private sentryViews: THREE.Group[] = [];
   private searchRigs: SearchlightRig[] = [];
   private flashRigs: FlashlightRig[] = [];
+  private specs: SpotSpec[] = [];
+  private pool: SpotPool;
+  private blobs: ActorBlobs;
   private camX: number;
   private camY: number;
   private acc = 0;
@@ -50,7 +50,6 @@ export class Level1Scene {
   private stepDist = 0;
   private doorOpen = 0;
   private running = false;
-  private frameId = 0;
   private endFade = -1;
   private fx: InsidePostFX | null = null;
   private view: ViewInfo = { camX: 0, camY: 0, playerX: 0, tanHalfW: 0.37, time: 0, bottomSlope: -0.286 };
@@ -58,11 +57,12 @@ export class Level1Scene {
   private onResize = () => this.resize();
 
   constructor(private host: HTMLElement, levelJson: unknown, private input: InputControls, private audio: AudioFX, private hooks: SceneHooks) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: !isSoftwareGl, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(devicePixelRatio, RENDER_TUNE.maxPixelRatio));
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, RENDER_TUNE.maxPixelRatio));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
+    applyRendererShadows(this.renderer); // sebelum material pertama dikompilasi
     host.appendChild(this.renderer.domElement);
 
     this.loaded = loadLevel(levelJson);
@@ -71,20 +71,29 @@ export class Level1Scene {
     this.logic = new Level1Logic(data);
     this.scene.add(this.loaded.root);
     this.atmo = new AtmosphereFX(this.scene, data);
+    this.look = new LookFX(this.scene, data, host);
+    this.feel = new CameraFeel(data.spawn.x, data.spawn.y);
+    this.pool = new SpotPool(this.scene, LIGHT_TUNE.maxSpotLights);
+    this.blobs = new ActorBlobs(this.scene, data.sentries.length);
 
     this.anya = new AnyaProxy(pal.playerAccentHex, pal.rimLightBlueHex);
     this.dog = new DogProxy(pal.keyLightColdHex);
+    setShadows(this.anya.root, true, false);
+    setShadows(this.dog.root, true, false);
     this.scene.add(this.anya.root, this.dog.root);
     for (const l of data.searchlights) {
-      const rig = new SearchlightRig(l, this.loaded.lampHeads.get(l.id)!, pal.keyLightColdHex);
+      const rig = new SearchlightRig(l, this.loaded.lampHeads.get(l.id)!, LIGHT_COLORS.beamCyan);
       this.searchRigs.push(rig);
+      this.specs.push(rig.spec);
       this.scene.add(rig.group);
     }
     for (const s of data.sentries) {
       const v = buildSentry(pal.rimLightBlueHex);
+      setShadows(v, true, false);
       this.sentryViews.push(v);
       const f = new FlashlightRig(s, pal.keyLightColdHex);
       this.flashRigs.push(f);
+      this.specs.push(f.spec);
       this.scene.add(v, f.group);
     }
     this.camX = data.spawn.x;
@@ -92,7 +101,7 @@ export class Level1Scene {
     addEventListener("resize", this.onResize);
     this.resize();
     this.syncVisuals(0);
-    if (postFxWanted() && !isSoftwareGl) {
+    if (postFxWanted()) {
       const w = this.host.clientWidth || innerWidth, h = this.host.clientHeight || innerHeight;
       InsidePostFX.create(this.renderer, this.scene, this.camera, w, h).then((f) => (this.fx = f));
     }
@@ -110,30 +119,6 @@ export class Level1Scene {
     this.camera.updateProjectionMatrix();
   }
 
-  private afterDraw(cb: () => void): void {
-    const gl = this.renderer.getContext() as WebGL2RenderingContext;
-    if (!gl.fenceSync) {
-      this.frameId = window.setTimeout(cb, 80);
-      return;
-    }
-    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    gl.flush();
-    const poll = () => {
-      if (!this.running) {
-        if (sync) gl.deleteSync(sync);
-        return;
-      }
-      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
-      if (state === gl.UNSIGNALED) {
-        this.frameId = window.setTimeout(poll, 5);
-      } else {
-        if (sync) gl.deleteSync(sync);
-        this.frameId = window.setTimeout(cb, 80);
-      }
-    };
-    this.frameId = window.setTimeout(poll, 5);
-  }
-
   start(): void {
     if (this.running) return;
     this.running = true;
@@ -143,26 +128,25 @@ export class Level1Scene {
       const dt = Math.min(0.05, (t - this.last) / 1000);
       this.last = t;
       this.frame(dt);
-      if (!this.running) return;
-      if (isSoftwareGl) this.afterDraw(() => loop(performance.now()));
-      else this.frameId = requestAnimationFrame(loop);
+      requestAnimationFrame(loop);
     };
-    this.frameId = requestAnimationFrame(loop);
-  }
-
-  dispose(): void {
-    this.running = false;
-    cancelAnimationFrame(this.frameId);
-    clearTimeout(this.frameId);
-    removeEventListener("resize", this.onResize);
-    this.renderer.dispose();
+    requestAnimationFrame(loop);
   }
 
   /** Render satu frame statis (untuk layar judul). Kamera dihitung dulu agar lapisan depth memakai posisi yang benar. */
   renderStill(): void {
     this.updateCamera(1);
+    this.look.update(0.016, this.camera, 0, this.camX, {});
+    this.syncLights();
     this.atmo.update(0.016, this.camX, this.camY + 2, performance.now() / 1000, false, this.updateView());
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Bulan mengikuti pemain; SpotLight nyata dibagi ke sorot/senter aktif terdekat. */
+  private syncLights(): void {
+    const p = this.logic.player;
+    this.atmo.follow(p.x, p.y);
+    this.pool.assign(this.specs, p.x);
   }
 
   /** Info pandang kamera untuk lapisan kedalaman (objek dipakai ulang, tanpa alokasi per frame). */
@@ -191,8 +175,10 @@ export class Level1Scene {
     this.handleEvents(inp.run);
     this.syncVisuals(dt);
     this.updateCamera(dt);
+    this.syncLights();
     this.atmo.update(dt, this.camX, this.camY + 2, this.logic.time, this.logic.alarm, this.updateView());
     const L = this.logic;
+    this.look.update(dt, this.camera, L.time, this.camX, L.lightOn);
     const cage = this.loaded.data.props.find((p) => p.interactable === "rescueDog")!;
     this.audio.tickBarkHint(dt, Math.abs(L.player.x - cage.x), L.dog.free);
     this.hooks.setLit(Math.min(1, L.lit));
@@ -235,6 +221,7 @@ export class Level1Scene {
       x: p.x, y: p.y, vx: p.vx, facing: p.facing, pose: p.pose, grounded: p.grounded,
       pushing: p.pushing, climbing: !!p.climb, frozen: p.frozen > 0,
     }, dt);
+    this.blobs.anya(p.x, p.y, p.grounded, !!p.climb, p.pose === "crawl");
     const d = L.dog;
     const nearCage = !d.free && Math.abs(p.x - d.x) < 6;
     this.dog.update({
@@ -242,6 +229,7 @@ export class Level1Scene {
       pose: d.crawl ? "crawl" : "stand", grounded: true, pushing: false, climbing: false,
       frozen: nearCage || (p.frozen > 0 && d.free),
     }, dt);
+    this.blobs.dog(d.x, d.y);
     for (const c of L.crates) this.loaded.crates.get(c.id)?.position.set(c.x0, c.y0, 0);
     const gate = this.loaded.gate;
     if (gate) {
@@ -260,20 +248,27 @@ export class Level1Scene {
       v.position.set(s.x, s.def.walkwayY + (walking ? Math.abs(Math.sin(L.time * 5)) * 0.03 : 0), -0.4);
       v.rotation.y += ((s.dir > 0 ? Math.PI / 2 : -Math.PI / 2) - v.rotation.y) * Math.min(1, dt * 6);
       this.flashRigs[i].update(sentryEye(s), s.dir, Math.min(1, L.lit));
+      this.blobs.sentry(i, s.x, s.def.walkwayY);
     });
   }
 
   private updateCamera(dt: number): void {
     const p = this.logic.player;
     const cf = this.loaded.data.look.cameraFollow;
-    const tx = p.x + p.facing * cf.lookAheadM;
-    const ty = Math.max(0, p.y * 0.7);
-    const k = Math.min(1, dt * CAMERA_TUNE.followLerp);
-    this.camX += (tx - this.camX) * k;
-    this.camY += (ty - this.camY) * k;
+    this.feel.update(dt, p.x, p.y, p.vx, p.facing, cf.lookAheadM);
+    this.camX = this.feel.x;
+    this.camY = this.feel.y;
+    this.feel.breath(this.logic.time);
     const { minX, maxX } = this.loaded.data.bounds;
-    const cx = Math.max(minX + 5, Math.min(maxX - 5, this.camX));
-    this.camera.position.set(cx, this.camY + CAMERA_TUNE.heightAbovePlayer + 0.4, CAMERA_TUNE.distance);
-    this.camera.lookAt(cx, this.camY + CAMERA_TUNE.lookAtAbovePlayer, 0);
+    const cx = Math.max(minX + 5, Math.min(maxX - 5, this.camX)) + this.feel.bx;
+    this.camera.position.set(cx, this.camY + CAMERA_TUNE.heightAbovePlayer + 0.4 + this.feel.by, CAMERA_TUNE.distance);
+    this.camera.lookAt(cx, this.camY + CAMERA_TUNE.lookAtAbovePlayer + this.feel.by, 0);
+  }
+
+  dispose(): void {
+    this.running = false;
+    removeEventListener("resize", this.onResize);
+    this.look.dispose();
+    this.renderer.dispose();
   }
 }
