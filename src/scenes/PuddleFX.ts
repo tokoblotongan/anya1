@@ -4,9 +4,12 @@ import * as THREE from "three";
 import { REFLECT_TUNE as T } from "../levels/fxTune";
 import type { LevelData, LevelSearchlight } from "../levels/LevelSchema";
 import { LIGHT_COLORS } from "../levels/lightTune";
+import { POLISH_TUNE } from "../levels/polishTune";
 import { searchlightSpotX } from "./Detection";
-import { lowTier, puddleTexture } from "./FxKit";
+import { lowTier } from "./FxKit";
 import { collectReflections, type PuddleSpot } from "./ReflectionSources";
+
+const PP = POLISH_TUNE.puddle;
 
 const INST_VS = (varyings: string, body: string) => `
   attribute vec3 aColor; attribute float aPhase; attribute float aK;
@@ -19,6 +22,45 @@ const INST_VS = (varyings: string, body: string) => `
       m = m * instanceMatrix;
     #endif
     gl_Position = projectionMatrix * viewMatrix * m * vec4(position, 1.0);
+  }`;
+
+const PUDDLE_VS = `
+  attribute float aSeed;
+  varying vec2 vUv; varying float vSeed;
+  void main(){
+    vUv = uv; vSeed = aSeed;
+    mat4 m = modelMatrix;
+    #ifdef USE_INSTANCING
+      m = m * instanceMatrix;
+    #endif
+    gl_Position = projectionMatrix * viewMatrix * m * vec4(position, 1.0);
+  }`;
+
+// Tepi tak beraturan (radius bergantung sudut), tengah gelap, tepi terang, siluet batang bergoyang oleh riak.
+// Warna dibatasi sampai uLight (warna sumber) agar pantulan tidak lebih terang dari sumbernya.
+const PUDDLE_FS = `
+  uniform float uTime; uniform float uOpacity; uniform float uTrunk; uniform vec3 uDark; uniform vec3 uLight;
+  varying vec2 vUv; varying float vSeed;
+  float h1(float n){ return fract(sin(n*127.1)*43758.5453); }
+  float vn(float x){ float i = floor(x); float f = fract(x); f = f*f*(3.0-2.0*f); return mix(h1(i), h1(i+1.0), f); }
+  void main(){
+    vec2 p = (vUv - 0.5) * 2.0;
+    float ang = atan(p.y, p.x);
+    float r = length(p);
+    float edge = 0.64 + 0.13*sin(ang*3.0 + vSeed*40.0) + 0.08*sin(ang*5.0 + vSeed*91.0) + 0.04*sin(ang*9.0 + vSeed*17.0);
+    float mask = 1.0 - smoothstep(edge - 0.26, edge, r);
+    if (mask < 0.003) discard;
+    float t = smoothstep(0.0, edge, r);
+    float far = vUv.y;
+    float rip = sin(p.y*13.0 - uTime*1.1 + vSeed*6.0)*0.035 + sin(p.y*27.0 + uTime*0.8 + vSeed*3.0)*0.015;
+    float tr = smoothstep(0.58, 0.7, vn((p.x + rip)*2.4 + vSeed*13.0)) * (1.0 - far*0.5);
+    vec3 col = mix(uDark, uLight, clamp(t*t*0.7 + far*0.3, 0.0, 1.0));
+    col *= 1.0 - uTrunk*tr;
+    float glint = pow(max(0.0, sin(p.y*22.0 - uTime*0.9 + vSeed*8.0)), 24.0) * 0.1 * t;
+    col = min(col + uLight*glint, uLight);
+    gl_FragColor = vec4(col, mask * uOpacity * (0.7 + 0.3*t));
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }`;
 
 const STREAK_FS = `
@@ -70,6 +112,7 @@ export class PuddleFX {
   private group = new THREE.Group();
   private streakMesh: THREE.InstancedMesh | null = null;
   private puddleMesh: THREE.InstancedMesh | null = null;
+  private puddleMat: THREE.ShaderMaterial | null = null;
   private rippleMesh: THREE.InstancedMesh;
   private kAttr: THREE.InstancedBufferAttribute | null = null;
   private rK: THREE.InstancedBufferAttribute;
@@ -84,15 +127,25 @@ export class PuddleFX {
     this.puddles = puddles;
 
     if (puddles.length) {
-      const mat = new THREE.MeshBasicMaterial({
-        map: puddleTexture(), transparent: true, opacity: T.puddleOpacity, depthWrite: false,
+      const pgeo = flat();
+      const seed = new Float32Array(puddles.length);
+      puddles.forEach((p, i) => { seed[i] = (i * 0.618034 + p.x * 0.137) % 1; });
+      pgeo.setAttribute("aSeed", new THREE.InstancedBufferAttribute(seed, 1));
+      const mat = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 }, uOpacity: { value: T.puddleOpacity }, uTrunk: { value: PP.trunkK },
+          uDark: { value: new THREE.Color(PP.dark) }, uLight: { value: new THREE.Color(PP.light) },
+        },
+        vertexShader: PUDDLE_VS, fragmentShader: PUDDLE_FS,
+        transparent: true, depthWrite: false, fog: false,
         polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
       });
-      const pm = new THREE.InstancedMesh(flat(), mat, puddles.length);
+      const pm = new THREE.InstancedMesh(pgeo, mat, puddles.length);
       puddles.forEach((p, i) => place(pm, i, p.x, p.y + 0.012, p.z, p.w, p.d));
       pm.computeBoundingSphere();
       pm.renderOrder = 1;
       this.puddleMesh = pm;
+      this.puddleMat = mat;
       this.mats.push(mat);
       this.group.add(pm);
     }
@@ -162,6 +215,7 @@ export class PuddleFX {
   }
 
   update(dt: number, time: number, camX: number, lightOn: Record<string, boolean>): void {
+    if (this.puddleMat) this.puddleMat.uniforms.uTime!.value = time;
     if (this.streakMesh && this.kAttr) {
       (this.streakMesh.material as THREE.ShaderMaterial).uniforms.uTime!.value = time;
       if (this.dyn.length) {

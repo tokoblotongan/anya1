@@ -19,6 +19,7 @@ import { disposeScene } from "./SceneDispose";
 import type { ViewInfo } from "./SegmentLook";
 import { applyRendererShadows, setShadows } from "./ShadowKit";
 import { type SpotSpec, SpotPool } from "./SpotPool";
+import { ViewPolish } from "./ViewPolish";
 
 export type SceneHooks = {
   setFade(v: number): void;
@@ -37,6 +38,7 @@ export class Level1Scene {
   private atmo: AtmosphereFX;
   private look: LookFX;
   private feel: CameraFeel;
+  private polish: ViewPolish;
   private anya: AnyaProxy;
   private dog: DogProxy;
   private sentryViews: THREE.Group[] = [];
@@ -76,6 +78,7 @@ export class Level1Scene {
     this.atmo = new AtmosphereFX(this.scene, data);
     this.look = new LookFX(this.scene, data, host);
     this.feel = new CameraFeel(data.spawn.x, data.spawn.y);
+    this.polish = new ViewPolish(this.scene, data);
     this.pool = new SpotPool(this.scene, LIGHT_TUNE.maxSpotLights);
     this.blobs = new ActorBlobs(this.scene, data.sentries.length);
 
@@ -120,6 +123,7 @@ export class Level1Scene {
     this.fx?.setSize(w, h);
     const aspect = w / h;
     const viewH = Math.min(this.loaded.data.look.cameraFollow.viewWidthM / aspect, CAMERA_TUNE.maxViewHeightM);
+    this.polish.resize(viewH * aspect, viewH);
     this.camera.aspect = aspect;
     this.camera.fov = (2 * Math.atan(viewH / 2 / CAMERA_TUNE.distance) * 180) / Math.PI;
     this.camera.updateProjectionMatrix();
@@ -142,6 +146,7 @@ export class Level1Scene {
   /** Render satu frame statis (untuk layar judul). Kamera dihitung dulu agar lapisan depth memakai posisi yang benar. */
   renderStill(): void {
     this.updateCamera(1);
+    this.polish.update(0.016, 0, this.camX);
     this.look.update(0.016, this.camera, 0, this.camX, {});
     this.syncLights();
     this.atmo.update(0.016, this.camX, this.camY + 2, performance.now() / 1000, false, this.updateView());
@@ -185,6 +190,7 @@ export class Level1Scene {
     this.atmo.update(dt, this.camX, this.camY + 2, this.logic.time, this.logic.alarm, this.updateView());
     const L = this.logic;
     this.look.update(dt, this.camera, L.time, this.camX, L.lightOn);
+    this.polish.update(dt, L.time, this.camX);
     const cage = this.loaded.data.props.find((p) => p.interactable === "rescueDog")!;
     this.audio.tickBarkHint(dt, Math.abs(L.player.x - cage.x), L.dog.free);
     this.hooks.setLit(Math.min(1, L.lit));
@@ -267,8 +273,10 @@ export class Level1Scene {
     this.feel.breath(this.logic.time);
     const { minX, maxX } = this.loaded.data.bounds;
     const cx = Math.max(minX + 5, Math.min(maxX - 5, this.camX)) + this.feel.bx;
-    this.camera.position.set(cx, this.camY + CAMERA_TUNE.heightAbovePlayer + 0.4 + this.feel.by, CAMERA_TUNE.distance);
-    this.camera.lookAt(cx, this.camY + CAMERA_TUNE.lookAtAbovePlayer + this.feel.by, 0);
+    const lookY = this.camY + CAMERA_TUNE.lookAtAbovePlayer + this.feel.by;
+    const sh = this.polish.camShift(dt, lookY, cx, this.logic.sentries);
+    this.camera.position.set(cx, this.camY + CAMERA_TUNE.heightAbovePlayer + 0.4 + this.feel.by - sh, CAMERA_TUNE.distance);
+    this.camera.lookAt(cx, lookY - sh, 0);
   }
 
   dispose(): void {
@@ -279,6 +287,7 @@ export class Level1Scene {
     this.fx?.dispose();
     this.fx = null;
     this.look.dispose();
+    this.polish.dispose();
     this.blobs.dispose();
     disposeScene(this.scene);
     resetContactShadows();

@@ -1,0 +1,49 @@
+// Perapian tampilan 3B: bingkai kamera (kaki Anya naik di layar, kepala penjaga tetap utuh) dan kabut rendah.
+import type * as THREE from "three";
+import type { LevelData } from "../levels/LevelSchema";
+import { POLISH_TUNE as T } from "../levels/polishTune";
+import { GroundMist } from "./GroundMist";
+
+type SentryLike = { x: number; def: { walkwayY: number; enabled?: boolean } };
+
+export class ViewPolish {
+  private mist: GroundMist;
+  private viewW = 16;
+  private viewH = 8;
+  private shift = 0;
+
+  constructor(scene: THREE.Scene, data: LevelData) {
+    this.mist = new GroundMist(scene, data);
+  }
+
+  /** Ukuran pandang di bidang main (m), dari Level1Scene.resize(). */
+  resize(viewW: number, viewH: number): void {
+    this.viewW = viewW;
+    this.viewH = viewH;
+  }
+
+  /**
+   * Meter yang dikurangkan dari posisi dan titik bidik kamera. Positif = kamera turun (kaki naik di layar).
+   * Bila ada penjaga aktif dalam pandangan dan kepalanya akan terpotong, geseran dikurangi sampai negatif (kamera naik).
+   */
+  camShift(dt: number, lookY: number, camX: number, sentries: readonly SentryLike[]): number {
+    let want = T.frameDropFrac * this.viewH;
+    const top = lookY + this.viewH / 2 - T.headMargin;
+    const half = this.viewW / 2 + 0.5;
+    for (const s of sentries) {
+      if (s.def.enabled === false || Math.abs(s.x - camX) > half) continue;
+      want = Math.min(want, top - (s.def.walkwayY + T.sentryHeadM));
+    }
+    want = Math.max(want, -T.maxRiseM);
+    this.shift += (want - this.shift) * (dt >= 1 ? 1 : 1 - Math.exp(-dt / T.shiftSmoothSec));
+    return this.shift;
+  }
+
+  update(dt: number, time: number, camX: number): void {
+    this.mist.update(dt, time, camX);
+  }
+
+  dispose(): void {
+    this.mist.dispose();
+  }
+}
