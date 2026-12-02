@@ -20,6 +20,16 @@ function makeMat(opacity: number): THREE.MeshBasicMaterial {
   });
 }
 
+/** Lepas cache bersama (geometry, texture, material blob). Panggil SETELAH scene dilepas; cache dibuat ulang saat dipakai lagi. */
+export function resetContactShadows(): void {
+  geo?.dispose();
+  tex?.dispose();
+  for (const m of mats.values()) m.dispose();
+  geo = null;
+  tex = null;
+  mats.clear();
+}
+
 /** Opasitas dasar: lebih tipis di HIGH karena bayangan nyata sudah ada; 0 bila ?shadow=off. */
 export const blobBase = (): number => {
   const t = shadowTier();
@@ -45,8 +55,9 @@ export class ActorBlobs {
   private dogMesh: THREE.Mesh;
   private sentries: THREE.Mesh[] = [];
   private groundY = 0;
+  private disposed = false;
 
-  constructor(scene: THREE.Scene, nSentries: number) {
+  constructor(private scene: THREE.Scene, nSentries: number) {
     this.anyaMat = makeMat(blobBase());
     this.anyaMesh = new THREE.Mesh(geometry(), this.anyaMat);
     this.anyaMesh.visible = shadowTier() !== "off";
@@ -75,5 +86,13 @@ export class ActorBlobs {
 
   sentry(i: number, x: number, y: number): void {
     this.sentries[i]?.position.set(x, y + GY, -0.35);
+  }
+
+  /** Lepas blob dari scene dan material milik Anya. Geometry dan texture bersama dilepas oleh resetContactShadows(). Idempoten. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.scene.remove(this.anyaMesh, this.dogMesh, ...this.sentries);
+    this.anyaMat.dispose();
   }
 }

@@ -4,12 +4,20 @@ import * as THREE from "three";
 import { urlParam } from "./UrlFlags";
 
 type Sizable = { setSize(w: number, h: number): void };
+type Composer = {
+  render(): void;
+  setSize(w: number, h: number): void;
+  dispose(): void;
+  passes: { dispose?: () => void }[];
+};
 
 /** Bloom hanya untuk pointer halus (desktop/laptop); layar sentuh memakai sprite cahaya murah. ?fx=off mematikannya. */
 export const postFxWanted = (): boolean => urlParam("fx") !== "off" && matchMedia("(pointer: fine)").matches;
 
 export class InsidePostFX {
-  private constructor(private composer: { render(): void; setSize(w: number, h: number): void }, private bloom: Sizable) {}
+  private done = false;
+
+  private constructor(private composer: Composer, private bloom: Sizable, private target: THREE.WebGLRenderTarget) {}
 
   static async create(
     renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, w: number, h: number,
@@ -32,7 +40,7 @@ export class InsidePostFX {
       const bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.42, 0.75, 0.65);
       composer.addPass(bloom);
       composer.addPass(new OutputPass());
-      return new InsidePostFX(composer, bloom);
+      return new InsidePostFX(composer as Composer, bloom, target);
     } catch (err) {
       console.warn("PostFX dilewati:", err);
       return null;
@@ -40,11 +48,21 @@ export class InsidePostFX {
   }
 
   setSize(w: number, h: number): void {
+    if (this.done) return;
     this.composer.setSize(w, h);
     this.bloom.setSize(w / 2, h / 2);
   }
 
   render(): void {
-    this.composer.render();
+    if (!this.done) this.composer.render();
+  }
+
+  /** Lepas semua pass dan render target. Idempoten. */
+  dispose(): void {
+    if (this.done) return;
+    this.done = true;
+    for (const p of this.composer.passes) p.dispose?.();
+    this.composer.dispose();
+    this.target.dispose();
   }
 }

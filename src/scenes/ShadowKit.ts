@@ -36,8 +36,9 @@ export class MoonRig {
   private p = new THREE.Vector3();
   private tu = (2 * T.shadowHalfW) / T.shadowMapSize;
   private tv = (2 * T.shadowHalfH) / T.shadowMapSize;
+  private disposed = false;
 
-  constructor(scene: THREE.Scene, hex: string) {
+  constructor(private scene: THREE.Scene, hex: string) {
     const l = new THREE.DirectionalLight(hex, T.moonIntensity);
     l.name = "moon";
     const dir = this.off.clone().negate().normalize();
@@ -67,6 +68,17 @@ export class MoonRig {
     this.p.addScaledVector(this.up, Math.round(v / this.tv) * this.tv - v);
     this.light.target.position.copy(this.p);
     this.light.position.copy(this.p).add(this.off);
+  }
+
+  /** Lepas shadow map dan lampu dari scene. Idempoten. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.light.shadow.map?.dispose();
+    this.light.shadow.map = null;
+    this.light.shadow.dispose();
+    this.scene.remove(this.light, this.light.target);
+    this.light.dispose();
   }
 }
 

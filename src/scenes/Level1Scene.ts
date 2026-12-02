@@ -6,14 +6,16 @@ import { type LoadedLevel, loadLevel } from "../levels/LevelLoader";
 import { AtmosphereFX } from "./AtmosphereFX";
 import type { AudioFX } from "./AudioFX";
 import { CameraFeel } from "./CameraFeel";
-import { ActorBlobs } from "./ContactShadows";
+import { ActorBlobs, resetContactShadows } from "./ContactShadows";
 import { searchlightSpotX, sentryEye } from "./Detection";
 import type { InputControls } from "./InputControls";
 import { Level1Logic } from "./Level1Logic";
 import { InsidePostFX, postFxWanted } from "./InsidePostFX";
 import { FlashlightRig, SearchlightRig } from "./LightRigs";
+import { ListenerBag } from "./ListenerBag";
 import { LookFX } from "./LookFX";
 import { AnyaProxy, buildSentry, DogProxy } from "./ProxyActors";
+import { disposeScene } from "./SceneDispose";
 import type { ViewInfo } from "./SegmentLook";
 import { applyRendererShadows, setShadows } from "./ShadowKit";
 import { type SpotSpec, SpotPool } from "./SpotPool";
@@ -54,7 +56,8 @@ export class Level1Scene {
   private fx: InsidePostFX | null = null;
   private view: ViewInfo = { camX: 0, camY: 0, playerX: 0, tanHalfW: 0.37, time: 0, bottomSlope: -0.286 };
   private tmpV = new THREE.Vector3();
-  private onResize = () => this.resize();
+  private listeners = new ListenerBag();
+  private disposed = false;
 
   constructor(private host: HTMLElement, levelJson: unknown, private input: InputControls, private audio: AudioFX, private hooks: SceneHooks) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
@@ -98,12 +101,15 @@ export class Level1Scene {
     }
     this.camX = data.spawn.x;
     this.camY = data.spawn.y;
-    addEventListener("resize", this.onResize);
+    this.listeners.on(window, "resize", () => this.resize());
     this.resize();
     this.syncVisuals(0);
     if (postFxWanted()) {
       const w = this.host.clientWidth || innerWidth, h = this.host.clientHeight || innerHeight;
-      InsidePostFX.create(this.renderer, this.scene, this.camera, w, h).then((f) => (this.fx = f));
+      InsidePostFX.create(this.renderer, this.scene, this.camera, w, h).then((f) => {
+        if (this.disposed) f?.dispose();
+        else this.fx = f;
+      });
     }
   }
 
@@ -266,9 +272,18 @@ export class Level1Scene {
   }
 
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.running = false;
-    removeEventListener("resize", this.onResize);
+    this.listeners.removeAll();
+    this.fx?.dispose();
+    this.fx = null;
     this.look.dispose();
+    this.blobs.dispose();
+    disposeScene(this.scene);
+    resetContactShadows();
     this.renderer.dispose();
+    this.renderer.forceContextLoss();
+    this.renderer.domElement.remove();
   }
 }
