@@ -1,9 +1,10 @@
-// Fisika kinematik Anya (murni, tanpa Three.js) — AABB vs kotak solid.
+// Fisika kinematik Anya (murni, tanpa Three.js) — AABB vs kotak solid + tinggi tanah groundY(x).
 // Hitbox = PLAYER_TUNE.width × tinggi pose dari LevelData.player.
-import { PLAYER_TUNE as T, CRATE_TUNE } from "../levels/levelConfig";
+import { PLAYER_TUNE as T, CRATE_TUNE, TERRAIN_TUNE } from "../levels/levelConfig";
 import type { PlayerDimensions } from "../levels/LevelSchema";
+import type { TerrainSampler } from "../levels/Terrain";
 
-export type Box = { id: string; x0: number; y0: number; x1: number; y1: number; hangLeft?: boolean };
+export type Box = { id: string; x0: number; y0: number; x1: number; y1: number; hangLeft?: boolean; isGround?: boolean };
 export type Pushable = Box & { w: number; h: number };
 export type Pose = "stand" | "crouch" | "crawl";
 
@@ -22,6 +23,7 @@ export type PlayerState = {
   vy: number;
   pose: Pose;
   grounded: boolean;
+  sliding: boolean;
   facing: 1 | -1;
   pushing: boolean;
   climb: null | { t: number; fx: number; fy: number; tx: number; ty: number };
@@ -32,13 +34,13 @@ export type PlayerState = {
 
 export function createPlayer(x: number, y: number): PlayerState {
   return {
-    x, y, vx: 0, vy: 0, pose: "stand", grounded: true, facing: 1, pushing: false,
+    x, y, vx: 0, vy: 0, pose: "stand", grounded: true, sliding: false, facing: 1, pushing: false,
     climb: null, coyote: 0, jumpBuffer: 0, frozen: 0,
   };
 }
 
 export class PlayerController {
-  constructor(private dims: PlayerDimensions) {}
+  constructor(private dims: PlayerDimensions, private terrain?: TerrainSampler) {}
 
   height(pose: Pose): number {
     return pose === "stand" ? this.dims.standH : pose === "crouch" ? this.dims.crouchH : this.dims.crawlH;
@@ -49,6 +51,15 @@ export class PlayerController {
     return { id: "player", x0: x - hw, y0: y, x1: x + hw, y1: y + this.height(pose) };
   }
 
+  private groundAt(x: number): number {
+    return TERRAIN_TUNE.enabled && this.terrain ? this.terrain.groundY(x) : 0;
+  }
+
+  private overGround(x: number, solids: Box[]): boolean {
+    const hw = T.width / 2;
+    return solids.some((s) => s.isGround && x + hw > s.x0 && x - hw < s.x1);
+  }
+
   step(p: PlayerState, inp: PlayerInput, dt: number, solids: Box[], pushables: Pushable[], bounds: { minX: number; maxX: number }): void {
     if (p.climb) return this.stepClimb(p, dt);
     if (p.frozen > 0) {
@@ -56,9 +67,16 @@ export class PlayerController {
       inp = { move: 0, run: false, crouch: false, jumpPressed: false, actionPressed: false };
     }
     const all: Box[] = solids.concat(pushables);
+    const useTerrain = TERRAIN_TUNE.enabled && !!this.terrain;
+
+    // --- cek meluncur (slide) di turunan curam
+    const slope = useTerrain && p.grounded && this.overGround(p.x, solids) ? this.terrain!.slopeDegAt(p.x) : { deg: 0, downhillDir: 0 as const };
+    if (!p.grounded) p.sliding = false;
+    else if (!p.sliding && slope.deg > TERRAIN_TUNE.slideStartDeg && slope.downhillDir !== 0) p.sliding = true;
+    else if (p.sliding && slope.deg < TERRAIN_TUNE.slideEndDeg && Math.abs(p.vx) < T.walkSpeed * 0.7) p.sliding = false;
 
     // --- pose: jongkok diam, merangkak saat bergerak; tetap rendah bila ada plafon
-    let want: Pose = inp.crouch ? (Math.abs(inp.move) > 0.1 ? "crawl" : "crouch") : "stand";
+    let want: Pose = p.sliding ? "crouch" : inp.crouch ? (Math.abs(inp.move) > 0.1 ? "crawl" : "crouch") : "stand";
     if (want === "crouch" && p.pose === "crawl" && !this.fits(p, "crouch", all)) want = "crawl";
     if (want !== "crawl" && !this.fits(p, want, all)) {
       want = this.fits(p, "crouch", all) ? "crouch" : "crawl";
@@ -66,12 +84,25 @@ export class PlayerController {
     p.pose = want;
 
     // --- horizontal
-    if (Math.abs(inp.move) > 0.1) p.facing = inp.move > 0 ? 1 : -1;
-    let speed = p.pose === "crawl" ? T.crawlSpeed : p.pose === "crouch" ? T.crouchSpeed : inp.run ? T.runSpeed : T.walkSpeed;
-    if (p.pushing) speed = Math.min(speed, T.pushSpeed * CRATE_TUNE.massFactor);
-    const target = inp.move * speed;
-    const acc = p.grounded ? T.groundAccel : T.airAccel;
-    p.vx += Math.max(-acc * dt, Math.min(acc * dt, target - p.vx));
+    if (p.sliding) {
+      const m = this.terrain!.slopeAt(p.x);
+      const sinA = Math.abs(m) / Math.hypot(1, m);
+      const dir = slope.downhillDir || (Math.sign(p.vx) as -1 | 0 | 1);
+      if (dir !== 0) p.facing = dir;
+      p.vx += dir * T.gravity * sinA * TERRAIN_TUNE.slideAccelK * dt;
+      p.vx += inp.move * T.groundAccel * TERRAIN_TUNE.steerK * dt;
+      const flatBoost = this.terrain!.isFlat(p.x) ? 4.5 : 1.0;
+      const fric = Math.max(0, 1 - TERRAIN_TUNE.slideFriction * flatBoost * dt);
+      p.vx *= fric;
+      p.vx = Math.max(-TERRAIN_TUNE.maxSlideSpeed, Math.min(TERRAIN_TUNE.maxSlideSpeed, p.vx));
+    } else {
+      if (Math.abs(inp.move) > 0.1) p.facing = inp.move > 0 ? 1 : -1;
+      let speed = p.pose === "crawl" ? T.crawlSpeed : p.pose === "crouch" ? T.crouchSpeed : inp.run ? T.runSpeed : T.walkSpeed;
+      if (p.pushing) speed = Math.min(speed, T.pushSpeed * CRATE_TUNE.massFactor);
+      const target = inp.move * speed;
+      const acc = p.grounded ? T.groundAccel : T.airAccel;
+      p.vx += Math.max(-acc * dt, Math.min(acc * dt, target - p.vx));
+    }
 
     // --- lompat (dengan coyote time + jump buffer)
     p.coyote = p.grounded ? T.coyoteSec : p.coyote - dt;
@@ -80,6 +111,7 @@ export class PlayerController {
       p.pose = "stand";
       p.vy = T.jumpVelocity;
       p.grounded = false;
+      p.sliding = false;
       p.coyote = 0;
       p.jumpBuffer = 0;
     }
@@ -87,10 +119,12 @@ export class PlayerController {
 
     // --- gerak X (dengan dorong peti)
     p.pushing = false;
+    const prevX = p.x;
+    const prevGy = this.groundAt(prevX);
     const dx = p.vx * dt;
     if (dx !== 0) {
       let nx = p.x + dx;
-      const crate = p.grounded && p.pose === "stand" ? this.hitPushable(p, nx, pushables) : null;
+      const crate = p.grounded && p.pose === "stand" && !p.sliding ? this.hitPushable(p, nx, pushables) : null;
       if (crate) {
         this.pushCrate(crate, dx, solids.concat(pushables.filter((c) => c !== crate)));
         p.pushing = true;
@@ -105,14 +139,28 @@ export class PlayerController {
     }
     if (p.climb) return;
 
-    // --- gerak Y
+    // --- gerak Y (mempertimbangkan tinggi tanah groundY(x))
+    const gy = this.groundAt(p.x);
+    const onGround = this.overGround(p.x, solids);
+    if (useTerrain && p.grounded && onGround && p.vy <= 0 && Math.abs(p.y - prevGy) < 0.06) {
+      const dyG = gy - prevGy;
+      if (dyG >= -TERRAIN_TUNE.snapDownM && dyG <= 0.35) {
+        p.y = gy;
+        p.vy = 0;
+        p.grounded = true;
+        return;
+      }
+    }
+
     const ny = p.y + p.vy * dt;
     const b = this.box(p, p.x, ny);
     p.grounded = false;
     for (const s of all) {
-      if (!overlap(b, s)) continue;
-      if (p.vy <= 0 && p.y >= s.y1 - 0.05) {
-        p.y = s.y1;
+      const top = s.isGround && useTerrain ? gy : s.y1;
+      const checkBox = s.isGround && useTerrain ? { ...s, y1: top } : s;
+      if (!overlap(b, checkBox)) continue;
+      if (p.vy <= 0 && p.y >= top - 0.05) {
+        p.y = top;
         p.vy = 0;
         p.grounded = true;
         return;
@@ -133,9 +181,11 @@ export class PlayerController {
   }
 
   private firstHitX(p: PlayerState, nx: number, solids: Box[]): Box | null {
-    const b = this.box(p, nx, p.y + 0.01);
+    const stepUp = TERRAIN_TUNE.enabled ? 0.35 : 0.01;
+    const b = this.box(p, nx, p.y + stepUp);
     let best: Box | null = null;
     for (const s of solids) {
+      if (s.isGround) continue;
       if (!overlap(b, s)) continue;
       if (!best || (nx > p.x ? s.x0 < best.x0 : s.x1 > best.x1)) best = s;
     }

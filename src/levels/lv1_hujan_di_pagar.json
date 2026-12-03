@@ -6,11 +6,35 @@
   "spawn": { "x": 1.5, "y": 0 },
   "segments": [
     { "id": "s1", "name": "Tepi Hutan & Pagar Kawat", "x0": 0, "x1": 30, "teaches": ["walk", "crawl"], "look": { "frame": "forest", "fogDensity": 0.026, "rainDensity": 0.7 } },
-    { "id": "s2", "name": "Parit Drainase & Peti Kosong", "x0": 30, "x1": 60, "teaches": ["run", "jump"], "look": { "frame": "pipes", "fogDensity": 0.028, "rainDensity": 0.9, "puddleDensity": 1.0, "dripRate": 1.0 } },
-    { "id": "s3", "name": "Area Inspeksi Truk", "x0": 60, "x1": 105, "teaches": ["hide", "searchlight", "crawlUnder"], "look": { "frame": "industrial", "fogDensity": 0.025, "rainDensity": 1 } },
+    { "id": "s2", "name": "Parit Drainase & Peti Kosong", "x0": 30, "x1": 60, "teaches": ["run", "jump"], "look": { "frame": "pipes", "fogDensity": 0.028, "rainDensity": 0.9, "puddleDensity": 1.0, "dripRate": 1.0, "puddleZones": [{ "x": 33, "w": 4.0 }, { "x": 48, "w": 5.5 }] } },
+    { "id": "s3", "name": "Area Inspeksi Truk", "x0": 60, "x1": 105, "teaches": ["hide", "searchlight", "crawlUnder"], "look": { "frame": "industrial", "fogDensity": 0.025, "rainDensity": 1.0, "puddleZones": [{ "x": 64, "w": 6.0 }, { "x": 75, "w": 3.5 }, { "x": 90, "w": 4.5 }] } },
     { "id": "s4", "name": "Gudang Karantina", "x0": 105, "x1": 152, "teaches": ["push", "ledgeClimb", "sentry", "rescueDog"], "look": { "frame": "industrial", "fogDensity": 0.026, "rainDensity": 0.8 } },
-    { "id": "s5", "name": "Kunci & Pintu Terowongan", "x0": 152, "x1": 184, "teaches": ["alarmEscape", "unlockGate"], "look": { "frame": "bunker", "fogDensity": 0.03, "rainDensity": 0.5 } }
+    { "id": "s5", "name": "Kunci & Pintu Terowongan", "x0": 152, "x1": 184, "teaches": ["alarmEscape", "unlockGate"], "look": { "frame": "bunker", "fogDensity": 0.03, "rainDensity": 0.5, "puddleZones": [{ "x": 155, "w": 5.0 }, { "x": 165, "w": 4.0 }] } }
   ],
+  "terrain": {
+    "segmentId": "s1",
+    "points": [
+      { "x": 0, "y": 0 },
+      { "x": 3.6, "y": 0.44 },
+      { "x": 5.5, "y": 0.44 },
+      { "x": 6.6, "y": 0.52 },
+      { "x": 7.8, "y": 0.68 },
+      { "x": 8.6, "y": 0.50 },
+      { "x": 10.0, "y": 0.02 },
+      { "x": 11.4, "y": -0.46 },
+      { "x": 12.8, "y": -0.88 },
+      { "x": 13.6, "y": -0.92 },
+      { "x": 14.4, "y": -0.82 },
+      { "x": 15.6, "y": -0.56 },
+      { "x": 16.8, "y": -0.34 },
+      { "x": 18.2, "y": -0.28 },
+      { "x": 19.5, "y": -0.28 },
+      { "x": 30, "y": 0 }
+    ],
+    "flatZones": [
+      { "x0": 19.5, "x1": 24.5, "reason": "fence_approach" }
+    ]
+  },
   "platforms": [
     { "id": "g1", "kind": "ground", "x": -6, "y": -3, "w": 47, "h": 3 },
     { "id": "g2", "kind": "ground", "x": 43.2, "y": -3, "w": 142.8, "h": 3 },

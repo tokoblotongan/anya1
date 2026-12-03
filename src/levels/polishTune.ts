@@ -51,4 +51,20 @@ export const POLISH_TUNE = {
     mistDepthM: TUNE(0.9), // seberapa dalam kabut turun ke parit
     mistOpacityK: TUNE(1.4), // pengali opacity kabut di dalam parit
   },
+  // Genangan lebar dari puddleZones (Prompt 5A).
+  puddleZones: {
+    sizeMin: TUNE(2.0),
+    sizeMax: TUNE(6.0),
+    seedOffset: TUNE(51),
+    yOffset: TUNE(0.012),
+  },
+  // Tekstur tanah 256x256 ber-noise deterministik (Prompt 5A).
+  groundTexture: {
+    sizePx: TUNE(256),
+    tileSizeM: TUNE(2.5),
+    seed: TUNE(99),
+    baseColor: TUNE("#141C22"),
+    mudDark: TUNE("#0A141E"),
+    mudWet: TUNE("#233B52"),
+  },
 };

@@ -1,7 +1,7 @@
 // Kamera sinematik: easing lookAhead halus (smooth damp) dan "napas" kamera sangat kecil (maks 0,05 m).
 // Pengikutan posisi tetap eksponensial seperti sebelumnya (CAMERA_TUNE.followLerp).
 import { FEEL_TUNE as F } from "../levels/fxTune";
-import { CAMERA_TUNE, PLAYER_TUNE } from "../levels/levelConfig";
+import { CAMERA_TUNE, PLAYER_TUNE, TERRAIN_TUNE } from "../levels/levelConfig";
 
 export class CameraFeel {
   x: number;
@@ -28,7 +28,14 @@ export class CameraFeel {
     this.look = target + (change + temp) * e;
     const k = 1 - Math.exp(-dt * CAMERA_TUNE.followLerp);
     this.x += (px + this.look - this.x) * k;
-    this.y += (Math.max(0, py * 0.7) - this.y) * k;
+    if (TERRAIN_TUNE.enabled) {
+      // Damping vertikal lebih lembut di bukit/lembah agar kamera tidak bergoyang; tetap identik saat datar (py=0)
+      const targetY = py <= 1.0 ? py * TERRAIN_TUNE.camTerrainFollowK : Math.max(0, py * 0.7);
+      const ky = 1 - Math.exp(-dt * CAMERA_TUNE.followLerp * 0.65);
+      this.y += (targetY - this.y) * ky;
+    } else {
+      this.y += (Math.max(0, py * 0.7) - this.y) * k;
+    }
   }
 
   /** Mengisi bx/by. Amplitudo dibatasi 0,05 m; tanpa rotasi, hanya geser. */

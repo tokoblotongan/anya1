@@ -1,0 +1,1386 @@
+(1) Ya, semua lampiran (`CONTRACT.md`, `LevelSchema.ts`, `lv1_hujan_di_pagar.json`, `tools/simulate.ts`, `levelConfig.ts`, `Level1Logic.ts`, dan `PlayerController.ts`) terbaca utuh; (2) `npm run lint` dan `npx tsx tools/simulate.ts` belum dijalankan (lingkungan tanpa Node/CLI, jalankan di perakit)[cite: 3, 4, 5, 6, 7, 8, 9].
+
+### Berkas Lengkap
+
+#### `src/levels/terrainTune.ts`
+```ts
+// Konstanta fisika & generasi medan (terrain) — default mati sampai Prompt 6B terpasang.
+const TUNE = <T>(v: T): T => v;
+
+export const TERRAIN_TUNE = {
+  enabled: TUNE(false),
+  maxHeightM: TUNE(0.8),
+  maxSlopeDeg: TUNE(25),
+  slideStartDeg: TUNE(15),
+  slideEndDeg: TUNE(9),
+  slideAccelK: TUNE(1.15),
+  slideFriction: TUNE(1.4),
+  steerK: TUNE(0.35),
+  maxSlideSpeed: TUNE(7.5),
+  snapDownM: TUNE(0.18),
+  flatPaddingM: TUNE(1.6),
+  segmentBlendM: TUNE(3.0),
+};
+```
+
+#### `src/levels/Terrain.ts`
+```ts
+// Kurva ketinggian tanah deterministik (murni, tanpa Three.js).
+import type { LevelData } from "./LevelSchema";
+import { TERRAIN_TUNE } from "./terrainTune";
+
+export type TerrainControlPoint = { x: number; y: number };
+export type FlatZone = { x0: number; x1: number; reason?: string };
+export type TerrainDef = {
+  segmentId?: string;
+  points: TerrainControlPoint[];
+  flatZones?: FlatZone[];
+};
+
+const DEG = 180 / Math.PI;
+const smooth01 = (t: number) => {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+};
+
+/** Turunkan zona rata otomatis dari entitas level agar celah pagar, tepi parit, dll. aman. */
+export function deriveFlatZones(level: LevelData, pad = TERRAIN_TUNE.flatPaddingM): FlatZone[] {
+  const raw: FlatZone[] = [];
+  const add = (x0: number, x1: number, reason: string) => raw.push({ x0: x0 - pad, x1: x1 + pad, reason });
+
+  for (const h of level.hazards) add(h.x, h.x + h.w, `hazard:${h.id}`);
+  for (const c of level.checkpoints) add(c.x - 0.5, c.x + 0.5, `cp:${c.id}`);
+  for (const s of level.sentries) {
+    if (s.enabled) add(s.patrol.xMin, s.patrol.xMax, `sentry:${s.id}`);
+  }
+  for (const pl of level.platforms) {
+    if (pl.kind !== "ground") add(pl.x, pl.x + pl.w, `plat:${pl.id}`);
+  }
+  for (const pr of level.props) {
+    if (pr.kind === "footprints") continue;
+    const important =
+      pr.kind === "fence_gap" ||
+      pr.kind === "gate" ||
+      pr.kind === "quarantine_cage" ||
+      pr.pushable ||
+      pr.interactable !== undefined ||
+      pr.crawlUnderClearance !== undefined;
+    if (important) add(pr.x, pr.x + pr.w, `prop:${pr.id}`);
+  }
+  for (const fz of level.terrain?.flatZones ?? []) {
+    raw.push({ x0: fz.x0, x1: fz.x1, reason: fz.reason ?? "explicit" });
+  }
+
+  raw.sort((a, b) => a.x0 - b.x0);
+  const merged: FlatZone[] = [];
+  for (const z of raw) {
+    const last = merged[merged.length - 1];
+    if (last && z.x0 <= last.x1) {
+      last.x1 = Math.max(last.x1, z.x1);
+      last.reason = `${last.reason}+${z.reason}`;
+    } else {
+      merged.push({ ...z });
+    }
+  }
+  return merged;
+}
+
+/** Hitung tangen Fritsch-Carlson untuk interpolasi kubik monoton. */
+function monotoneTangents(pts: TerrainControlPoint[]): number[] {
+  const n = pts.length;
+  const m = new Array<number>(n).fill(0);
+  if (n < 2) return m;
+  const d: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    const dx = Math.max(1e-6, pts[i + 1].x - pts[i].x);
+    d.push((pts[i + 1].y - pts[i].y) / dx);
+  }
+  m[0] = d[0];
+  m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) * 0.5;
+  }
+  for (let i = 0; i < n - 1; i++) {
+    if (Math.abs(d[i]) < 1e-9) {
+      m[i] = 0;
+      m[i + 1] = 0;
+      continue;
+    }
+    const a = m[i] / d[i];
+    const b = m[i + 1] / d[i];
+    const s = a * a + b * b;
+    if (s > 9) {
+      const tau = 3 / Math.sqrt(s);
+      m[i] = tau * a * d[i];
+      m[i + 1] = tau * b * d[i];
+    }
+  }
+  return m;
+}
+
+export class TerrainSampler {
+  readonly flatZones: FlatZone[];
+  private readonly pts: TerrainControlPoint[];
+  private readonly tangents: number[];
+  private readonly segX0: number;
+  private readonly segX1: number;
+  private readonly active: boolean;
+
+  constructor(level: LevelData, forceEnable?: boolean) {
+    const def = level.terrain;
+    const segId = def?.segmentId ?? "s1";
+    const seg = level.segments.find((s) => s.id === segId) ?? level.segments[0];
+    this.segX0 = seg?.x0 ?? 0;
+    this.segX1 = seg?.x1 ?? 30;
+    this.flatZones = deriveFlatZones(level);
+
+    const rawPts = (def?.points ?? []).slice().sort((a, b) => a.x - b.x);
+    if (rawPts.length >= 2) {
+      const first = rawPts[0].x > this.segX0 ? [{ x: this.segX0, y: 0 }] : [];
+      const last = rawPts[rawPts.length - 1].x < this.segX1 ? [{ x: this.segX1, y: 0 }] : [];
+      this.pts = [...first, ...rawPts, ...last];
+    } else {
+      this.pts = [];
+    }
+    this.tangents = monotoneTangents(this.pts);
+    this.active = (forceEnable ?? TERRAIN_TUNE.enabled) && this.pts.length >= 2;
+  }
+
+  isFlat(x: number): boolean {
+    if (!this.active) return true;
+    for (const z of this.flatZones) if (x >= z.x0 && x <= z.x1) return true;
+    return false;
+  }
+
+  private flatWeight(x: number): number {
+    const blend = Math.max(0.05, TERRAIN_TUNE.segmentBlendM);
+    let w = smooth01((x - this.segX0) / blend) * smooth01((this.segX1 - x) / blend);
+    for (const z of this.flatZones) {
+      if (x >= z.x0 && x <= z.x1) return 0;
+      const dist = x < z.x0 ? z.x0 - x : x - z.x1;
+      if (dist < blend) w = Math.min(w, smooth01(dist / blend));
+    }
+    return w;
+  }
+
+  private rawCurveY(x: number): number {
+    const n = this.pts.length;
+    if (x <= this.pts[0].x) return this.pts[0].y;
+    if (x >= this.pts[n - 1].x) return this.pts[n - 1].y;
+    let i = 0;
+    while (i < n - 2 && x > this.pts[i + 1].x) i++;
+    const p0 = this.pts[i];
+    const p1 = this.pts[i + 1];
+    const dx = Math.max(1e-6, p1.x - p0.x);
+    const t = (x - p0.x) / dx;
+    const t2 = t * t;
+    const t3 = t2 * t;
+    const h00 = 2 * t3 - 3 * t2 + 1;
+    const h10 = t3 - 2 * t2 + t;
+    const h01 = -2 * t3 + 3 * t2;
+    const h11 = t3 - t2;
+    return h00 * p0.y + h10 * dx * this.tangents[i] + h01 * p1.y + h11 * dx * this.tangents[i + 1];
+  }
+
+  groundY(x: number): number {
+    if (!this.active || x <= this.segX0 || x >= this.segX1) return 0;
+    return this.rawCurveY(x) * this.flatWeight(x);
+  }
+
+  slopeAt(x: number): number {
+    if (!this.active || x <= this.segX0 || x >= this.segX1) return 0;
+    const h = 0.02;
+    return (this.groundY(x + h) - this.groundY(x - h)) / (2 * h);
+  }
+
+  /** Sudut kemiringan absolut (derajat) dan tanda arah turun (+1 turun ke kanan, -1 turun ke kiri). */
+  slopeDegAt(x: number): { deg: number; downhillDir: -1 | 0 | 1 } {
+    const m = this.slopeAt(x);
+    if (Math.abs(m) < 1e-4) return { deg: 0, downhillDir: 0 };
+    return { deg: Math.atan(Math.abs(m)) * DEG, downhillDir: m < 0 ? 1 : -1 };
+  }
+}
+
+export function createTerrainSampler(level: LevelData, forceEnable?: boolean): TerrainSampler {
+  return new TerrainSampler(level, forceEnable);
+}
+```
+
+#### `src/levels/LevelSchema.ts`
+```ts
+// Skema TypeScript resmi untuk data level game ANYA (2.5D Stealth-Platformer)
+// Tambahan dari versi kontrak: PropKind "footprints" | "warehouse" | "gate" | "bunker"
+// (dibutuhkan untuk jejak kaki, gudang, gerbang hidrolik, dan terowongan Level 1).
+// Tambahan Prompt 1: LevelSegment.look (bingkai depan, kabut, hujan per segmen).
+// Tambahan Prompt 6A: terrain (titik kontrol medan + zona rata eksplisit).
+import { TERRAIN_TUNE } from "./terrainTune";
+import { createTerrainSampler, type FlatZone, type TerrainControlPoint, type TerrainDef } from "./Terrain";
+
+export type { TerrainControlPoint, FlatZone, TerrainDef };
+export type Vec2 = { x: number; y: number };
+
+export type PlayerDimensions = {
+  standH: number;
+  crouchH: number;
+  crawlH: number;
+};
+
+export type FrameKind = "forest" | "pipes" | "industrial" | "bunker";
+export const FRAME_KINDS: readonly FrameKind[] = ["forest", "pipes", "industrial", "bunker"];
+
+/** Tampilan per segmen (opsional): jenis bingkai depan + pengganti kepadatan kabut/hujan. */
+export type SegmentLook = {
+  frame: FrameKind;
+  fogDensity?: number;
+  rainDensity?: number; // 0..1, pengali jumlah tetes bila look.rain aktif
+};
+
+export type LevelSegment = {
+  id: string;
+  name: string;
+  x0: number;
+  x1: number;
+  teaches: string[];
+  look?: SegmentLook;
+};
+
+export type PlatformKind = "ground" | "roof" | "catwalk";
+
+export type LevelPlatform = {
+  id: string;
+  kind: PlatformKind;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  hangableLeftEdge?: boolean;
+};
+
+export type LevelHazard = {
+  id: string;
+  kind: "water";
+  x: number;
+  w: number;
+  depth: number;
+  onEnter: "respawn";
+};
+
+export type PropKind =
+  | "poster_post"
+  | "fence_gap"
+  | "cages"
+  | "barrel"
+  | "sack_pile"
+  | "tower"
+  | "crate"
+  | "truck"
+  | "quarantine_cage"
+  | "drain"
+  | "footprints"
+  | "warehouse"
+  | "gate"
+  | "bunker";
+
+export type InteractableAction = "rescueDog" | "unlockGate";
+
+export type LevelProp = {
+  id: string;
+  kind: PropKind;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  hideSpot?: boolean;
+  pushable?: boolean;
+  crawlUnderClearance?: number;
+  blocksSight?: boolean;
+  interactable?: InteractableAction;
+};
+
+export type LevelSearchlight = {
+  id: string;
+  pivot: Vec2;
+  enabled: boolean;
+  aim: { fromX: number; toX: number; groundY: number };
+  sweepPeriodSec: number;
+  endPauseSec: number;
+  spotRadius: number;
+};
+
+export type LevelSentry = {
+  id: string;
+  enabled: boolean;
+  walkwayY: number;
+  patrol: { xMin: number; xMax: number; speed: number; waitSec: number };
+  vision: { rangeM: number; fovDeg: number; aimDownDeg: number };
+};
+
+export type LevelCheckpoint = { id: string; x: number; y: number };
+
+export type LevelTrigger = {
+  id: string;
+  kind: "gateClose" | "levelEnd";
+  x: number;
+  w: number;
+};
+
+export type LevelRules = {
+  caughtAfterLitSec: number;
+  noiseRadiusM: { run: number; walk: number; sneak: number };
+  respawnFadeSec: number;
+  caughtBy: ("light" | "sentry")[];
+};
+
+export type ParallaxLayer = {
+  id: string;
+  role: "fg_silhouette" | "play" | "bg_haze";
+  parallax: number;
+};
+
+export type XFilesPalette = {
+  fgSilhouetteHex: string;
+  playGroundHex: string;
+  bgFogTopHex: string;
+  bgFogHorizonHex: string;
+  keyLightColdHex: string;
+  rimLightBlueHex: string;
+  playerAccentHex: string;
+  hazardAccentHex: string;
+};
+
+export type LevelLook = {
+  layers: ParallaxLayer[];
+  rain: boolean;
+  fogDensity: number;
+  paletteNote?: string;
+  palette: XFilesPalette;
+  cameraFollow: { lookAheadM: number; viewWidthM: number };
+};
+
+export type LevelData = {
+  id: string;
+  name: string;
+  bounds: { minX: number; maxX: number; killY: number };
+  player: PlayerDimensions;
+  spawn: Vec2;
+  segments: LevelSegment[];
+  platforms: LevelPlatform[];
+  hazards: LevelHazard[];
+  props: LevelProp[];
+  searchlights: LevelSearchlight[];
+  sentries: LevelSentry[];
+  checkpoints: LevelCheckpoint[];
+  triggers: LevelTrigger[];
+  rules: LevelRules;
+  look: LevelLook;
+  terrain?: TerrainDef;
+};
+
+function assertTerrain(d: LevelData): void {
+  const t = d.terrain;
+  if (!t) return;
+  if (!Array.isArray(t.points) || t.points.length < 2) {
+    throw new Error(`Level ${d.id}: terrain.points minimal 2 titik`);
+  }
+  const segId = t.segmentId ?? "s1";
+  const seg = d.segments.find((s) => s.id === segId);
+  if (!seg) throw new Error(`Level ${d.id}: segmen terrain "${segId}" tidak ditemukan`);
+  for (let i = 0; i < t.points.length; i++) {
+    const pt = t.points[i];
+    if (pt.x < seg.x0 || pt.x > seg.x1) {
+      throw new Error(`Level ${d.id}: titik terrain x=${pt.x} di luar segmen "${segId}" [${seg.x0}, ${seg.x1}]`);
+    }
+    if (Math.abs(pt.y) > TERRAIN_TUNE.maxHeightM + 1e-6) {
+      throw new Error(`Level ${d.id}: tinggi terrain |${pt.y}| melebihi maxHeightM (${TERRAIN_TUNE.maxHeightM})`);
+    }
+    if (i > 0 && pt.x <= t.points[i - 1].x) {
+      throw new Error(`Level ${d.id}: titik terrain harus terurut naik pada x`);
+    }
+  }
+  const sampler = createTerrainSampler(d, true);
+  if (Math.abs(sampler.groundY(seg.x0)) > 1e-4 || Math.abs(sampler.groundY(seg.x1)) > 1e-4) {
+    throw new Error(`Level ${d.id}: tepi terrain harus y=0`);
+  }
+  for (let x = seg.x0; x <= seg.x1; x += 0.1) {
+    const y = sampler.groundY(x);
+    if (Math.abs(y) > TERRAIN_TUNE.maxHeightM + 1e-3) {
+      throw new Error(`Level ${d.id}: kurva terrain di x=${x.toFixed(1)} melewati maxHeightM`);
+    }
+    const { deg } = sampler.slopeDegAt(x);
+    if (deg > TERRAIN_TUNE.maxSlopeDeg + 0.5) {
+      throw new Error(`Level ${d.id}: kemiringan ${deg.toFixed(1)}° di x=${x.toFixed(1)} melebihi maxSlopeDeg (${TERRAIN_TUNE.maxSlopeDeg}°)`);
+    }
+  }
+  for (const fz of sampler.flatZones) {
+    for (let x = fz.x0; x <= fz.x1; x += 0.15) {
+      if (Math.abs(sampler.groundY(x)) > 1e-5) {
+        throw new Error(`Level ${d.id}: zona rata [${fz.x0.toFixed(2)}, ${fz.x1.toFixed(2)}] tidak rata di x=${x.toFixed(2)}`);
+      }
+    }
+  }
+}
+
+/** Validasi ringan saat memuat JSON: gagal cepat bila data rusak. */
+export function assertLevelData(d: LevelData): LevelData {
+  const need = ["platforms", "props", "searchlights", "sentries", "checkpoints", "triggers"] as const;
+  for (const k of need) {
+    if (!Array.isArray(d[k])) throw new Error(`Level ${d.id}: field "${k}" harus array`);
+  }
+  if (d.checkpoints.length === 0) throw new Error(`Level ${d.id}: minimal 1 checkpoint`);
+  const ids = new Set<string>();
+  for (const p of [...d.platforms, ...d.props]) {
+    if (ids.has(p.id)) throw new Error(`Level ${d.id}: id ganda "${p.id}"`);
+    ids.add(p.id);
+    if (p.w < 0 || p.h < 0) throw new Error(`Level ${d.id}: ukuran negatif pada "${p.id}"`);
+  }
+  if (Array.isArray(d.segments)) {
+    for (const s of d.segments) {
+      const l = s.look;
+      if (!l) continue;
+      if (!FRAME_KINDS.includes(l.frame)) throw new Error(`Level ${d.id}: segmen "${s.id}" look.frame tidak dikenal "${String(l.frame)}"`);
+      if (l.fogDensity !== undefined && !(l.fogDensity >= 0)) throw new Error(`Level ${d.id}: segmen "${s.id}" fogDensity harus >= 0`);
+      if (l.rainDensity !== undefined && !(l.rainDensity >= 0 && l.rainDensity <= 1)) throw new Error(`Level ${d.id}: segmen "${s.id}" rainDensity harus 0..1`);
+    }
+  }
+  assertTerrain(d);
+  return d;
+}
+```
+
+#### `src/levels/levelConfig.ts`
+```ts
+// Pusat konstanta TUNE (nilai yang belum diukur di perangkat nyata).
+// Hitbox pemain SELALU dari sini + LevelData.player, tidak pernah dari mesh/tulang anya.glb.
+import type { FrameKind } from "./LevelSchema";
+
+/** Penanda nilai yang masih perlu di-tune saat playtest. */
+const TUNE = <T>(v: T): T => v;
+
+export const PLAYER_TUNE = {
+  width: TUNE(0.44),
+  walkSpeed: TUNE(2.4),
+  runSpeed: TUNE(4.6),
+  crouchSpeed: TUNE(1.3),
+  crawlSpeed: TUNE(1.1),
+  pushSpeed: TUNE(1.15),
+  groundAccel: TUNE(22),
+  airAccel: TUNE(9),
+  gravity: TUNE(24),
+  jumpVelocity: TUNE(8.0), // tinggi lompat ≈ v²/2g ≈ 1.33 m
+  coyoteSec: TUNE(0.1),
+  jumpBufferSec: TUNE(0.12),
+  maxFallSpeed: TUNE(18),
+  ledgeReachAboveHead: TUNE(0.18), // seberapa tinggi tangan bisa meraih tepi
+  climbSec: TUNE(0.55),
+  interactRange: TUNE(1.3),
+  rescueSec: TUNE(1.2),
+  unlockSec: TUNE(1.0),
+};
+
+export const CRATE_TUNE = {
+  massFactor: TUNE(1.0), // pengali kecepatan dorong (1 = pushSpeed)
+};
+
+export const DOG_TUNE = {
+  followGap: TUNE(1.0),
+  maxSpeed: TUNE(5.2),
+  teleportIfFarM: TUNE(7),
+};
+
+export const DETECT_TUNE = {
+  litDecayRate: TUNE(2.0), // pengurangan meter "terlihat" per detik saat aman
+  sentryEyeHeight: TUNE(1.6),
+  sentryAlertWaitSec: TUNE(1.2),
+  gateOpenSec: TUNE(1.3),
+  gateCloseSec: TUNE(0.45),
+};
+
+export const CAMERA_TUNE = {
+  distance: TUNE(20),
+  heightAbovePlayer: TUNE(2.1),
+  lookAtAbovePlayer: TUNE(1.1),
+  followLerp: TUNE(3.2),
+  maxViewHeightM: TUNE(10.5), // batas tinggi pandang di layar portrait
+};
+
+export const RENDER_TUNE = {
+  maxPixelRatio: TUNE(1.75),
+  rainDrops: TUNE(1500),
+  rainSpeed: TUNE(17),
+  rainSlant: TUNE(0.22),
+  shadowMap: false,
+  groundDepthM: TUNE(140), // lantai membentang ke belakang; kabut menelan batas horison
+  groundWetGloss: TUNE(0.14), // kilau basah lemah di permukaan tanah
+};
+
+/** L0: bingkai depan. u = koordinat layar (-1 kiri, 0 tengah, +1 kanan). */
+export const FRAME_TUNE = {
+  blendM: TUNE(6), // lebar campuran antar segmen di sekitar x pemain (m)
+  fadeMin: TUNE(0.18), // alpha minimum di tengah layar / di depan Anya
+  edgeFrom: TUNE(0.70), // |u| mulai pulih agar siluet fokus di tepi ±12–15% layar
+  edgeTo: TUNE(0.86), // |u| tempat siluet penuh di tepi layar
+  anyaClearU: TUNE(0.12), // jarak layar dari Anya yang masih memakai fadeMin
+  anyaFullU: TUNE(0.42), // jarak layar dari Anya yang sudah alpha penuh
+  trunkWidthRange: TUNE<[number, number]>([0.14, 0.24]), // lebar batang L0 lebih ramping
+  forestBushes: TUNE(1), // jumlah semak hitam per batang hutan L0 dikurangi
+  zNear: TUNE(4), // cadangan bila JSON tak punya layer fg_silhouette
+  zSpan: TUNE(1.8), // variasi kedalaman potongan bingkai (L0 = zNear … zNear+zSpan)
+  tintFog: TUNE(0.08), // campuran siluet ke warna kabut (biru tipis)
+  cornerU: TUNE(0.95), // posisi layar semak sudut
+  cornerScale: TUNE<[number, number]>([0.9, 0.85]),
+  spacingM: TUNE<Record<FrameKind, [number, number]>>({
+    forest: [14, 20],
+    pipes: [12, 17],
+    industrial: [12, 17],
+    bunker: [12, 17],
+  }),
+};
+
+/** Papan tanda anjing (poster_post): terang & berkontras di kabut tanpa PointLight baru. */
+export const POSTER_TUNE = {
+  tintHex: TUNE("#CBEAF8"),
+  emissiveHex: TUNE("#2B4A60"),
+  widthM: TUNE(0.42),
+  heightM: TUNE(0.52),
+  posY: TUNE(1.78),
+  posZ: TUNE(-0.42),
+  haloHex: TUNE("rgba(203,234,248,0.28)"),
+  haloSize: TUNE<[number, number]>([1.05, 1.15]),
+};
+
+/** L1/L3/L5 + kabut antar lapisan. */
+export const DEPTH_TUNE = {
+  grassMinH: TUNE(0.18),
+  grassMaxH: TUNE(0.45), // ilalang depan-main ≤ 0,5 m
+  grassSpacing: TUNE(0.75),
+  grassNearAlpha: TUNE(0.2), // alpha ilalang tepat di depan Anya
+  grassClearM: TUNE(0.9),
+  grassFullM: TUNE(2.4),
+  fogMixL1: TUNE(0.1),
+  fogMixL3: TUNE(0.2),
+  fogMixL5: TUNE(0.4),
+  mistZ: TUNE([-0.9, -2.4, -6, -12, -22, -34]), // sheet kabut di antara lapisan
+};
+
+type ForestLayerTune = {
+  p: number; hex: string; trunks: number; widthM: [number, number];
+  branches: number; grass: number; seed: number; blur: number; fogMix: number;
+};
+
+/** Hutan 5 lapis: batang ramping 0,3–0,8 m (lebar DUNIA), makin jauh makin pucat dan buram. */
+export const FOREST_TUNE = {
+  tiltChance: TUNE(0.25), // peluang batang miring kuat
+  layers: TUNE<ForestLayerTune[]>([
+    { p: 0.85, hex: "#08121C", trunks: 15, widthM: [0.45, 0.8], branches: 3, grass: 22, seed: 3, blur: 1, fogMix: 0 },
+    { p: 0.7, hex: "#0D1B28", trunks: 20, widthM: [0.4, 0.75], branches: 3, grass: 26, seed: 7, blur: 1, fogMix: 0.08 },
+    { p: 0.55, hex: "#14263A", trunks: 26, widthM: [0.35, 0.7], branches: 2, grass: 18, seed: 11, blur: 1.4, fogMix: 0.2 },
+    { p: 0.42, hex: "#1E3448", trunks: 34, widthM: [0.3, 0.6], branches: 2, grass: 8, seed: 19, blur: 2, fogMix: 0.34 },
+    { p: 0.32, hex: "#2A4358", trunks: 44, widthM: [0.3, 0.55], branches: 1, grass: 0, seed: 23, blur: 2.6, fogMix: 0.5 },
+  ]),
+};
+
+/** Palet biru malam X-Files (fallback; sumber utama = LevelData.look.palette). */
+export const XFILES_PALETTE = {
+  fgSilhouetteHex: "#040910",
+  playGroundHex: "#0E1A26",
+  bgFogTopHex: "#233B52",
+  bgFogHorizonHex: "#5E819D",
+  keyLightColdHex: "#CBEAF8",
+  rimLightBlueHex: "#7FB4E0",
+  playerAccentHex: "#8C3632",
+  hazardAccentHex: "#B82925",
+} as const;
+
+/** Warna properti tambahan yang tidak ada di palet utama. */
+export const PROP_COLORS = {
+  skin: "#D9B39A",
+  hair: "#2A1D17",
+  pants: "#151A22",
+  boots: "#8A96A0",
+  dogWhite: "#E8EEF2",
+  dogPatch: "#3B2A20",
+  wood: "#2B2A26",
+  metal: "#24323F",
+  concrete: "#1A2836",
+  mud: "#141C22",
+  paper: "#C9D2D6",
+  fluorescent: "#9FE8FF",
+  alarmBlue: "#3AA0FF",
+} as const;
+
+export { LIGHT_TUNE, LIGHT_COLORS } from "./lightTune";
+export { TERRAIN_TUNE } from "./terrainTune";
+```
+
+#### `src/levels/lv1_hujan_di_pagar.json`
+```json
+{
+  "id": "lv1",
+  "name": "Hujan di Pagar",
+  "bounds": { "minX": -1.5, "maxX": 184, "killY": -6 },
+  "player": { "standH": 1.36, "crouchH": 0.9, "crawlH": 0.5 },
+  "spawn": { "x": 1.5, "y": 0 },
+  "segments": [
+    { "id": "s1", "name": "Tepi Hutan & Pagar Kawat", "x0": 0, "x1": 30, "teaches": ["walk", "crawl"], "look": { "frame": "forest", "fogDensity": 0.026, "rainDensity": 0.7 } },
+    { "id": "s2", "name": "Parit Drainase & Peti Kosong", "x0": 30, "x1": 60, "teaches": ["run", "jump"], "look": { "frame": "pipes", "fogDensity": 0.027, "rainDensity": 0.8 } },
+    { "id": "s3", "name": "Area Inspeksi Truk", "x0": 60, "x1": 105, "teaches": ["hide", "searchlight", "crawlUnder"], "look": { "frame": "industrial", "fogDensity": 0.025, "rainDensity": 1 } },
+    { "id": "s4", "name": "Gudang Karantina", "x0": 105, "x1": 152, "teaches": ["push", "ledgeClimb", "sentry", "rescueDog"], "look": { "frame": "industrial", "fogDensity": 0.026, "rainDensity": 0.8 } },
+    { "id": "s5", "name": "Kunci & Pintu Terowongan", "x0": 152, "x1": 184, "teaches": ["alarmEscape", "unlockGate"], "look": { "frame": "bunker", "fogDensity": 0.03, "rainDensity": 0.5 } }
+  ],
+  "terrain": {
+    "segmentId": "s1",
+    "points": [
+      { "x": 0, "y": 0 },
+      { "x": 6.5, "y": 0.42 },
+      { "x": 11.2, "y": -0.78 },
+      { "x": 16.5, "y": -0.25 },
+      { "x": 20.0, "y": 0 },
+      { "x": 30, "y": 0 }
+    ],
+    "flatZones": [
+      { "x0": 19.5, "x1": 24.5, "reason": "fence_approach" }
+    ]
+  },
+  "platforms": [
+    { "id": "g1", "kind": "ground", "x": -6, "y": -3, "w": 47, "h": 3 },
+    { "id": "g2", "kind": "ground", "x": 43.2, "y": -3, "w": 142.8, "h": 3 },
+    { "id": "annex", "kind": "roof", "x": 116, "y": 0, "w": 12, "h": 3.0, "hangableLeftEdge": true },
+    { "id": "cw1", "kind": "catwalk", "x": 130, "y": 3.8, "w": 20, "h": 0.15 }
+  ],
+  "hazards": [
+    { "id": "ditch", "kind": "water", "x": 41, "w": 2.2, "depth": 1.6, "onEnter": "respawn" }
+  ],
+  "props": [
+    { "id": "poster", "kind": "poster_post", "x": 9, "y": 0, "w": 0.3, "h": 3.2 },
+    { "id": "fence1", "kind": "fence_gap", "x": 22, "y": 0, "w": 0.3, "h": 2.6, "crawlUnderClearance": 0.62 },
+    { "id": "prints", "kind": "footprints", "x": 17, "y": 0, "w": 46, "h": 0 },
+    { "id": "cages1", "kind": "cages", "x": 31, "y": 0, "w": 8, "h": 0.8 },
+    { "id": "bar1", "kind": "barrel", "x": 67, "y": 0, "w": 1.4, "h": 1.0, "hideSpot": true, "blocksSight": true },
+    { "id": "sack1", "kind": "sack_pile", "x": 73.5, "y": 0, "w": 1.6, "h": 0.9, "hideSpot": true, "blocksSight": true },
+    { "id": "crates1", "kind": "crate", "x": 78.5, "y": 0, "w": 1.6, "h": 1.3, "hideSpot": true, "blocksSight": true },
+    { "id": "truck1", "kind": "truck", "x": 82, "y": 0, "w": 9, "h": 3.2, "crawlUnderClearance": 0.75, "blocksSight": true },
+    { "id": "crates2", "kind": "crate", "x": 94, "y": 0, "w": 1.5, "h": 1.2, "hideSpot": true, "blocksSight": true },
+    { "id": "tower1", "kind": "tower", "x": 97, "y": 0, "w": 2, "h": 8.5 },
+    { "id": "crate1", "kind": "crate", "x": 106, "y": 0, "w": 1.2, "h": 1.1, "pushable": true },
+    { "id": "wh1", "kind": "warehouse", "x": 128, "y": 0, "w": 24, "h": 6.5 },
+    { "id": "sack2", "kind": "sack_pile", "x": 134, "y": 0, "w": 1.5, "h": 0.9, "hideSpot": true, "blocksSight": true },
+    { "id": "bar2", "kind": "barrel", "x": 139.5, "y": 0, "w": 1.3, "h": 1.0, "hideSpot": true, "blocksSight": true },
+    { "id": "crates3", "kind": "crate", "x": 143.2, "y": 0, "w": 1.4, "h": 1.1, "hideSpot": true, "blocksSight": true },
+    { "id": "cage1", "kind": "quarantine_cage", "x": 146.2, "y": 0, "w": 1.3, "h": 1.0, "interactable": "rescueDog" },
+    { "id": "bar3", "kind": "barrel", "x": 157, "y": 0, "w": 1.3, "h": 1.0, "hideSpot": true, "blocksSight": true },
+    { "id": "drain1", "kind": "drain", "x": 162, "y": 0, "w": 1.6, "h": 1.1, "hideSpot": true, "blocksSight": true },
+    { "id": "gate1", "kind": "gate", "x": 171.6, "y": 0, "w": 0.5, "h": 3.0, "interactable": "unlockGate" },
+    { "id": "bunker1", "kind": "bunker", "x": 171, "y": 0, "w": 15, "h": 3.4 }
+  ],
+  "searchlights": [
+    {
+      "id": "sl_tower", "pivot": { "x": 98, "y": 9 }, "enabled": true,
+      "aim": { "fromX": 63, "toX": 101, "groundY": 0 },
+      "sweepPeriodSec": 16, "endPauseSec": 1.5, "spotRadius": 2.2
+    },
+    {
+      "id": "sl_alarm", "pivot": { "x": 165, "y": 7.5 }, "enabled": false,
+      "aim": { "fromX": 153, "toX": 168, "groundY": 0 },
+      "sweepPeriodSec": 6, "endPauseSec": 0.4, "spotRadius": 2.0
+    }
+  ],
+  "sentries": [
+    {
+      "id": "guard1", "enabled": true, "walkwayY": 3.95,
+      "patrol": { "xMin": 131, "xMax": 149, "speed": 1.1, "waitSec": 1.8 },
+      "vision": { "rangeM": 7, "fovDeg": 44, "aimDownDeg": 52 }
+    }
+  ],
+  "checkpoints": [
+    { "id": "cp0", "x": 1.5, "y": 0 },
+    { "id": "cp1", "x": 46, "y": 0 },
+    { "id": "cp2", "x": 104, "y": 0 },
+    { "id": "cp3", "x": 125, "y": 3.0 },
+    { "id": "cp4", "x": 149, "y": 0 }
+  ],
+  "triggers": [
+    { "id": "t_gate", "kind": "gateClose", "x": 174, "w": 1 },
+    { "id": "t_end", "kind": "levelEnd", "x": 181, "w": 3 }
+  ],
+  "rules": {
+    "caughtAfterLitSec": 0.4,
+    "noiseRadiusM": { "run": 6, "walk": 2.5, "sneak": 0.8 },
+    "respawnFadeSec": 1.2,
+    "caughtBy": ["light", "sentry"]
+  },
+  "look": {
+    "layers": [
+      { "id": "fg", "role": "fg_silhouette", "parallax": 1.25 },
+      { "id": "play", "role": "play", "parallax": 1.0 },
+      { "id": "bg", "role": "bg_haze", "parallax": 0.4 }
+    ],
+    "rain": false,
+    "fogDensity": 0.026,
+    "paletteNote": "Biru malam The X-Files; aksen hangat hanya jaket Anya, lampu truk, bulu anjing.",
+    "palette": {
+      "fgSilhouetteHex": "#040910",
+      "playGroundHex": "#0E1A26",
+      "bgFogTopHex": "#233B52",
+      "bgFogHorizonHex": "#5E819D",
+      "keyLightColdHex": "#CBEAF8",
+      "rimLightBlueHex": "#7FB4E0",
+      "playerAccentHex": "#8C3632",
+      "hazardAccentHex": "#B82925"
+    },
+    "cameraFollow": { "lookAheadM": 2.2, "viewWidthM": 15 }
+  }
+}
+```
+
+#### `src/scenes/PlayerController.ts`
+```ts
+// Fisika kinematik Anya (murni, tanpa Three.js) — AABB vs kotak solid + tinggi tanah groundY(x).
+// Hitbox = PLAYER_TUNE.width × tinggi pose dari LevelData.player.
+import { PLAYER_TUNE as T, CRATE_TUNE, TERRAIN_TUNE } from "../levels/levelConfig";
+import type { PlayerDimensions } from "../levels/LevelSchema";
+import type { TerrainSampler } from "../levels/Terrain";
+
+export type Box = { id: string; x0: number; y0: number; x1: number; y1: number; hangLeft?: boolean; isGround?: boolean };
+export type Pushable = Box & { w: number; h: number };
+export type Pose = "stand" | "crouch" | "crawl";
+
+export type PlayerInput = {
+  move: number; // -1..1
+  run: boolean;
+  crouch: boolean;
+  jumpPressed: boolean;
+  actionPressed: boolean;
+};
+
+export type PlayerState = {
+  x: number; // tengah bawah (kaki)
+  y: number;
+  vx: number;
+  vy: number;
+  pose: Pose;
+  grounded: boolean;
+  sliding: boolean;
+  facing: 1 | -1;
+  pushing: boolean;
+  climb: null | { t: number; fx: number; fy: number; tx: number; ty: number };
+  coyote: number;
+  jumpBuffer: number;
+  frozen: number; // detik animasi interaksi (tak bisa bergerak)
+};
+
+export function createPlayer(x: number, y: number): PlayerState {
+  return {
+    x, y, vx: 0, vy: 0, pose: "stand", grounded: true, sliding: false, facing: 1, pushing: false,
+    climb: null, coyote: 0, jumpBuffer: 0, frozen: 0,
+  };
+}
+
+export class PlayerController {
+  constructor(private dims: PlayerDimensions, private terrain?: TerrainSampler) {}
+
+  height(pose: Pose): number {
+    return pose === "stand" ? this.dims.standH : pose === "crouch" ? this.dims.crouchH : this.dims.crawlH;
+  }
+
+  box(p: PlayerState, x = p.x, y = p.y, pose = p.pose): Box {
+    const hw = T.width / 2;
+    return { id: "player", x0: x - hw, y0: y, x1: x + hw, y1: y + this.height(pose) };
+  }
+
+  private groundAt(x: number): number {
+    return TERRAIN_TUNE.enabled && this.terrain ? this.terrain.groundY(x) : 0;
+  }
+
+  private overGround(x: number, solids: Box[]): boolean {
+    const hw = T.width / 2;
+    return solids.some((s) => s.isGround && x + hw > s.x0 && x - hw < s.x1);
+  }
+
+  step(p: PlayerState, inp: PlayerInput, dt: number, solids: Box[], pushables: Pushable[], bounds: { minX: number; maxX: number }): void {
+    if (p.climb) return this.stepClimb(p, dt);
+    if (p.frozen > 0) {
+      p.frozen -= dt;
+      inp = { move: 0, run: false, crouch: false, jumpPressed: false, actionPressed: false };
+    }
+    const all: Box[] = solids.concat(pushables);
+    const useTerrain = TERRAIN_TUNE.enabled && !!this.terrain;
+
+    // --- cek meluncur (slide) di turunan curam
+    const slope = useTerrain && p.grounded && this.overGround(p.x, solids) ? this.terrain!.slopeDegAt(p.x) : { deg: 0, downhillDir: 0 as const };
+    if (!p.grounded) p.sliding = false;
+    else if (!p.sliding && slope.deg > TERRAIN_TUNE.slideStartDeg && slope.downhillDir !== 0) p.sliding = true;
+    else if (p.sliding && slope.deg < TERRAIN_TUNE.slideEndDeg && Math.abs(p.vx) < T.walkSpeed * 0.7) p.sliding = false;
+
+    // --- pose: jongkok diam, merangkak saat bergerak; tetap rendah bila ada plafon
+    let want: Pose = p.sliding ? "crouch" : inp.crouch ? (Math.abs(inp.move) > 0.1 ? "crawl" : "crouch") : "stand";
+    if (want === "crouch" && p.pose === "crawl" && !this.fits(p, "crouch", all)) want = "crawl";
+    if (want !== "crawl" && !this.fits(p, want, all)) {
+      want = this.fits(p, "crouch", all) ? "crouch" : "crawl";
+    }
+    p.pose = want;
+
+    // --- horizontal
+    if (p.sliding) {
+      const m = this.terrain!.slopeAt(p.x);
+      const sinA = Math.abs(m) / Math.hypot(1, m);
+      const dir = slope.downhillDir || (Math.sign(p.vx) as -1 | 0 | 1);
+      if (dir !== 0) p.facing = dir;
+      p.vx += dir * T.gravity * sinA * TERRAIN_TUNE.slideAccelK * dt;
+      p.vx += inp.move * T.groundAccel * TERRAIN_TUNE.steerK * dt;
+      const flatBoost = this.terrain!.isFlat(p.x) ? 4.5 : 1.0;
+      const fric = Math.max(0, 1 - TERRAIN_TUNE.slideFriction * flatBoost * dt);
+      p.vx *= fric;
+      p.vx = Math.max(-TERRAIN_TUNE.maxSlideSpeed, Math.min(TERRAIN_TUNE.maxSlideSpeed, p.vx));
+    } else {
+      if (Math.abs(inp.move) > 0.1) p.facing = inp.move > 0 ? 1 : -1;
+      let speed = p.pose === "crawl" ? T.crawlSpeed : p.pose === "crouch" ? T.crouchSpeed : inp.run ? T.runSpeed : T.walkSpeed;
+      if (p.pushing) speed = Math.min(speed, T.pushSpeed * CRATE_TUNE.massFactor);
+      const target = inp.move * speed;
+      const acc = p.grounded ? T.groundAccel : T.airAccel;
+      p.vx += Math.max(-acc * dt, Math.min(acc * dt, target - p.vx));
+    }
+
+    // --- lompat (dengan coyote time + jump buffer)
+    p.coyote = p.grounded ? T.coyoteSec : p.coyote - dt;
+    p.jumpBuffer = inp.jumpPressed ? T.jumpBufferSec : p.jumpBuffer - dt;
+    if (p.jumpBuffer > 0 && p.coyote > 0 && this.fits(p, "stand", all)) {
+      p.pose = "stand";
+      p.vy = T.jumpVelocity;
+      p.grounded = false;
+      p.sliding = false;
+      p.coyote = 0;
+      p.jumpBuffer = 0;
+    }
+    p.vy = Math.max(-T.maxFallSpeed, p.vy - T.gravity * dt);
+
+    // --- gerak X (dengan dorong peti)
+    p.pushing = false;
+    const prevX = p.x;
+    const prevGy = this.groundAt(prevX);
+    const dx = p.vx * dt;
+    if (dx !== 0) {
+      let nx = p.x + dx;
+      const crate = p.grounded && p.pose === "stand" && !p.sliding ? this.hitPushable(p, nx, pushables) : null;
+      if (crate) {
+        this.pushCrate(crate, dx, solids.concat(pushables.filter((c) => c !== crate)));
+        p.pushing = true;
+      }
+      const hit = this.firstHitX(p, nx, all);
+      if (hit) {
+        nx = dx > 0 ? hit.x0 - T.width / 2 - 1e-4 : hit.x1 + T.width / 2 + 1e-4;
+        if (!p.grounded && hit.hangLeft && dx > 0 && inp.move > 0) this.tryLedge(p, hit);
+        p.vx = 0;
+      }
+      if (!p.climb) p.x = Math.max(bounds.minX, Math.min(bounds.maxX, nx));
+    }
+    if (p.climb) return;
+
+    // --- gerak Y (mempertimbangkan tinggi tanah groundY(x))
+    const gy = this.groundAt(p.x);
+    const onGround = this.overGround(p.x, solids);
+    if (useTerrain && p.grounded && onGround && p.vy <= 0 && Math.abs(p.y - prevGy) < 0.06) {
+      const dyG = gy - prevGy;
+      if (dyG >= -TERRAIN_TUNE.snapDownM && dyG <= 0.35) {
+        p.y = gy;
+        p.vy = 0;
+        p.grounded = true;
+        return;
+      }
+    }
+
+    const ny = p.y + p.vy * dt;
+    const b = this.box(p, p.x, ny);
+    p.grounded = false;
+    for (const s of all) {
+      const top = s.isGround && useTerrain ? gy : s.y1;
+      const checkBox = s.isGround && useTerrain ? { ...s, y1: top } : s;
+      if (!overlap(b, checkBox)) continue;
+      if (p.vy <= 0 && p.y >= top - 0.05) {
+        p.y = top;
+        p.vy = 0;
+        p.grounded = true;
+        return;
+      }
+      if (p.vy > 0) {
+        p.y = s.y0 - this.height(p.pose) - 1e-4;
+        p.vy = 0;
+        return;
+      }
+    }
+    p.y = ny;
+  }
+
+  /** Apakah pose muat di posisi sekarang (cek plafon). */
+  fits(p: PlayerState, pose: Pose, solids: Box[]): boolean {
+    const b = this.box(p, p.x, p.y + 0.01, pose);
+    return !solids.some((s) => overlap(b, s));
+  }
+
+  private firstHitX(p: PlayerState, nx: number, solids: Box[]): Box | null {
+    const stepUp = TERRAIN_TUNE.enabled ? 0.35 : 0.01;
+    const b = this.box(p, nx, p.y + stepUp);
+    let best: Box | null = null;
+    for (const s of solids) {
+      if (s.isGround) continue;
+      if (!overlap(b, s)) continue;
+      if (!best || (nx > p.x ? s.x0 < best.x0 : s.x1 > best.x1)) best = s;
+    }
+    return best;
+  }
+
+  private hitPushable(p: PlayerState, nx: number, crates: Pushable[]): Pushable | null {
+    const b = this.box(p, nx, p.y + 0.01);
+    return crates.find((c) => overlap(b, c) && Math.abs(c.y0 - p.y) < 0.1) ?? null;
+  }
+
+  private pushCrate(c: Pushable, dx: number, blockers: Box[]): void {
+    let nx0 = c.x0 + dx;
+    const moved: Box = { id: c.id, x0: nx0, y0: c.y0 + 0.01, x1: nx0 + c.w, y1: c.y1 };
+    for (const s of blockers) {
+      if (!overlap(moved, s)) continue;
+      nx0 = dx > 0 ? Math.min(nx0, s.x0 - c.w) : Math.max(nx0, s.x1);
+    }
+    c.x0 = nx0;
+    c.x1 = nx0 + c.w;
+  }
+
+  private tryLedge(p: PlayerState, wall: Box): void {
+    const reachTop = p.y + this.dims.standH + T.ledgeReachAboveHead;
+    if (wall.y1 > reachTop || wall.y1 <= p.y + 0.2) return;
+    p.climb = { t: 0, fx: p.x, fy: p.y, tx: wall.x0 + T.width, ty: wall.y1 };
+    p.vx = 0;
+    p.vy = 0;
+  }
+
+  private stepClimb(p: PlayerState, dt: number): void {
+    const c = p.climb!;
+    c.t = Math.min(1, c.t + dt / T.climbSec);
+    const up = Math.min(1, c.t / 0.7); // naik dulu, lalu geser ke atas tepi
+    const over = Math.max(0, (c.t - 0.6) / 0.4);
+    p.y = c.fy + (c.ty - c.fy) * easeOut(up);
+    p.x = c.fx + (c.tx - c.fx) * easeOut(over);
+    p.pose = "stand";
+    if (c.t >= 1) {
+      p.climb = null;
+      p.grounded = true;
+      p.y = c.ty;
+    }
+  }
+}
+
+export function overlap(a: Box, b: Box): boolean {
+  return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+}
+
+const easeOut = (t: number) => 1 - (1 - t) * (1 - t);
+```
+
+#### `src/scenes/Level1Logic.ts`
+```ts
+// Simulasi alur Level 1 (murni, tanpa Three.js) — bisa diuji headless.
+// Level1Scene hanya membaca state ini untuk render + memutar event audio/visual.
+import type { LevelData, LevelProp } from "../levels/LevelSchema";
+import { DETECT_TUNE, DOG_TUNE, PLAYER_TUNE, TERRAIN_TUNE } from "../levels/levelConfig";
+import { createTerrainSampler, type TerrainSampler } from "../levels/Terrain";
+import { type Box, createPlayer, PlayerController, type PlayerInput, type PlayerState, type Pushable } from "./PlayerController";
+import {
+  createSentry, hearNoise, isHidden, litBySearchlight, noiseRadius, sentrySees, type SentryState, stepSentry,
+} from "./Detection";
+
+export type GameEvent =
+  | "caught" | "respawn" | "checkpoint" | "rescueStart" | "rescued" | "alarm"
+  | "gateUnlock" | "gateClosed" | "levelEnd" | "jump" | "land" | "drown";
+
+export type DogState = { x: number; y: number; vx: number; facing: 1 | -1; free: boolean; crawl: boolean };
+
+export class Level1Logic {
+  readonly ctrl: PlayerController;
+  readonly terrain: TerrainSampler;
+  player: PlayerState;
+  crates: Pushable[];
+  sentries: SentryState[];
+  lightOn: Record<string, boolean> = {};
+  dog: DogState;
+  time = 0;
+  lit = 0; // 0..1 meter ketahuan
+  hidden = false;
+  cp = 0;
+  alarm = false;
+  gateOpen = 0; // 0 tertutup .. 1 terbuka
+  gateState: "locked" | "opening" | "open" | "closing" | "sealed" = "locked";
+  fade = 0; // 0..1 layar hitam
+  private fadeT = -1;
+  finished = false;
+  events: GameEvent[] = [];
+  private solidsStatic: Box[];
+  private cage: LevelProp;
+  private gate: LevelProp;
+  private lastRun = false;
+
+  constructor(readonly level: LevelData) {
+    this.terrain = createTerrainSampler(level);
+    this.ctrl = new PlayerController(level.player, this.terrain);
+    const spawnY = TERRAIN_TUNE.enabled ? this.terrain.groundY(level.spawn.x) : level.spawn.y;
+    this.player = createPlayer(level.spawn.x, spawnY);
+    this.crates = level.props.filter((p) => p.pushable).map((p) => ({
+      id: p.id, x0: p.x, y0: p.y, x1: p.x + p.w, y1: p.y + p.h, w: p.w, h: p.h,
+    }));
+    this.sentries = level.sentries.map(createSentry);
+    for (const l of level.searchlights) this.lightOn[l.id] = l.enabled;
+    this.cage = level.props.find((p) => p.interactable === "rescueDog")!;
+    this.gate = level.props.find((p) => p.interactable === "unlockGate")!;
+    this.dog = { x: this.cage.x + this.cage.w / 2, y: this.cage.y, vx: 0, facing: -1, free: false, crawl: false };
+    this.solidsStatic = buildStaticSolids(level);
+  }
+
+  solids(): Box[] {
+    const s = this.solidsStatic.slice();
+    if (this.gateOpen < 0.7) {
+      const g = this.gate;
+      s.push({ id: g.id, x0: g.x, y0: g.y + g.h * this.gateOpen, x1: g.x + g.w, y1: g.y + g.h + 2 });
+    }
+    return s;
+  }
+
+  step(dt: number, inp: PlayerInput): void {
+    this.time += dt;
+    if (this.finished) return;
+    if (this.fadeT >= 0) return this.stepFade(dt);
+    const p = this.player;
+    const wasGrounded = p.grounded;
+    this.lastRun = inp.run;
+    if (inp.jumpPressed && p.grounded) this.events.push("jump");
+    this.ctrl.step(p, inp, dt, this.solids(), this.crates, this.level.bounds);
+    if (!wasGrounded && p.grounded) this.events.push("land");
+
+    this.stepInteract(inp);
+    this.stepGate(dt);
+    for (const s of this.sentries) {
+      stepSentry(s, dt);
+      hearNoise(s, p, noiseRadius(p, this.lastRun, this.level.rules.noiseRadiusM));
+    }
+    this.stepDog(dt);
+    this.stepCheckpoints();
+    this.stepTriggers();
+    this.stepHazards();
+    this.stepDetection(dt);
+  }
+
+  private stepInteract(inp: PlayerInput): void {
+    const p = this.player;
+    if (!inp.actionPressed || p.frozen > 0 || !p.grounded) return;
+    const near = (pr: LevelProp) => Math.abs(p.x - (pr.x + pr.w / 2)) < PLAYER_TUNE.interactRange && Math.abs(p.y - pr.y) < 0.5;
+    if (!this.dog.free && near(this.cage)) {
+      p.frozen = PLAYER_TUNE.rescueSec;
+      p.facing = p.x < this.cage.x + this.cage.w / 2 ? 1 : -1;
+      this.events.push("rescueStart");
+      this.dog.free = true;
+      this.pendingAlarm = PLAYER_TUNE.rescueSec;
+    } else if (this.dog.free && this.gateState === "locked" && near(this.gate)) {
+      p.frozen = PLAYER_TUNE.unlockSec;
+      this.gateState = "opening";
+      this.events.push("gateUnlock");
+    }
+  }
+  private pendingAlarm = -1;
+
+  private stepGate(dt: number): void {
+    if (this.pendingAlarm > 0) {
+      this.pendingAlarm -= dt;
+      if (this.pendingAlarm <= 0) {
+        this.alarm = true;
+        for (const l of this.level.searchlights) if (!l.enabled) this.lightOn[l.id] = true;
+        this.events.push("rescued", "alarm");
+      }
+    }
+    if (this.gateState === "opening") {
+      this.gateOpen = Math.min(1, this.gateOpen + dt / DETECT_TUNE.gateOpenSec);
+      if (this.gateOpen >= 1) this.gateState = "open";
+    } else if (this.gateState === "closing") {
+      this.gateOpen = Math.max(0, this.gateOpen - dt / DETECT_TUNE.gateCloseSec);
+      if (this.gateOpen <= 0) {
+        this.gateState = "sealed";
+        this.events.push("gateClosed");
+      }
+    }
+  }
+
+  private stepDog(dt: number): void {
+    const d = this.dog;
+    const p = this.player;
+    if (!d.free) return;
+    if (p.frozen > 0 && this.pendingAlarm > 0) return; // masih dipeluk
+    const tx = p.x - p.facing * DOG_TUNE.followGap;
+    const diff = tx - d.x;
+    if (Math.abs(p.x - d.x) > DOG_TUNE.teleportIfFarM || (Math.abs(p.y - d.y) > 2.5 && p.grounded)) {
+      d.x = tx;
+      d.y = p.y;
+      d.vx = 0;
+      return;
+    }
+    const want = Math.abs(diff) < 0.15 ? 0 : Math.sign(diff) * Math.min(DOG_TUNE.maxSpeed, Math.abs(diff) * 3);
+    d.vx += (want - d.vx) * Math.min(1, dt * 8);
+    d.x += d.vx * dt;
+    if (Math.abs(d.vx) > 0.2) d.facing = d.vx > 0 ? 1 : -1;
+    const top = groundTopAt(this.solids(), d.x, p.y + 0.6, TERRAIN_TUNE.enabled ? this.terrain : undefined);
+    d.y += (top - d.y) * Math.min(1, dt * 14);
+    d.crawl = p.pose !== "stand";
+  }
+
+  private stepCheckpoints(): void {
+    const p = this.player;
+    const cps = this.level.checkpoints;
+    for (let i = this.cp + 1; i < cps.length; i++) {
+      const cy = TERRAIN_TUNE.enabled ? Math.max(cps[i].y, this.terrain.groundY(cps[i].x)) : cps[i].y;
+      if (p.x >= cps[i].x && p.grounded && Math.abs(p.y - cy) < 0.6) {
+        this.cp = i;
+        this.events.push("checkpoint");
+      }
+    }
+  }
+
+  private stepTriggers(): void {
+    const p = this.player;
+    for (const t of this.level.triggers) {
+      if (p.x < t.x) continue;
+      if (t.kind === "gateClose" && this.gateState === "open") {
+        this.gateState = "closing";
+        if (this.dog.x < this.gate.x + 1) this.dog.x = p.x - 1; // anjing ikut melompat masuk
+      }
+      if (t.kind === "levelEnd" && this.gateState === "sealed" && !this.finished) {
+        this.finished = true;
+        this.events.push("levelEnd");
+      }
+    }
+  }
+
+  private stepHazards(): void {
+    const p = this.player;
+    for (const h of this.level.hazards) {
+      if (p.x > h.x && p.x < h.x + h.w && p.y < -h.depth + 0.3) return this.caught("drown");
+    }
+    if (p.y < this.level.bounds.killY) this.caught("drown");
+  }
+
+  private stepDetection(dt: number): void {
+    const p = this.player;
+    const rules = this.level.rules;
+    this.hidden = isHidden(p, this.level.props);
+    const h = this.ctrl.height(p.pose);
+    let seen = false;
+    if (rules.caughtBy.includes("light")) {
+      for (const l of this.level.searchlights) seen ||= litBySearchlight(l, this.lightOn[l.id], this.time, p, this.hidden);
+    }
+    if (rules.caughtBy.includes("sentry")) {
+      for (const s of this.sentries) seen ||= sentrySees(s, p, h, this.hidden);
+    }
+    if (seen) this.lit += dt / rules.caughtAfterLitSec;
+    else this.lit = Math.max(0, this.lit - dt * DETECT_TUNE.litDecayRate);
+    if (this.lit >= 1) this.caught("caught");
+  }
+
+  private caught(ev: "caught" | "drown"): void {
+    if (this.fadeT >= 0) return;
+    this.events.push(ev);
+    this.fadeT = 0;
+  }
+
+  private stepFade(dt: number): void {
+    const dur = this.level.rules.respawnFadeSec;
+    const before = this.fadeT;
+    this.fadeT += dt;
+    if (before < dur / 2 && this.fadeT >= dur / 2) this.respawn();
+    this.fade = this.fadeT < dur / 2 ? this.fadeT / (dur / 2) : Math.max(0, 1 - (this.fadeT - dur / 2) / (dur / 2));
+    if (this.fadeT >= dur) {
+      this.fadeT = -1;
+      this.fade = 0;
+    }
+  }
+
+  private respawn(): void {
+    const c = this.level.checkpoints[this.cp];
+    const cy = TERRAIN_TUNE.enabled ? Math.max(c.y, this.terrain.groundY(c.x)) : c.y;
+    Object.assign(this.player, createPlayer(c.x, cy));
+    this.lit = 0;
+    for (const s of this.sentries) Object.assign(s, createSentry(s.def));
+    if (this.dog.free) Object.assign(this.dog, { x: c.x - 1, y: cy, vx: 0 });
+    this.events.push("respawn");
+  }
+
+  /** Untuk debug/tes: lompat ke checkpoint tertentu. */
+  warpTo(cpIndex: number): void {
+    this.cp = cpIndex;
+    this.respawn();
+  }
+}
+
+export function buildStaticSolids(level: LevelData): Box[] {
+  const out: Box[] = [];
+  for (const pl of level.platforms) {
+    if (pl.kind === "catwalk") continue; // jalur penjaga, tidak bisa dipijak Anya
+    out.push({
+      id: pl.id, x0: pl.x, y0: pl.y, x1: pl.x + pl.w, y1: pl.y + pl.h,
+      hangLeft: pl.hangableLeftEdge, isGround: pl.kind === "ground",
+    });
+  }
+  for (const pr of level.props) {
+    if (pr.crawlUnderClearance !== undefined) {
+      out.push({ id: pr.id, x0: pr.x, y0: pr.y + pr.crawlUnderClearance, x1: pr.x + pr.w, y1: pr.y + pr.h });
+    }
+  }
+  return out;
+}
+
+export function groundTopAt(solids: Box[], x: number, maxY: number, terrain?: TerrainSampler): number {
+  let top = -99;
+  for (const s of solids) {
+    const sy1 = s.isGround && terrain ? terrain.groundY(x) : s.y1;
+    if (x >= s.x0 && x <= s.x1 && sy1 <= maxY && sy1 > top) top = sy1;
+  }
+  return top;
+}
+```
+
+#### `src/levels/terrainSelfTest.ts`
+```ts
+// Pengujian mandiri medan & meluncur (murni, tanpa Three.js).
+import type { LevelData } from "./LevelSchema";
+import { TERRAIN_TUNE } from "./terrainTune";
+import { createTerrainSampler } from "./Terrain";
+import { Level1Logic } from "../scenes/Level1Logic";
+import type { PlayerInput } from "../scenes/PlayerController";
+
+export type TerrainTestResult = { name: string; pass: boolean; detail: string };
+
+const I = (o: Partial<PlayerInput>): PlayerInput => ({
+  move: 0, run: false, crouch: false, jumpPressed: false, actionPressed: false, ...o,
+});
+
+export function runTerrainSelfTests(level: LevelData): TerrainTestResult[] {
+  const out: TerrainTestResult[] = [];
+  const DT = 1 / 120;
+
+  // (a) groundY deterministik dan kontinu
+  const t1 = createTerrainSampler(level, true);
+  const t2 = createTerrainSampler(level, true);
+  let maxJump = 0;
+  let det = true;
+  for (let x = 0; x <= 30; x += 0.05) {
+    const y1 = t1.groundY(x);
+    if (y1 !== t2.groundY(x)) det = false;
+    maxJump = Math.max(maxJump, Math.abs(t1.groundY(x + 0.05) - y1));
+  }
+  out.push({ name: "a: deterministik & kontinu", pass: det && maxJump < 0.03, detail: `maxJump=${maxJump.toFixed(4)}` });
+
+  // (b) kemiringan tidak melewati batas
+  let maxDeg = 0;
+  for (let x = 0; x <= 30; x += 0.1) maxDeg = Math.max(maxDeg, t1.slopeDegAt(x).deg);
+  out.push({ name: "b: kemiringan <= maxSlopeDeg", pass: maxDeg <= TERRAIN_TUNE.maxSlopeDeg + 0.5, detail: `maxDeg=${maxDeg.toFixed(1)}°` });
+
+  // (c) zona rata tepat rata
+  let flatErr = 0;
+  for (const z of t1.flatZones) {
+    for (let x = z.x0; x <= z.x1; x += 0.1) flatErr = Math.max(flatErr, Math.abs(t1.groundY(x)));
+  }
+  out.push({ name: "c: zona rata tepat y=0", pass: flatErr < 1e-6, detail: `err=${flatErr}` });
+
+  // (d) & (e) slide mulai/berhenti sesuai histeresis & berhenti aman sebelum parit
+  const prev = TERRAIN_TUNE.enabled;
+  let slid = false;
+  let stopped = false;
+  let safeDitch = true;
+  try {
+    TERRAIN_TUNE.enabled = true;
+    const g = new Level1Logic(level);
+    g.player.x = 7.0;
+    g.player.y = t1.groundY(7.0);
+    for (let i = 0; i < 6 / DT; i++) {
+      g.step(DT, I({}));
+      if (g.player.sliding) slid = true;
+      if (slid && !g.player.sliding) stopped = true;
+      if (g.player.x >= 40.8) safeDitch = false;
+    }
+  } finally {
+    TERRAIN_TUNE.enabled = prev;
+  }
+  out.push({ name: "d: slide & histeresis", pass: slid && stopped, detail: `slid=${slid}, stopped=${stopped}` });
+  out.push({ name: "e: momentum tertahan di zona rata", pass: safeDitch, detail: `safeBeforeDitch=${safeDitch}` });
+
+  // (f) enabled=false menjaga simulasi dasar berjalan normal sampai pagar
+  TERRAIN_TUNE.enabled = false;
+  const gOff = new Level1Logic(level);
+  for (let i = 0; i < 15 / DT; i++) {
+    gOff.step(DT, I({ move: 1, crouch: gOff.player.x > 20 && gOff.player.x < 23 }));
+  }
+  out.push({ name: "f: saklar mati identik", pass: gOff.player.x > 25 && gOff.player.y === 0, detail: `x=${gOff.player.x.toFixed(2)}, y=${gOff.player.y}` });
+
+  return out;
+}
+```
+
+#### Cuplikan untuk `tools/simulate.ts` (≤10 baris, dipasang perakit)
+```ts
+import { runTerrainSelfTests } from "../src/levels/terrainSelfTest";
+for (const r of runTerrainSelfTests(L)) {
+  console.log(`${r.pass ? "✔" : "✘"} terrain ${r.name}: ${r.detail}`);
+  if (!r.pass) process.exitCode = 1;
+}
+```
+
+---
+
+### Laporan
+
+**(a) Berkas yang berubah / baru**
+1. `src/levels/terrainTune.ts` *(baru)*
+2. `src/levels/Terrain.ts` *(baru)*
+3. `src/levels/terrainSelfTest.ts` *(baru)*
+4. `src/levels/LevelSchema.ts` *(diperbarui)*
+5. `src/levels/levelConfig.ts` *(diperbarui — re-export `TERRAIN_TUNE`)*
+6. `src/levels/lv1_hujan_di_pagar.json` *(diperbarui — `terrain` di `s1`)*
+7. `src/scenes/PlayerController.ts` *(diperbarui)*
+8. `src/scenes/Level1Logic.ts` *(diperbarui)*
+
+**(b) Nilai `TERRAIN_TUNE` dan alasannya**
+* `enabled: false` — saklar utama default mati sesuai kontrak sampai visual 6B terpasang.
+* `maxHeightM: 0.8` — batas amplitudo puncak/lembah hutan s1 sesuai spesifikasi (≤0,8 m).
+* `maxSlopeDeg: 25` — batas atas kemiringan agar transisi jalan kaki tetap alami dan validasi menolak tebing curam.
+* `slideStartDeg: 15`, `slideEndDeg: 9` — pita histeresis 6° agar Anya mulai meluncur di turunan curam (~18–20° pada `x=6.5..11.2`) dan berhenti mulus sebelum landai sepenuhnya tanpa osilasi keadaan.
+* `slideAccelK: 1.15`, `slideFriction: 1.4`, `maxSlideSpeed: 7.5` — percepatan gravitasi sepanjang bidang miring ($g \sin\theta$) yang responsif namun dibatasi agar pemain tetap punya waktu bereaksi.
+* `steerK: 0.35` — memberi 35% kendali arah kiri/kanan saat meluncur tanpa membatalkan momentum turunan.
+* `snapDownM: 0.18` — menjaga kaki Anya menempel pada kontur turun per langkah tanpa melayang mikro, namun tetap lepas menjadi jatuh bebas bila melewati tepi tebing/parit curam.
+* `flatPaddingM: 1.6`, `segmentBlendM: 3.0` — memberi ruang transisi halus ($C^1$ smoothstep) sebelum masuk zona rata entitas penting maupun tepi segmen `s1`/`s2`.
+
+**(c) Daftar zona rata yang dihasilkan (`deriveFlatZones` pada `lv1_hujan_di_pagar.json` dengan `flatPaddingM = 1.6`)**
+* `[-0.60, 3.60]` (`cp:cp0` di `x=1.5`)
+* `[19.50, 24.50]` (`explicit:fence_approach` + `prop:fence1` celah pagar `x=22..22.3` sehingga ketinggian celah 0,62 m tetap akurat terhadap `crawlH = 0.5`)
+* `[39.40, 48.10]` (gabungan `hazard:ditch` `[41, 43.2]` dan `cp:cp1` di `x=46`)
+* `[80.40, 92.60]` (`prop:truck1` dengan `crawlUnderClearance` di `x=82..91`)
+* `[101.90, 108.80]` (gabungan `cp:cp2` di `x=104` dan `prop:crate1` `pushable` di `x=106..107.2`)
+* `[114.40, 129.60]` (gabungan `plat:annex` `[116, 128]` dan `cp:cp3` di `x=125`)
+* `[128.40, 151.10]` (gabungan `plat:cw1`, `sentry:guard1`, `prop:cage1`, dan `cp:cp4` di `x=149`)
+* `[170.00, 173.70]` (`prop:gate1` di `x=171.6..172.1`)
+
+**(d) Pose yang dipakai untuk slide**
+* `"crouch"` (`crouchH = 0.9` m), tanpa menambah pose baru pada `Pose` maupun mengubah dimensi hitbox dasar[cite: 5, 9].
+
+**(e) Daftar hasil `grep` (dari berkas yang dilampirkan; belum diubah)**
+* `src/levels/lv1_hujan_di_pagar.json`:
+  * `"spawn": { "x": 1.5, "y": 0 }`
+  * `platforms`: `"annex"` (`y: 0`), `g1` & `g2` (`y: -3, h: 3` → permukaan atas `y = 0`)
+  * `props`: seluruh prop darat (`poster`, `fence1`, `prints`, `cages1`, `bar1..3`, `sack1..2`, `crates1..3`, `truck1`, `tower1`, `crate1`, `wh1`, `cage1`, `drain1`, `gate1`, `bunker1`) memakai `"y": 0`
+  * `searchlights`: `aim.groundY: 0` pada `sl_tower` dan `sl_alarm`
+  * `checkpoints`: `cp0`, `cp1`, `cp2`, `cp4` memakai `"y": 0`
+* `src/scenes/PlayerController.ts`:
+  * `PlayerState.y` (posisi kaki pemain, diubah pada `step`, `stepClimb`, dan pengecekan `s.y1`)
+  * `fits()` memakai `p.y + 0.01`, `firstHitX()` memakai `p.y + stepUp`, `hitPushable()` memeriksa `Math.abs(c.y0 - p.y) < 0.1`
+* `src/scenes/Level1Logic.ts`:
+  * `createPlayer(level.spawn.x, spawnY)` dan `respawn()` memakai `c.y` / `groundY`
+  * `stepInteract()`: memeriksa `Math.abs(p.y - pr.y) < 0.5`
+  * `stepDog()`: `d.y = p.y` dan `groundTopAt(this.solids(), d.x, p.y + 0.6, ...)`
+  * `stepCheckpoints()`: `Math.abs(p.y - cy) < 0.6`
+* *(Berkas lain di `src/levels/` dan `src/scenes/` seperti `LevelLoader.ts`, `Level1Scene.ts`, `PropBuilders*.ts`, `ReflectionSources.ts`, `GroundMist.ts`, `ViewPolish.ts`, `PuddleFX.ts`, `ProxyActors.ts` tidak dilampirkan di prompt ini — jalankan `grep -rnE "groundY|GROUND_Y|player\.y|\.y\b" src/levels src/scenes` di terminal perakit untuk daftar lengkap sebelum Prompt 6B.)*
+
+**(f) Yang belum terverifikasi**
+1. Eksekusi `npm run lint` (`tsc --noEmit`) dan `npx tsx tools/simulate.ts` (termasuk cuplikan `runTerrainSelfTests`) belum dijalankan karena keterbatasan lingkungan.
+2. Pemanggil eksternal dari berkas yang tidak dilampirkan (`LevelLoader.ts`, `Level1Scene.ts`, `ProxyActors.ts`, `Detection.ts`, dll.) belum diverifikasi terhadap field opsional baru `PlayerState.sliding` dan `LevelData.terrain` (keduanya opsional/tambahan sehingga kompatibel mundur, namun perlu dikonfirmasi lewat `tsc --noEmit`).

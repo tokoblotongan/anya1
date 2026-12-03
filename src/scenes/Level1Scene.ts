@@ -80,7 +80,7 @@ export class Level1Scene {
     this.feel = new CameraFeel(data.spawn.x, data.spawn.y);
     this.polish = new ViewPolish(this.scene, data);
     this.pool = new SpotPool(this.scene, LIGHT_TUNE.maxSpotLights);
-    this.blobs = new ActorBlobs(this.scene, data.sentries.length);
+    this.blobs = new ActorBlobs(this.scene, data.sentries.length, this.logic.terrain);
 
     this.anya = new AnyaProxy(pal.playerAccentHex, pal.rimLightBlueHex);
     this.dog = new DogProxy(pal.keyLightColdHex);
@@ -229,6 +229,7 @@ export class Level1Scene {
     this.anya.update({
       x: p.x, y: p.y, vx: p.vx, facing: p.facing, pose: p.pose, grounded: p.grounded,
       pushing: p.pushing, climbing: !!p.climb, frozen: p.frozen > 0,
+      groundSlope: L.terrain.slopeAt(p.x),
     }, dt);
     this.blobs.anya(p.x, p.y, p.grounded, !!p.climb, p.pose === "crawl");
     const d = L.dog;

@@ -1,0 +1,2313 @@
+
+
+#### `src/levels/terrainTune.ts`
+```ts
+// Konstanta fisika & tampilan medan (terrain) — default mati; bisa diaktifkan via ?terrain=on|off di browser.
+const TUNE = <T>(v: T): T => v;
+
+function readUrlTerrainFlag(fallback: boolean): boolean {
+  if (typeof window === "undefined") return fallback;
+  try {
+    const q = new URLSearchParams(window.location.search).get("terrain");
+    if (q === "on" || q === "1" || q === "true") return true;
+    if (q === "off" || q === "0" || q === "false") return false;
+  } catch {
+    // abaikan jika location tidak tersedia
+  }
+  return fallback;
+}
+
+export const TERRAIN_TUNE = {
+  enabled: readUrlTerrainFlag(TUNE(false)),
+  maxHeightM: TUNE(0.95),
+  maxSlopeDeg: TUNE(25),
+  slideStartDeg: TUNE(15),
+  slideEndDeg: TUNE(9),
+  slideAccelK: TUNE(1.15),
+  slideFriction: TUNE(1.4),
+  steerK: TUNE(0.35),
+  maxSlideSpeed: TUNE(7.5),
+  snapDownM: TUNE(0.18),
+  flatPaddingM: TUNE(1.6),
+  segmentBlendM: TUNE(3.0),
+  // Konstanta tampilan Prompt 6B
+  meshStepM: TUNE(0.25),
+  puddleMaxSlopeDeg: TUNE(4.0),
+  blobTiltK: TUNE(1.0),
+  camTerrainFollowK: TUNE(0.25),
+  bodyTiltK: TUNE(0.5),
+  mistFollowSmoothSec: TUNE(0.6),
+};
+```
+
+#### `src/levels/polishTune.ts`
+```ts
+// Konstanta Prompt 3B + 5A + 6B: bingkai kamera, kabut rendah, genangan, tekstur tanah. TUNE = nilai belum diukur di perangkat nyata.
+const TUNE = <T>(v: T): T => v;
+
+export const POLISH_TUNE = {
+  // Bingkai kamera: kaki Anya naik di layar. Pecahan tinggi pandang (0 = perilaku lama).
+  frameDropFrac: TUNE(0.085), // kaki ~65% -> ~56,5% dari atas layar
+  headMargin: TUNE(0.45), // jarak aman kepala penjaga dari tepi atas layar (m)
+  sentryHeadM: TUNE(1.85), // tinggi kepala penjaga dari walkwayY (m)
+  maxRiseM: TUNE(1.2), // kamera boleh naik sebanyak ini demi kepala penjaga (m)
+  shiftSmoothSec: TUNE(0.8),
+  // Kabut rendah di pertemuan kabut terang dan tanah (di belakang bidang main, z negatif).
+  mist: {
+    color: "#5E819D",
+    layers: [
+      { z: -5, h: 1.3, op: TUNE(0.22), drift: 0.25 },
+      { z: -9.5, h: 1.2, op: TUNE(0.18), drift: -0.18 },
+      { z: -15, h: 1.5, op: TUNE(0.14), drift: 0.12 },
+    ],
+    widthM: 70,
+    tileM: 16,
+    texW: 256,
+    texH: 128,
+    fadeM: 4,
+    lowLayers: 2,
+    lowOpacityK: 0.85,
+  },
+  // Genangan: tepi tak beraturan, tengah gelap, tepi terang (tidak melebihi warna sumber).
+  puddle: {
+    dark: "#0A141E",
+    light: "#5E819D",
+    trunkK: TUNE(0.5), // kekuatan siluet batang pantulan
+  },
+  // Tanah basah & gundukan kontur
+  ground: {
+    playHex: "#0E1A26",
+    frontHex: "#070E16",
+    glossK: TUNE(0.14),
+  },
+  contour: {
+    moundHex: "#0A141E",
+    rimK: TUNE(0.35),
+    topLipHex: "#5E819D",
+    topLipOpacity: TUNE(0.22),
+  },
+  groundTexture: {
+    sizePx: 256,
+    tileSizeM: TUNE(4.5),
+    seed: 1337,
+    baseColor: "#141C22",
+    mudDark: "#0A1016",
+    mudWet: "#1E3448",
+  },
+};
+```
+
+#### `src/levels/TerrainMesh.ts`
+```ts
+// Pembangun mesh tanah beralur untuk segmen bermedan (s1) saat TERRAIN_TUNE.enabled = true.
+import * as THREE from "three";
+import { RENDER_TUNE } from "./levelConfig";
+import { POLISH_TUNE } from "./polishTune";
+import type { TerrainSampler } from "./Terrain";
+import { TERRAIN_TUNE } from "./terrainTune";
+
+const FRONT_Z = 5;
+const BACK_Z = FRONT_Z - RENDER_TUNE.groundDepthM;
+
+/**
+ * Membangun satu BufferGeometry strip tanah dari x0..x1 yang bagian atasnya mengikuti groundY(x)
+ * dan dasar bawahnya rata di y = -depth (sambung rapat dengan platform g1/g2 di kedua ujung).
+ */
+export function buildTerrainStrip(
+  x0: number,
+  x1: number,
+  depth: number,
+  terrain: TerrainSampler,
+  mat: THREE.Material,
+): { mesh: THREE.Mesh; vertexCount: number } {
+  const span = Math.max(0.25, x1 - x0);
+  const cols = Math.max(2, Math.ceil(span / Math.max(0.05, TERRAIN_TUNE.meshStepM)));
+  const tileM = POLISH_TUNE.groundTexture.tileSizeM;
+  const vDepth = RENDER_TUNE.groundDepthM / tileM;
+  const vSide = depth / tileM;
+
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+
+  const pushVert = (x: number, y: number, z: number, u: number, v: number): number => {
+    const id = pos.length / 3;
+    pos.push(x, y, z);
+    uv.push(u, v);
+    return id;
+  };
+
+  // Jarak busur kumulatif sepanjang lereng agar UV tidak meregang di kemiringan
+  const xs: number[] = [];
+  const ys: number[] = [];
+  const arcU: number[] = [];
+  let acc = 0;
+  for (let i = 0; i <= cols; i++) {
+    const x = x0 + (span * i) / cols;
+    const y = terrain.groundY(x);
+    if (i > 0) acc += Math.hypot(x - xs[i - 1]!, y - ys[i - 1]!);
+    xs.push(x);
+    ys.push(y);
+    arcU.push(acc / tileM);
+  }
+
+  // 1. Permukaan atas (grid (cols+1) x 2 sepanjang Z)
+  const topBase = 0;
+  for (let i = 0; i <= cols; i++) {
+    pushVert(xs[i]!, ys[i]!, FRONT_Z, arcU[i]!, 0);
+    pushVert(xs[i]!, ys[i]!, BACK_Z, arcU[i]!, vDepth);
+  }
+  for (let i = 0; i < cols; i++) {
+    const a = topBase + i * 2;
+    const b = a + 1;
+    const c = a + 2;
+    const d = a + 3;
+    idx.push(a, c, b, b, c, d);
+  }
+
+  // 2. Dinding depan (z = FRONT_Z) agar irisan tanah terlihat pejal di tepi kamera
+  const frontBase = pos.length / 3;
+  for (let i = 0; i <= cols; i++) {
+    pushVert(xs[i]!, ys[i]!, FRONT_Z, arcU[i]!, vSide);
+    pushVert(xs[i]!, -depth, FRONT_Z, arcU[i]!, 0);
+  }
+  for (let i = 0; i < cols; i++) {
+    const a = frontBase + i * 2;
+    const b = a + 1;
+    const c = a + 2;
+    const d = a + 3;
+    idx.push(a, b, c, b, d, c);
+  }
+
+  // 3. Tutup ujung kiri (x0) & kanan (x1) agar tidak ada celah bila sambungan melengkung
+  const addCap = (x: number, yTop: number, flip: boolean) => {
+    const o = pos.length / 3;
+    pushVert(x, yTop, FRONT_Z, 0, vSide);
+    pushVert(x, yTop, BACK_Z, vDepth, vSide);
+    pushVert(x, -depth, FRONT_Z, 0, 0);
+    pushVert(x, -depth, BACK_Z, vDepth, 0);
+    if (flip) idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2);
+    else idx.push(o, o + 2, o + 1, o + 1, o + 2, o + 3);
+  };
+  addCap(x0, ys[0]!, true);
+  addCap(x1, ys[cols]!, false);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = "terrainStrip_s1";
+  return { mesh, vertexCount: pos.length / 3 };
+}
+```
+
+#### `src/levels/GroundContour.ts`
+```ts
+// Kontur tanah basah: gundukan gelap kejenuhan rendah + kilau basah di tepi atas + batu kecil.
+import * as THREE from "three";
+import type { LevelPlatform } from "./LevelSchema";
+import { POLISH_TUNE } from "./polishTune";
+import type { TerrainSampler } from "./Terrain";
+import { TERRAIN_TUNE } from "./terrainTune";
+import { toon } from "../scenes/ToonKit";
+
+const CT = POLISH_TUNE.contour;
+
+export function buildGroundContour(
+  pl: LevelPlatform,
+  avoid: [number, number][],
+  terrain?: TerrainSampler,
+): THREE.Object3D {
+  const g = new THREE.Group();
+  const baseTop = pl.y + pl.h;
+  const topAt = (x: number) => baseTop + (TERRAIN_TUNE.enabled && terrain ? terrain.groundY(x) : 0);
+  const mat = toon(CT.moundHex, CT.rimK);
+  const lipMat = new THREE.MeshBasicMaterial({
+    color: CT.topLipHex,
+    transparent: true,
+    opacity: CT.topLipOpacity,
+    depthWrite: false,
+    fog: false,
+  });
+  let seed = Math.floor(pl.x * 13) + 101;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const free = (x: number) => !avoid.some(([a, b]) => x > a - 1.2 && x < b + 1.2);
+
+  const mounds: THREE.Matrix4[] = [];
+  const lips: THREE.Matrix4[] = [];
+  const rocks: THREE.Matrix4[] = [];
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const put = (list: THREE.Matrix4[], x: number, y: number, z: number, sx: number, sy: number, sz: number, ry: number) => {
+    e.set(0, ry, 0);
+    list.push(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q.setFromEuler(e), new THREE.Vector3(sx, sy, sz)));
+  };
+
+  for (let x = pl.x + 1; x < pl.x + pl.w - 1; x += 2.2 + rnd() * 1.6) {
+    if (!free(x)) continue;
+    const s = 0.7 + rnd() * 0.8;
+    const my = topAt(x) - 0.3;
+    const mz = -1.3 - rnd() * 3.2;
+    const sx = 1.8 * s;
+    const sy = 0.5 * s;
+    const sz = 1.3 * s;
+    const ry = rnd() * 3;
+    put(mounds, x, my, mz, sx, sy, sz, ry);
+    put(lips, x, my + sy * 0.88, mz, sx * 0.65, sy * 0.14, sz * 0.45, ry);
+    if (rnd() < 0.7) {
+      const rx = x + rnd() * 1.5;
+      put(rocks, rx, topAt(rx) + 0.02, -1.0 - rnd() * 2.5, 1.4, 0.65, 1.1, rnd() * 3);
+    }
+    if (rnd() < 0.35) {
+      const rx2 = x + rnd() * 2;
+      put(rocks, rx2, topAt(rx2), 1.2 + rnd() * 1.2, 0.8, 0.4, 0.7, rnd() * 3);
+    }
+  }
+
+  const make = (geo: THREE.BufferGeometry, mtr: THREE.Material, list: THREE.Matrix4[]) => {
+    const im = new THREE.InstancedMesh(geo, mtr, Math.max(1, list.length));
+    list.forEach((mx, i) => im.setMatrixAt(i, mx));
+    im.count = list.length;
+    im.instanceMatrix.needsUpdate = true;
+    g.add(im);
+  };
+  make(new THREE.SphereGeometry(0.9, 10, 6), mat, mounds);
+  make(new THREE.SphereGeometry(0.9, 10, 4), lipMat, lips);
+  make(new THREE.DodecahedronGeometry(0.3, 0), mat, rocks);
+  return g;
+}
+```
+
+#### `src/levels/PropBuilders.ts`
+```ts
+// Pembuat mesh greybox+ untuk prop luar ruang Level 1 (hutan, pagar, parit, area truk).
+// Semua koordinat lokal: origin = sudut kiri-bawah prop (prop.x, prop.y), z=0 bidang main.
+import * as THREE from "three";
+import type { LevelProp } from "./LevelSchema";
+import { POSTER_TUNE as PT, PROP_COLORS as C } from "./levelConfig";
+import { LIGHT_COLORS } from "./lightTune";
+import type { TerrainSampler } from "./Terrain";
+import { TERRAIN_TUNE } from "./terrainTune";
+import { floorWash, halo } from "../scenes/GlowKit";
+import { chainLinkTexture, posterTexture, radialTexture, toon } from "../scenes/ToonKit";
+
+export type BuildCtx = { palette: { hazardAccentHex: string; rimLightBlueHex: string; playGroundHex: string } };
+
+export const box = (w: number, h: number, d: number, mat: THREE.Material, x = 0, y = 0, z = 0): THREE.Mesh => {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z);
+  return m;
+};
+export const cyl = (r: number, h: number, mat: THREE.Material, x = 0, y = 0, z = 0, seg = 10): THREE.Mesh => {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, seg), mat);
+  m.position.set(x, y, z);
+  return m;
+};
+
+/** Kandang kawat: rangka + jeruji vertikal sebagai LineSegments (murah). */
+export function wireCage(w: number, h: number, d: number, hex = "#6F8597"): THREE.LineSegments {
+  const pts: number[] = [];
+  const edge = new THREE.EdgesGeometry(new THREE.BoxGeometry(w, h, d));
+  const e = edge.attributes.position.array as ArrayLike<number>;
+  for (let i = 0; i < e.length; i++) pts.push(e[i]);
+  const bars = Math.max(3, Math.round(w / 0.12));
+  for (let i = 1; i < bars; i++) {
+    const x = -w / 2 + (w * i) / bars;
+    pts.push(x, -h / 2, d / 2, x, h / 2, d / 2, x, -h / 2, -d / 2, x, h / 2, -d / 2);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+  return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: hex, transparent: true, opacity: 0.8 }));
+}
+
+export function buildPosterPost(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const post = cyl(0.11, p.h, toon(C.wood, 0.4), 0.15, p.h / 2, -0.6, 7);
+  post.rotation.z = 0.03;
+  g.add(post);
+  const posterHalo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: radialTexture(PT.haloHex, "rgba(203,234,248,0)"),
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  posterHalo.scale.set(PT.haloSize[0], PT.haloSize[1], 1);
+  posterHalo.position.set(0.15, PT.posY, PT.posZ - 0.05);
+  g.add(posterHalo);
+  const paper = new THREE.Mesh(
+    new THREE.PlaneGeometry(PT.widthM, PT.heightM),
+    new THREE.MeshToonMaterial({
+      map: posterTexture(),
+      color: PT.tintHex,
+      emissive: PT.emissiveHex,
+      emissiveIntensity: 0.55,
+      side: THREE.DoubleSide,
+      fog: false,
+    }),
+  );
+  paper.position.set(0.15, PT.posY, PT.posZ);
+  paper.rotation.z = -0.05;
+  paper.renderOrder = 4;
+  g.add(paper);
+  return g;
+}
+
+export function buildFenceGap(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const clear = p.crawlUnderClearance ?? 0.6;
+  const metal = toon("#3A4652", 0.5);
+  const tex = chainLinkTexture();
+  const panel = (z0: number, z1: number, y0: number) => {
+    const t = tex.clone();
+    t.needsUpdate = true;
+    t.repeat.set((z1 - z0) / 0.18, (p.h - y0) / 0.18);
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(z1 - z0, p.h - y0),
+      new THREE.MeshBasicMaterial({ map: t, transparent: true, side: THREE.DoubleSide, depthWrite: false }),
+    );
+    m.rotation.y = Math.PI / 2;
+    m.position.set(0.15, y0 + (p.h - y0) / 2, (z0 + z1) / 2);
+    g.add(m);
+  };
+  panel(-7, -0.7, 0); // menembus ke dalam layar
+  panel(-0.7, 0.7, clear); // celah galian di bawah pagar
+  panel(0.7, 2.2, 0);
+  for (const z of [-7, -3.8, -0.7, 0.7, 2.2]) g.add(cyl(0.05, p.h + 0.25, metal, 0.15, (p.h + 0.25) / 2, z, 6));
+  // kawat berduri di atas
+  const wire: number[] = [];
+  for (let k = 0; k < 3; k++) wire.push(0.15, p.h + 0.05 + k * 0.12, -7, 0.15, p.h + 0.05 + k * 0.12, 2.2);
+  const wg = new THREE.BufferGeometry();
+  wg.setAttribute("position", new THREE.Float32BufferAttribute(wire, 3));
+  g.add(new THREE.LineSegments(wg, new THREE.LineBasicMaterial({ color: "#5B6C7B" })));
+  // pagar sejajar di belakang: batas kawasan industri
+  const back = tex.clone();
+  back.needsUpdate = true;
+  back.repeat.set(40 / 0.2, p.h / 0.2);
+  const bm = new THREE.Mesh(new THREE.PlaneGeometry(40, p.h), new THREE.MeshBasicMaterial({ map: back, transparent: true, opacity: 0.6, depthWrite: false }));
+  bm.position.set(20.15, p.h / 2, -7);
+  g.add(bm);
+  // sejumput bulu putih tersangkut di celah
+  const fur = new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 4), toon(C.dogWhite, 1.2, "#CBEAF8", "#3A4A55"));
+  fur.scale.set(1.6, 0.6, 1);
+  fur.position.set(0.25, clear - 0.02, 0.35);
+  g.add(fur);
+  return g;
+}
+
+/** Jejak tapak kaki anjing kecil di lumpur: kompas alami tanpa UI. */
+export function buildFootprints(p: LevelProp, skip: [number, number][], terrain?: TerrainSampler): THREE.Object3D {
+  const geo = new THREE.CircleGeometry(0.045, 6);
+  geo.rotateX(-Math.PI / 2);
+  const mat = new THREE.MeshBasicMaterial({ color: "#05090D", transparent: true, opacity: 0.55, depthWrite: false });
+  const count = Math.floor(p.w / 0.28);
+  const inst = new THREE.InstancedMesh(geo, mat, count);
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const v = new THREE.Vector3();
+  const sc = new THREE.Vector3(1, 1, 1.4);
+  const baseGy = TERRAIN_TUNE.enabled && terrain ? terrain.groundY(p.x) : 0;
+  let n = 0;
+  for (let i = 0; i < count; i++) {
+    const gx = p.x + i * 0.28;
+    if (skip.some(([a, b]) => gx > a && gx < b)) continue;
+    const z = 0.35 + (i % 2 ? 0.07 : -0.07);
+    const gy = TERRAIN_TUNE.enabled && terrain ? terrain.groundY(gx) - baseGy : 0;
+    const slope = TERRAIN_TUNE.enabled && terrain ? Math.atan(terrain.slopeAt(gx)) : 0;
+    e.set(0, 0, slope);
+    m.compose(v.set(i * 0.28, gy + 0.012, z), q.setFromEuler(e), sc);
+    inst.setMatrixAt(n++, m);
+  }
+  inst.count = n;
+  return inst;
+}
+
+export function buildCages(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const spots = [[0.4, 0, 0.5, 0], [1.8, 0, -0.9, 0.3], [3.2, 0, 0.9, -0.2], [4.6, 0, -0.4, 1.57], [6.5, 0, 0.3, 0.6]];
+  spots.forEach(([x, , z, rot], i) => {
+    const s = 0.45 + (i % 3) * 0.12;
+    const c = wireCage(s * 1.2, s, s * 0.9);
+    c.position.set(x, s / 2, z);
+    c.rotation.set(i === 3 ? 1.57 : 0, rot, 0);
+    if (i === 3) c.position.y = (s * 0.9) / 2;
+    g.add(c);
+  });
+  g.add(box(1.4, 0.06, 0.9, toon(C.metal), 2.6, 0.03, -0.2)); // pintu kandang copot
+  return g;
+}
+
+export function buildBarrels(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const mat = toon("#26343F", 0.5);
+  const n = Math.max(1, Math.round(p.w / 0.72));
+  for (let i = 0; i < n; i++) {
+    const b = cyl(0.33, p.h, mat, 0.36 + i * 0.7, p.h / 2, 0.75, 14);
+    g.add(b, cyl(0.335, 0.05, toon("#3A4A57"), b.position.x, p.h * 0.3, 0.75, 14), cyl(0.335, 0.05, toon("#3A4A57"), b.position.x, p.h * 0.75, 0.75, 14));
+  }
+  g.add(cyl(0.33, p.h, mat, p.w * 0.5, 0.33, -0.4, 14).rotateZ(Math.PI / 2));
+  return g;
+}
+
+export function buildSackPile(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const mat = toon("#2C3743", 0.4);
+  const geo = new THREE.SphereGeometry(0.42, 10, 7);
+  const spots = [[0.35, 0.22], [0.95, 0.22], [p.w - 0.3, 0.22], [0.65, 0.58], [1.15, 0.6]];
+  for (const [x, y] of spots) {
+    const s = new THREE.Mesh(geo, mat);
+    s.scale.set(0.95, 0.55, 0.8);
+    s.position.set(Math.min(x, p.w - 0.2), y, 0.75);
+    g.add(s);
+  }
+  return g;
+}
+
+export function buildCrateStack(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const wood = toon("#2E2B25", 0.45);
+  const trim = toon("#1C1A16");
+  const add = (w: number, h: number, x: number, y: number, z: number, r = 0) => {
+    const c = box(w, h, w * 0.9, wood, x, y, z);
+    c.rotation.y = r;
+    c.add(box(w * 1.01, 0.06, w * 0.91, trim, 0, h / 2 - 0.05, 0), box(w * 1.01, 0.06, w * 0.91, trim, 0, -h / 2 + 0.05, 0));
+    g.add(c);
+  };
+  add(p.w * 0.6, p.h * 0.62, p.w * 0.32, p.h * 0.31, 0.8);
+  add(p.w * 0.5, p.h * 0.5, p.w * 0.78, p.h * 0.25, 0.6, 0.2);
+  add(p.w * 0.45, p.h * 0.38, p.w * 0.4, p.h * 0.62 + p.h * 0.19, 0.75, -0.15);
+  return g;
+}
+
+/** Peti kayu yang bisa didorong (posisi diperbarui tiap frame oleh scene). */
+export function buildPushCrate(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const c = box(p.w, p.h, 1.1, toon("#3A3328", 0.8), p.w / 2, p.h / 2, 0);
+  g.add(c);
+  const trim = toon("#211D17");
+  c.add(box(p.w + 0.02, 0.08, 1.12, trim, 0, p.h / 2 - 0.06, 0), box(p.w + 0.02, 0.08, 1.12, trim, 0, -p.h / 2 + 0.06, 0));
+  const diag = box(Math.hypot(p.w, p.h) * 0.9, 0.08, 0.02, trim, 0, 0, 0.56);
+  diag.rotation.z = Math.atan2(p.h, p.w);
+  c.add(diag);
+  return g;
+}
+
+export function buildTruck(p: LevelProp, ctx: BuildCtx): THREE.Object3D {
+  const g = new THREE.Group();
+  const clear = p.crawlUnderClearance ?? 0.75;
+  const body = toon("#1B2733", 0.6);
+  const cargoW = p.w - 1.9;
+  g.add(box(cargoW, p.h - clear - 0.2, 2.4, body, cargoW / 2, clear + 0.2 + (p.h - clear - 0.2) / 2, -0.25));
+  for (let i = 1; i < 8; i++) g.add(box(0.04, p.h - clear - 0.4, 0.02, toon("#141E28"), (cargoW * i) / 8, (p.h + clear) / 2 + 0.1, 0.96));
+  g.add(box(1.2, 0.08, 0.02, toon("#0A1016"), cargoW * 0.62, p.h - 0.55, 0.97)); // celah ventilasi
+  g.add(box(p.w - 0.2, 0.18, 1.6, toon("#0E151C"), p.w / 2, clear + 0.1, -0.25)); // sasis
+  const cab = box(1.8, 2.3, 2.3, body, p.w - 0.9, clear + 1.15, -0.25);
+  cab.add(box(0.05, 0.7, 1.9, new THREE.MeshBasicMaterial({ color: "#2A4055" }), 0.88, 0.45, 0));
+  g.add(cab);
+  const wheel = new THREE.CylinderGeometry(0.42, 0.42, 0.35, 14).rotateX(Math.PI / 2);
+  const wm = toon("#07090C");
+  for (const x of [0.9, 2.0, cargoW - 0.6, p.w - 0.9]) for (const z of [-1.35, 0.85]) {
+    const w = new THREE.Mesh(wheel, wm);
+    w.position.set(x, 0.42, z);
+    g.add(w);
+  }
+  // lampu belakang merah + halo di kabut + bias merah di tanah (tanpa PointLight)
+  const red = new THREE.MeshBasicMaterial({ color: ctx.palette.hazardAccentHex });
+  for (const z of [-1.2, 0.7]) {
+    g.add(box(0.05, 0.18, 0.28, red, -0.02, clear + 0.45, z));
+    const h = halo(LIGHT_COLORS.tailRed, 1.1, 1.1, 0.95);
+    h.position.set(-0.12, clear + 0.45, z);
+    g.add(h);
+  }
+  const fogHalo = halo(LIGHT_COLORS.tailRed, 5.2, 3.2, 0.38);
+  fogHalo.position.set(-0.7, clear + 0.55, -0.25);
+  g.add(fogHalo);
+  const wash = floorWash(LIGHT_COLORS.tailRed, 3.4, 3.6, 0.4);
+  wash.position.set(-1.7, 0.03, -0.25);
+  g.add(wash);
+  return g;
+}
+
+export function buildTower(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const steel = toon("#18232E", 0.35);
+  const z0 = -2.2, z1 = -3.6;
+  for (const x of [0.1, p.w - 0.1]) for (const z of [z0, z1]) g.add(cyl(0.07, p.h, steel, x, p.h / 2, z, 6));
+  for (let y = 1; y < p.h - 0.5; y += 1.6) {
+    for (const z of [z0, z1]) {
+      const br = box(Math.hypot(p.w, 1.6), 0.06, 0.06, steel, p.w / 2, y + 0.8, z);
+      br.rotation.z = (y / 1.6) % 2 < 1 ? 0.67 : -0.67;
+      g.add(br, box(p.w, 0.06, 0.06, steel, p.w / 2, y, z));
+    }
+  }
+  g.add(box(p.w + 0.6, 1.2, 1.9, toon("#1F2C38", 0.4), p.w / 2, p.h + 0.5, (z0 + z1) / 2));
+  g.add(box(p.w + 1.0, 0.12, 2.3, steel, p.w / 2, p.h + 1.15, (z0 + z1) / 2));
+  return g;
+}
+```
+
+#### `src/levels/PropBuildersIndoor.ts`
+```ts
+// Pembuat mesh untuk gudang karantina, gerbang terowongan, platform, dan parit.
+import * as THREE from "three";
+import type { LevelHazard, LevelPlatform, LevelProp } from "./LevelSchema";
+import { PROP_COLORS as C, RENDER_TUNE } from "./levelConfig";
+import { POLISH_TUNE } from "./polishTune";
+import type { TerrainSampler } from "./Terrain";
+import { TERRAIN_TUNE } from "./terrainTune";
+import { groundTexture, radialTexture, toon } from "../scenes/ToonKit";
+import { box, cyl, wireCage } from "./PropBuilders";
+
+const FRONT_Z = 5; // tepi depan lantai; sisanya membentang ke belakang
+const midZ = FRONT_Z - RENDER_TUNE.groundDepthM / 2;
+
+export function buildPlatform(pl: LevelPlatform, groundHex: string): THREE.Object3D {
+  if (pl.kind === "ground") {
+    const playHex = POLISH_TUNE.ground.playHex || groundHex;
+    const frontHex = POLISH_TUNE.ground.frontHex;
+    const glossK = POLISH_TUNE.ground.glossK ?? RENDER_TUNE.groundWetGloss;
+    const t = groundTexture(playHex, frontHex, glossK);
+    t.repeat.set(pl.w / 4, 1);
+    const m = new THREE.Mesh(
+      new THREE.BoxGeometry(pl.w, pl.h, RENDER_TUNE.groundDepthM),
+      new THREE.MeshToonMaterial({ map: t, color: "#FFFFFF" }),
+    );
+    m.position.set(pl.w / 2, pl.h / 2, midZ);
+    return m;
+  }
+  if (pl.kind === "roof") {
+    const g = new THREE.Group();
+    const wall = toon(C.concrete, 0.35);
+    g.add(box(pl.w, pl.h, 3.6, wall, pl.w / 2, pl.h / 2, -0.6));
+    for (let x = 0.6; x < pl.w; x += 0.6) g.add(box(0.05, pl.h - 0.2, 0.02, toon("#132030"), x, pl.h / 2, 1.21));
+    g.add(box(pl.w + 0.2, 0.14, 3.8, toon("#2B3A48", 0.6), pl.w / 2, pl.h - 0.07, -0.6));
+    g.add(box(0.9, 0.5, 0.7, toon("#1E2B37"), pl.w * 0.55, pl.h + 0.25, -1.6));
+    return g;
+  }
+  const g = new THREE.Group();
+  const steel = toon("#1C2833", 0.5);
+  g.add(box(pl.w, pl.h, 1.1, steel, pl.w / 2, pl.h / 2, -0.6));
+  for (let x = 0; x <= pl.w; x += 2) g.add(cyl(0.03, 1.0, steel, x, pl.h + 0.5, -0.06, 5));
+  g.add(box(pl.w, 0.05, 0.05, steel, pl.w / 2, pl.h + 1.0, -0.06), box(pl.w, 0.04, 0.04, steel, pl.w / 2, pl.h + 0.5, -0.06));
+  for (let x = 1; x < pl.w; x += 5) g.add(box(0.08, 6.5 - pl.y, 0.08, steel, x, (6.5 - pl.y) / 2 + pl.h, -0.6));
+  return g;
+}
+
+export function buildWater(h: LevelHazard): THREE.Object3D {
+  const g = new THREE.Group();
+  const water = new THREE.Mesh(
+    new THREE.PlaneGeometry(h.w, RENDER_TUNE.groundDepthM),
+    new THREE.MeshPhongMaterial({ color: "#0B1824", specular: "#5E819D", shininess: 90, emissive: "#050C14" }),
+  );
+  water.rotation.x = -Math.PI / 2;
+  water.position.set(h.w / 2, -h.depth, midZ);
+  g.add(water);
+  return g;
+}
+
+/** Genangan air di tanah yang memantulkan cahaya sorot (mengikuti groundY bila enabled). */
+export function buildPuddles(
+  fromX: number,
+  toX: number,
+  avoid: [number, number][],
+  terrain?: TerrainSampler,
+): THREE.Object3D {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshPhongMaterial({ color: "#0A141D", specular: "#9FC4DD", shininess: 120, transparent: true, opacity: 0.9 });
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const useT = TERRAIN_TUNE.enabled && !!terrain;
+  for (let x = fromX; x < toX; x += 2.5 + rnd() * 4) {
+    const r = 0.5 + rnd() * 0.9;
+    const sx = 1.6 + rnd();
+    const sz = 0.5 + rnd() * 0.4;
+    const z = 0.3 + rnd() * 2.2;
+    if (avoid.some(([a, b]) => x > a - 1 && x < b + 1)) continue;
+    let py = 0;
+    if (useT) {
+      if (terrain!.slopeDegAt(x).deg >= TERRAIN_TUNE.puddleMaxSlopeDeg) continue;
+      const hw = r * sx;
+      py = Math.min(terrain!.groundY(x - hw), terrain!.groundY(x), terrain!.groundY(x + hw));
+    }
+    const m = new THREE.Mesh(new THREE.CircleGeometry(r, 16), mat);
+    m.rotation.x = -Math.PI / 2;
+    m.scale.set(sx, sz, 1);
+    m.position.set(x, py + 0.008, z);
+    g.add(m);
+  }
+  return g;
+}
+
+export function buildWarehouse(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const wall = toon("#132232", 0.2);
+  const dark = toon("#0C1722");
+  g.add(box(p.w, p.h, 0.3, wall, p.w / 2, p.h / 2, -3.6));
+  for (let x = 0; x <= p.w; x += 4) g.add(box(0.35, p.h, 0.4, dark, x, p.h / 2, -3.3));
+  g.add(box(p.w + 0.4, 0.35, 5.2, toon("#0F1B27", 0.3), p.w / 2, p.h + 0.17, -1.0));
+  g.add(box(0.35, p.h - 4.6, 4.8, wall, 0, 4.6 + (p.h - 4.6) / 2, -1.2));
+  g.add(box(0.35, p.h, 2.4, wall, p.w, p.h / 2, -2.4), box(0.35, p.h - 2.7, 2.4, wall, p.w, 2.7 + (p.h - 2.7) / 2, 0));
+  const eyeMat = new THREE.MeshBasicMaterial({ color: "#B9F0FF" });
+  for (let i = 0; i < 7; i++) for (let r = 0; r < 2; r++) {
+    const cx = 2 + i * 2.6, cy = 0.45 + r * 0.95;
+    const c = wireCage(0.9, 0.8, 0.8, "#4F6475");
+    c.position.set(cx, cy, -2.6);
+    g.add(c);
+    if ((i + r) % 3 !== 1) for (const dx of [-0.06, 0.06]) g.add(box(0.035, 0.035, 0.02, eyeMat, cx + dx + (i % 2) * 0.15, cy - 0.12, -2.2));
+  }
+  const neon = new THREE.MeshBasicMaterial({ color: C.fluorescent });
+  for (const x of [5, 13, 20]) {
+    g.add(box(1.4, 0.06, 0.18, neon, x, p.h - 0.5, -1.4));
+    const l = new THREE.PointLight("#7FD6F5", 6, 9, 1.8);
+    l.position.set(x, p.h - 1, -1.0);
+    g.add(l);
+  }
+  return g;
+}
+
+/** Kandang karantina berisi anjing; pintu berengsel di userData.door. */
+export function buildQuarantineCage(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const cage = wireCage(p.w, p.h, 1.0, "#89A3B6");
+  cage.position.set(p.w / 2, p.h / 2, -0.4);
+  g.add(cage, box(p.w + 0.1, 0.06, 1.1, toon(C.metal), p.w / 2, 0.03, -0.4));
+  const hinge = new THREE.Group();
+  hinge.position.set(0, 0, 0.1);
+  const door = wireCage(p.w * 0.95, p.h * 0.95, 0.02, "#A9C3D6");
+  door.position.set(p.w * 0.475, p.h * 0.475, 0);
+  hinge.add(door);
+  g.add(hinge);
+  g.userData.door = hinge;
+  const lamp = new THREE.PointLight("#BDEBFF", 3, 4, 2);
+  lamp.position.set(p.w / 2, p.h + 1.2, 0.4);
+  g.add(lamp);
+  return g;
+}
+
+export function buildDrain(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 2.8, 18, 1, true), toon(C.concrete, 0.5));
+  pipe.material.side = THREE.DoubleSide;
+  pipe.rotation.x = Math.PI / 2;
+  pipe.position.set(p.w / 2, 0.55, -0.5);
+  g.add(pipe);
+  const lip = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.08, 6, 18), toon("#24323F", 0.6));
+  lip.position.set(p.w / 2, 0.55, 0.9);
+  g.add(lip, box(p.w + 0.6, 0.45, 0.8, toon("#1A2530", 0.3), p.w / 2, 0.22, 1.0));
+  return g;
+}
+
+/** Gerbang baja hidrolik bersimbol akustik; userData.slab digeser naik/turun. */
+export function buildGate(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const slab = new THREE.Group();
+  slab.add(box(p.w, p.h, 2.6, toon("#22303C", 0.6), p.w / 2, p.h / 2, -0.4));
+  for (let y = 0.4; y < p.h; y += 0.5) slab.add(box(p.w + 0.02, 0.04, 2.62, toon("#151F28"), p.w / 2, y, -0.4));
+  const sym = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.22, 20), new THREE.MeshBasicMaterial({ color: "#6FE3FF", side: THREE.DoubleSide }));
+  sym.rotation.y = -Math.PI / 2;
+  sym.position.set(-0.02, 1.25, 0.6);
+  const sym2 = sym.clone();
+  sym2.scale.setScalar(0.45);
+  slab.add(sym, sym2);
+  g.add(slab);
+  g.userData.slab = slab;
+  g.userData.symbol = sym;
+  return g;
+}
+
+export function buildBunker(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const conc = toon("#1A2938", 0.4);
+  const gx = 0.6;
+  g.add(box(1.4, p.h + 1.6, 1.0, conc, gx, (p.h + 1.6) / 2, -2.4));
+  g.add(box(1.4, 1.4, 4.6, conc, gx, p.h + 0.7, -0.6));
+  const arch = new THREE.Mesh(new THREE.TorusGeometry(3.4, 0.45, 8, 24, Math.PI), conc);
+  arch.rotation.y = Math.PI / 2;
+  arch.position.set(gx - 0.2, 0.6, -1.4);
+  g.add(arch);
+  g.add(box(p.w, 0.4, 4.6, toon("#121E2A"), p.w / 2 + 0.5, p.h + 0.2, -1.0));
+  g.add(box(p.w, p.h, 0.3, toon("#16242F", 0.2), p.w / 2 + 0.5, p.h / 2, -2.9));
+  for (let x = 2; x < p.w; x += 2.4) g.add(box(0.2, p.h, 0.3, toon("#0F1922"), x, p.h / 2, -2.7));
+  const neon = new THREE.MeshBasicMaterial({ color: C.fluorescent });
+  for (const x of [3, 8, 13]) {
+    g.add(box(1.6, 0.07, 0.2, neon, x, p.h - 0.08, -1.2));
+    const l = new THREE.PointLight("#7FE6FF", 9, 8, 1.6);
+    l.position.set(x, p.h - 0.6, -0.6);
+    g.add(l);
+  }
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: radialTexture("rgba(127,230,255,0.5)"), blending: THREE.AdditiveBlending, depthWrite: false }));
+  glow.scale.set(6, 3, 1);
+  glow.position.set(4, p.h - 0.4, -0.5);
+  g.add(glow);
+  const hill = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), toon("#0B141C"));
+  hill.scale.set(p.w * 0.7, 3.2, 4);
+  hill.position.set(p.w / 2 + 1, p.h + 0.3, -4.5);
+  g.add(hill);
+  return g;
+}
+
+/** Tiang lampu alarm (untuk sorot tanpa menara). */
+export function buildLampPole(pivotLocalX: number, pivotY: number): THREE.Object3D {
+  const g = new THREE.Group();
+  const steel = toon("#18232E", 0.4);
+  g.add(cyl(0.1, pivotY, steel, pivotLocalX, pivotY / 2, -2.6, 8));
+  g.add(box(0.5, 0.35, 0.5, steel, pivotLocalX, pivotY, -2.6));
+  return g;
+}
+```
+
+#### `src/levels/LevelLoader.ts`
+```ts
+// Mesin pembuat geometri level dari JSON → Three.js Group + pegangan objek dinamis.
+import * as THREE from "three";
+import type { LevelData, LevelProp } from "./LevelSchema";
+import { assertLevelData } from "./LevelSchema";
+import { buildGroundContour } from "./GroundContour";
+import { RENDER_TUNE } from "./levelConfig";
+import { buildMudWalls } from "./MudWalls";
+import { POLISH_TUNE } from "./polishTune";
+import {
+  type BuildCtx, buildBarrels, buildCages, buildCrateStack, buildFenceGap, buildFootprints,
+  buildPosterPost, buildPushCrate, buildSackPile, buildTower, buildTruck,
+} from "./PropBuilders";
+import {
+  buildBunker, buildDrain, buildGate, buildLampPole, buildPlatform, buildPuddles,
+  buildQuarantineCage, buildWarehouse, buildWater,
+} from "./PropBuildersIndoor";
+import { createTerrainSampler, type TerrainSampler } from "./Terrain";
+import { buildTerrainStrip } from "./TerrainMesh";
+import { TERRAIN_TUNE } from "./terrainTune";
+import { buildGroundTexture } from "../scenes/GroundSurface";
+import { decoratePlatform, decorateProp } from "../scenes/PropDecor";
+import { setShadows, tagPlatform, tagProp } from "../scenes/ShadowKit";
+
+export type LoadedLevel = {
+  data: LevelData;
+  root: THREE.Group;
+  crates: Map<string, THREE.Object3D>;
+  gate: THREE.Object3D | null;
+  cageDoor: THREE.Object3D | null;
+  /** Posisi kepala lampu sorot (dunia) per id searchlight. */
+  lampHeads: Map<string, THREE.Vector3>;
+  /** Jumlah vertex baru yang ditambahkan oleh strip medan 6B (0 saat enabled=false). */
+  terrainVertexCount: number;
+};
+
+const TOWER_LAMP_Z = -2.9;
+
+export function loadLevel(raw: unknown): LoadedLevel {
+  const data = assertLevelData(raw as LevelData);
+  const root = new THREE.Group();
+  root.name = `level:${data.id}`;
+  const ctx: BuildCtx = { palette: data.look.palette };
+  const terrain = createTerrainSampler(data);
+  const out: LoadedLevel = {
+    data, root, crates: new Map(), gate: null, cageDoor: null, lampHeads: new Map(), terrainVertexCount: 0,
+  };
+
+  const baseGroundTex = buildGroundTexture();
+  let groundIdx = 0;
+  const s1 = data.segments.find((s) => s.id === (data.terrain?.segmentId ?? "s1"));
+  const useTerrainMesh = TERRAIN_TUNE.enabled && !!data.terrain && !!s1;
+
+  for (const pl of data.platforms) {
+    if (pl.kind === "ground" && useTerrainMesh && s1 && pl.x < s1.x1 && pl.x + pl.w > s1.x0) {
+      // Potong g1 menjadi bagian datar di kiri (<s1.x0), strip beralur di s1 (s1.x0..s1.x1), dan bagian datar di kanan (>s1.x1)
+      const slices: { x0: number; x1: number; curved: boolean }[] = [];
+      if (pl.x < s1.x0) slices.push({ x0: pl.x, x1: s1.x0, curved: false });
+      slices.push({ x0: Math.max(pl.x, s1.x0), x1: Math.min(pl.x + pl.w, s1.x1), curved: true });
+      if (pl.x + pl.w > s1.x1) slices.push({ x0: s1.x1, x1: pl.x + pl.w, curved: false });
+
+      for (const sl of slices) {
+        const w = sl.x1 - sl.x0;
+        if (w <= 1e-4) continue;
+        const tex = groundIdx++ === 0 ? baseGroundTex : baseGroundTex.clone();
+        tex.needsUpdate = true;
+        const tileM = POLISH_TUNE.groundTexture.tileSizeM;
+        tex.repeat.set(w / tileM, RENDER_TUNE.groundDepthM / tileM);
+        const groundMat = new THREE.MeshToonMaterial({ color: 0xffffff, map: tex });
+        if (sl.curved) {
+          const built = buildTerrainStrip(sl.x0, sl.x1, pl.h, terrain, groundMat);
+          out.terrainVertexCount += built.vertexCount;
+          tagPlatform(built.mesh, pl.kind);
+          root.add(built.mesh);
+        } else {
+          const sub: LevelPlatform = { ...pl, id: `${pl.id}_${sl.x0}`, x: sl.x0, w };
+          const o = buildPlatform(sub, data.look.palette.playGroundHex);
+          o.traverse((child) => {
+            if (child instanceof THREE.Mesh) {
+              const prev = child.material as THREE.MeshToonMaterial;
+              prev.map?.dispose();
+              prev.dispose();
+              child.material = groundMat;
+            }
+          });
+          tagPlatform(o, pl.kind);
+          o.position.x += sub.x;
+          o.position.y += sub.y;
+          root.add(o);
+        }
+      }
+      continue;
+    }
+
+    const o = buildPlatform(pl, data.look.palette.playGroundHex);
+    if (pl.kind === "ground") {
+      const tex = groundIdx++ === 0 ? baseGroundTex : baseGroundTex.clone();
+      tex.needsUpdate = true;
+      const tileM = POLISH_TUNE.groundTexture.tileSizeM;
+      tex.repeat.set(pl.w / tileM, RENDER_TUNE.groundDepthM / tileM);
+      const groundMat = new THREE.MeshToonMaterial({ color: 0xffffff, map: tex });
+      o.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          const prev = child.material as THREE.MeshToonMaterial;
+          prev.map?.dispose();
+          prev.dispose();
+          child.material = groundMat;
+        }
+      });
+    }
+    tagPlatform(o, pl.kind); // tanah menerima; atap/catwalk melempar dan menerima
+    decoratePlatform(o, pl); // AO di kaki dinding atap
+    const gyPl = TERRAIN_TUNE.enabled && pl.kind !== "ground" ? terrain.groundY(pl.x + pl.w / 2) : 0;
+    o.position.x += pl.x; // builder memakai koordinat lokal dari sudut kiri-bawah
+    o.position.y += pl.y + gyPl;
+    root.add(o);
+  }
+  for (const h of data.hazards) {
+    const o = buildWater(h);
+    o.position.x = h.x;
+    root.add(o);
+  }
+  root.add(buildMudWalls(data));
+  const holes: [number, number][] = data.hazards.map((h) => [h.x, h.x + h.w]);
+  for (const pl of data.platforms) {
+    if (pl.kind !== "ground") continue;
+    const contour = buildGroundContour(pl, holes.concat(solidRanges(data)), terrain);
+    setShadows(contour, false, true);
+    root.add(contour);
+  }
+  root.add(buildPuddles(data.bounds.minX + 2, data.bounds.maxX - 4, holes.concat(solidRanges(data)), terrain));
+
+  const fence = data.props.find((p) => p.kind === "fence_gap");
+  for (const p of data.props) {
+    const o = buildProp(p, ctx, holes.concat(fence ? [[fence.x - 0.6, fence.x + 0.9]] : []), terrain);
+    if (!o) continue;
+    tagProp(o, p.kind); // sebelum dekor, supaya blob/AO (material basic) tidak ikut ditandai
+    decorateProp(o, p);
+    const gyProp = TERRAIN_TUNE.enabled && p.y === 0 ? terrain.groundY(p.x + p.w / 2) : 0;
+    o.position.set(p.x, p.y + gyProp, 0);
+    root.add(o);
+    if (p.pushable) out.crates.set(p.id, o);
+    if (p.kind === "gate") out.gate = o;
+    if (p.kind === "quarantine_cage") out.cageDoor = o.userData.door ?? null;
+    if (p.kind === "tower") {
+      for (const l of data.searchlights) {
+        if (l.pivot.x >= p.x - 1 && l.pivot.x <= p.x + p.w + 1) out.lampHeads.set(l.id, new THREE.Vector3(l.pivot.x, l.pivot.y, TOWER_LAMP_Z));
+      }
+    }
+  }
+  // sorot tanpa menara → tiang lampu
+  for (const l of data.searchlights) {
+    if (out.lampHeads.has(l.id)) continue;
+    const pole = buildLampPole(0, l.pivot.y);
+    setShadows(pole, true, false);
+    pole.position.x = l.pivot.x;
+    root.add(pole);
+    out.lampHeads.set(l.id, new THREE.Vector3(l.pivot.x, l.pivot.y, -2.6));
+  }
+  return out;
+}
+
+function buildProp(p: LevelProp, ctx: BuildCtx, skip: [number, number][], terrain: TerrainSampler): THREE.Object3D | null {
+  switch (p.kind) {
+    case "poster_post": return buildPosterPost(p);
+    case "fence_gap": return buildFenceGap(p);
+    case "footprints": return buildFootprints(p, skip, terrain);
+    case "cages": return buildCages(p);
+    case "barrel": return buildBarrels(p);
+    case "sack_pile": return buildSackPile(p);
+    case "crate": return p.pushable ? buildPushCrate(p) : buildCrateStack(p);
+    case "truck": return buildTruck(p, ctx);
+    case "tower": return buildTower(p);
+    case "warehouse": return buildWarehouse(p);
+    case "quarantine_cage": return buildQuarantineCage(p);
+    case "drain": return buildDrain(p);
+    case "gate": return buildGate(p);
+    case "bunker": return buildBunker(p);
+    default: return null;
+  }
+}
+
+/** Rentang x yang tertutup bangunan (hindari genangan di dalam/di bawahnya). */
+function solidRanges(d: LevelData): [number, number][] {
+  return d.props
+    .filter((p) => ["truck", "warehouse", "bunker", "quarantine_cage"].includes(p.kind))
+    .map((p) => [p.x, p.x + p.w] as [number, number])
+    .concat(d.platforms.filter((p) => p.kind === "roof").map((p) => [p.x, p.x + p.w] as [number, number]));
+}
+```
+
+#### `src/scenes/ReflectionSources.ts`
+```ts
+// Sumber cahaya statis untuk pantulan genangan, diturunkan dari data level (tanpa geometri tambahan di JSON).
+import { REFLECT_TUNE as T } from "../levels/fxTune";
+import type { LevelData } from "../levels/LevelSchema";
+import { LIGHT_COLORS } from "../levels/lightTune";
+import { createTerrainSampler } from "../levels/Terrain";
+import { TERRAIN_TUNE } from "../levels/terrainTune";
+
+export type Streak = { x: number; y: number; z0: number; len: number; w: number; color: string; k: number };
+export type PuddleSpot = { x: number; y: number; z: number; w: number; d: number };
+
+const lenFrom = (z0: number): number => Math.max(0.6, Math.min(T.streakLen, T.frontZ - z0));
+
+export function collectReflections(d: LevelData): {
+  streaks: Streak[];
+  puddles: PuddleSpot[];
+  droppedPuddles: string[];
+} {
+  const streaks: Streak[] = [];
+  const puddles: PuddleSpot[] = [];
+  const droppedPuddles: string[] = [];
+  const terrain = createTerrainSampler(d);
+  const useT = TERRAIN_TUNE.enabled;
+
+  const tryPuddle = (label: string, x: number, baseY: number, z: number, w: number, depth: number): void => {
+    if (!useT) {
+      puddles.push({ x, y: baseY, z, w, d: depth });
+      return;
+    }
+    const { deg } = terrain.slopeDegAt(x);
+    if (deg >= TERRAIN_TUNE.puddleMaxSlopeDeg) {
+      droppedPuddles.push(`${label}@x=${x.toFixed(2)}(slope=${deg.toFixed(1)}°)`);
+      return;
+    }
+    const hw = w * 0.5;
+    const minGy = Math.min(terrain.groundY(x - hw), terrain.groundY(x), terrain.groundY(x + hw));
+    puddles.push({ x, y: baseY + minGy, z, w, d: depth });
+  };
+
+  const add = (label: string, x: number, y: number, z0: number, color: string, k: number, w = T.streakWidth, puddle = true): void => {
+    const len = lenFrom(z0);
+    const gy = useT ? terrain.groundY(x) : 0;
+    streaks.push({ x, y: y + gy, z0, len, w, color, k });
+    if (puddle) tryPuddle(label, x, y, z0 + len * 0.38, T.puddleSize[0], T.puddleSize[1]);
+  };
+  for (const p of d.props) {
+    if (p.kind === "truck") {
+      // dua lampu belakang merah; genangan satu di belakang truk
+      for (const z of [-1.2, 0.7]) add(p.id, p.x - 0.12, p.y, z, LIGHT_COLORS.tailRed, T.tailK, T.streakWidth * 0.85, false);
+      tryPuddle(p.id, p.x - 1.0, p.y, 1.0, 2.6, 1.6);
+    } else if (p.kind === "warehouse") {
+      for (const dx of [5, 13, 20]) if (dx < p.w - 0.5) add(`${p.id}_${dx}`, p.x + dx, p.y, -1.4, LIGHT_COLORS.warehouseNeon, T.neonK);
+    } else if (p.kind === "bunker") {
+      for (const dx of [3, 8, 13]) if (dx < p.w - 0.5) add(`${p.id}_${dx}`, p.x + dx, p.y, -1.2, LIGHT_COLORS.bunkerNeon, T.neonK);
+    } else if (p.kind === "quarantine_cage") {
+      add(p.id, p.x + p.w / 2, p.y, 0.4, LIGHT_COLORS.cageLamp, T.lampK, T.streakWidth * 0.7);
+    }
+  }
+  return { streaks, puddles, droppedPuddles };
+}
+```
+
+#### `src/scenes/PuddleFX.ts`
+```ts
+// Tanah basah: goresan pantulan vertikal (quad aditif yang bergoyang halus), wadah genangan, dan riak sesekali.
+// Tiga draw call: genangan, goresan, riak (semua InstancedMesh).
+import * as THREE from "three";
+import { REFLECT_TUNE as T } from "../levels/fxTune";
+import type { LevelData, LevelSearchlight } from "../levels/LevelSchema";
+import { LIGHT_COLORS } from "../levels/lightTune";
+import { POLISH_TUNE } from "../levels/polishTune";
+import { createTerrainSampler, type TerrainSampler } from "../levels/Terrain";
+import { TERRAIN_TUNE } from "../levels/terrainTune";
+import { searchlightSpotX } from "./Detection";
+import { lowTier } from "./FxKit";
+import { collectReflections, type PuddleSpot } from "./ReflectionSources";
+
+const PP = POLISH_TUNE.puddle;
+
+const INST_VS = (varyings: string, body: string) => `
+  attribute vec3 aColor; attribute float aPhase; attribute float aK;
+  varying vec2 vUv; varying vec3 vCol; varying float vK; varying float vPh;
+  ${varyings}
+  void main(){
+    vUv = uv; vCol = aColor; vK = aK; vPh = aPhase; ${body}
+    mat4 m = modelMatrix;
+    #ifdef USE_INSTANCING
+      m = m * instanceMatrix;
+    #endif
+    gl_Position = projectionMatrix * viewMatrix * m * vec4(position, 1.0);
+  }`;
+
+const PUDDLE_VS = `
+  attribute float aSeed;
+  varying vec2 vUv; varying float vSeed;
+  void main(){
+    vUv = uv; vSeed = aSeed;
+    mat4 m = modelMatrix;
+    #ifdef USE_INSTANCING
+      m = m * instanceMatrix;
+    #endif
+    gl_Position = projectionMatrix * viewMatrix * m * vec4(position, 1.0);
+  }`;
+
+// Tepi tak beraturan (radius bergantung sudut), tengah gelap, tepi terang, siluet batang bergoyang oleh riak.
+// Warna dibatasi sampai uLight (warna sumber) agar pantulan tidak lebih terang dari sumbernya.
+const PUDDLE_FS = `
+  uniform float uTime; uniform float uOpacity; uniform float uTrunk; uniform vec3 uDark; uniform vec3 uLight;
+  varying vec2 vUv; varying float vSeed;
+  float h1(float n){ return fract(sin(n*127.1)*43758.5453); }
+  float vn(float x){ float i = floor(x); float f = fract(x); f = f*f*(3.0-2.0*f); return mix(h1(i), h1(i+1.0), f); }
+  void main(){
+    vec2 p = (vUv - 0.5) * 2.0;
+    float ang = atan(p.y, p.x);
+    float r = length(p);
+    float edge = 0.64 + 0.13*sin(ang*3.0 + vSeed*40.0) + 0.08*sin(ang*5.0 + vSeed*91.0) + 0.04*sin(ang*9.0 + vSeed*17.0);
+    float mask = 1.0 - smoothstep(edge - 0.26, edge, r);
+    if (mask < 0.003) discard;
+    float t = smoothstep(0.0, edge, r);
+    float far = vUv.y;
+    float rip = sin(p.y*13.0 - uTime*1.1 + vSeed*6.0)*0.035 + sin(p.y*27.0 + uTime*0.8 + vSeed*3.0)*0.015;
+    float tr = smoothstep(0.58, 0.7, vn((p.x + rip)*2.4 + vSeed*13.0)) * (1.0 - far*0.5);
+    vec3 col = mix(uDark, uLight, clamp(t*t*0.7 + far*0.3, 0.0, 1.0));
+    col *= 1.0 - uTrunk*tr;
+    float glint = pow(max(0.0, sin(p.y*22.0 - uTime*0.9 + vSeed*8.0)), 24.0) * 0.1 * t;
+    col = min(col + uLight*glint, uLight);
+    gl_FragColor = vec4(col, mask * uOpacity * (0.7 + 0.3*t));
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }`;
+
+const STREAK_FS = `
+  uniform float uTime;
+  varying vec2 vUv; varying vec3 vCol; varying float vK; varying float vPh;
+  void main(){
+    float v = vUv.y;              // 1 di sumber (jauh), 0 ke arah kamera
+    float away = 1.0 - v;
+    float x = vUv.x - 0.5;
+    float wob = sin(uTime*1.6 + vPh + away*7.0)*0.05 + sin(uTime*2.7 + vPh*1.7 + away*15.0)*0.022;
+    x += wob * (0.25 + away);
+    float core = exp(-x*x*150.0);
+    float halo = exp(-x*x*28.0)*0.38;
+    float bands = 0.72 + 0.28*sin(away*34.0 - uTime*1.3 + vPh*2.0);
+    float fadeIn = 1.0 - smoothstep(0.93, 1.0, v);
+    float tail = smoothstep(0.0, 0.55, v);
+    float a = (core + halo) * bands * fadeIn * tail * vK;
+    gl_FragColor = vec4(vCol, clamp(a, 0.0, 1.0));
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }`;
+
+const RIPPLE_FS = `
+  uniform vec3 uColor; uniform float uK;
+  varying vec2 vUv; varying vec3 vCol; varying float vK; varying float vPh;
+  void main(){
+    float r = length(vUv - 0.5) * 2.0;
+    float t = vK;                 // kemajuan 0..1
+    float ring = 1.0 - smoothstep(0.0, 0.10, abs(r - t));
+    float ring2 = (1.0 - smoothstep(0.0, 0.07, abs(r - t*0.62))) * 0.5;
+    float a = (ring + ring2) * (1.0-t)*(1.0-t) * uK * (1.0 - step(1.0, r)) * (1.0 - step(1.0, t));
+    gl_FragColor = vec4(uColor, a);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }`;
+
+const flat = (): THREE.BufferGeometry => new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2); // uv.y=1 menuju -z
+const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S = new THREE.Vector3();
+
+function place(m: THREE.InstancedMesh, i: number, x: number, y: number, z: number, sx: number, sz: number): void {
+  M.compose(V.set(x, y, z), Q.identity(), S.set(sx, 1, sz));
+  m.setMatrixAt(i, M);
+}
+
+type Dyn = { l: LevelSearchlight; i: number; on: number };
+type Ripple = { age: number; life: number; on: boolean };
+
+export class PuddleFX {
+  private group = new THREE.Group();
+  private streakMesh: THREE.InstancedMesh | null = null;
+  private puddleMesh: THREE.InstancedMesh | null = null;
+  private puddleMat: THREE.ShaderMaterial | null = null;
+  private rippleMesh: THREE.InstancedMesh;
+  private kAttr: THREE.InstancedBufferAttribute | null = null;
+  private rK: THREE.InstancedBufferAttribute;
+  private dyn: Dyn[] = [];
+  private puddles: PuddleSpot[];
+  private ripples: Ripple[] = [];
+  private timer = 0.5;
+  private mats: THREE.Material[] = [];
+  private terrain: TerrainSampler;
+
+  constructor(private scene: THREE.Scene, level: LevelData) {
+    this.terrain = createTerrainSampler(level);
+    const { streaks, puddles } = collectReflections(level);
+    this.puddles = puddles;
+
+    if (puddles.length) {
+      const pgeo = flat();
+      const seed = new Float32Array(puddles.length);
+      puddles.forEach((p, i) => { seed[i] = (i * 0.618034 + p.x * 0.137) % 1; });
+      pgeo.setAttribute("aSeed", new THREE.InstancedBufferAttribute(seed, 1));
+      const mat = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 }, uOpacity: { value: T.puddleOpacity }, uTrunk: { value: PP.trunkK },
+          uDark: { value: new THREE.Color(PP.dark) }, uLight: { value: new THREE.Color(PP.light) },
+        },
+        vertexShader: PUDDLE_VS, fragmentShader: PUDDLE_FS,
+        transparent: true, depthWrite: false, fog: false,
+        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+      });
+      const pm = new THREE.InstancedMesh(pgeo, mat, puddles.length);
+      puddles.forEach((p, i) => place(pm, i, p.x, p.y + 0.012, p.z, p.w, p.d));
+      pm.computeBoundingSphere();
+      pm.renderOrder = 1;
+      this.puddleMesh = pm;
+      this.puddleMat = mat;
+      this.mats.push(mat);
+      this.group.add(pm);
+    }
+
+    const lights = level.searchlights;
+    const n = streaks.length + lights.length;
+    if (n > 0) {
+      const geo = flat();
+      const col = new Float32Array(n * 3), ph = new Float32Array(n), kk = new Float32Array(n);
+      const c = new THREE.Color();
+      const streakMat = new THREE.ShaderMaterial({
+        uniforms: { uTime: { value: 0 } }, vertexShader: INST_VS("", ""), fragmentShader: STREAK_FS,
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+      });
+      const sm = new THREE.InstancedMesh(geo, streakMat, n);
+      streaks.forEach((s, i) => {
+        place(sm, i, s.x, s.y + 0.025, s.z0 + s.len / 2, s.w, s.len);
+        c.set(s.color);
+        col.set([c.r, c.g, c.b], i * 3);
+        ph[i] = i * 1.37;
+        kk[i] = s.k;
+      });
+      lights.forEach((l, j) => {
+        const i = streaks.length + j;
+        c.set(LIGHT_COLORS.beamCyan);
+        col.set([c.r, c.g, c.b], i * 3);
+        ph[i] = i * 2.11;
+        kk[i] = 0;
+        place(sm, i, l.pivot.x, l.aim.groundY + 0.025, 0.2 + T.searchLen / 2, T.searchWidth, T.searchLen);
+        this.dyn.push({ l, i, on: l.enabled ? 1 : 0 });
+      });
+      this.kAttr = new THREE.InstancedBufferAttribute(kk, 1).setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute("aColor", new THREE.InstancedBufferAttribute(col, 3));
+      geo.setAttribute("aPhase", new THREE.InstancedBufferAttribute(ph, 1));
+      geo.setAttribute("aK", this.kAttr);
+      sm.frustumCulled = false; // posisi sorot berubah tiap frame
+      sm.renderOrder = 2;
+      this.streakMesh = sm;
+      this.mats.push(streakMat);
+      this.group.add(sm);
+    }
+
+    // riak: kolam tetap; slot kosong berskala 0
+    const rn = lowTier() ? T.rippleMaxLow : T.rippleMax;
+    const rgeo = flat();
+    this.rK = new THREE.InstancedBufferAttribute(new Float32Array(rn).fill(2), 1).setUsage(THREE.DynamicDrawUsage);
+    rgeo.setAttribute("aColor", new THREE.InstancedBufferAttribute(new Float32Array(rn * 3), 3));
+    rgeo.setAttribute("aPhase", new THREE.InstancedBufferAttribute(new Float32Array(rn), 1));
+    rgeo.setAttribute("aK", this.rK);
+    const rippleMat = new THREE.ShaderMaterial({
+      uniforms: { uColor: { value: new THREE.Color(T.rippleColor) }, uK: { value: T.rippleK } },
+      vertexShader: INST_VS("", ""), fragmentShader: RIPPLE_FS,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+    });
+    this.rippleMesh = new THREE.InstancedMesh(rgeo, rippleMat, rn);
+    this.rippleMesh.frustumCulled = false;
+    this.rippleMesh.renderOrder = 3;
+    M.makeScale(0, 0, 0);
+    for (let i = 0; i < rn; i++) {
+      this.rippleMesh.setMatrixAt(i, M);
+      this.ripples.push({ age: 0, life: 1, on: false });
+    }
+    this.mats.push(rippleMat);
+    this.group.add(this.rippleMesh);
+    this.group.name = "puddleFX";
+    scene.add(this.group);
+  }
+
+  update(dt: number, time: number, camX: number, lightOn: Record<string, boolean>): void {
+    if (this.puddleMat) this.puddleMat.uniforms.uTime!.value = time;
+    if (this.streakMesh && this.kAttr) {
+      (this.streakMesh.material as THREE.ShaderMaterial).uniforms.uTime!.value = time;
+      if (this.dyn.length) {
+        const k = 1 - Math.exp(-dt * 6);
+        for (const d of this.dyn) {
+          d.on += ((lightOn[d.l.id] ? 1 : 0) - d.on) * k;
+          const x = searchlightSpotX(d.l, time);
+          const gy = TERRAIN_TUNE.enabled ? this.terrain.groundY(x) : 0;
+          place(this.streakMesh, d.i, x, d.l.aim.groundY + gy + 0.025, 0.2 + T.searchLen / 2, T.searchWidth, T.searchLen);
+          this.kAttr.setX(d.i, T.searchK * d.on);
+        }
+        this.streakMesh.instanceMatrix.needsUpdate = true;
+        this.kAttr.needsUpdate = true;
+      }
+    }
+    this.updateRipples(dt, camX);
+  }
+
+  private updateRipples(dt: number, camX: number): void {
+    if (!this.puddles.length) return;
+    this.timer -= dt;
+    if (this.timer <= 0) {
+      this.timer = T.rippleEverySec[0] + Math.random() * (T.rippleEverySec[1] - T.rippleEverySec[0]);
+      for (let a = 0; a < 4; a++) {
+        const p = this.puddles[(Math.random() * this.puddles.length) | 0]!;
+        if (Math.abs(p.x - camX) > T.viewRangeM) continue;
+        const slot = this.ripples.findIndex((r) => !r.on);
+        if (slot < 0) break;
+        const ang = Math.random() * Math.PI * 2, rad = Math.sqrt(Math.random()) * 0.8;
+        const dia = T.rippleDiameter * (0.7 + Math.random() * 0.6);
+        place(this.rippleMesh, slot, p.x + Math.cos(ang) * rad * (p.w / 2), p.y + 0.03, p.z + Math.sin(ang) * rad * (p.d / 2), dia, dia);
+        const r = this.ripples[slot]!;
+        r.on = true; r.age = 0; r.life = T.rippleLifeSec * (0.8 + Math.random() * 0.4);
+        break;
+      }
+    }
+    let active = false;
+    this.ripples.forEach((r, i) => {
+      if (!r.on) return;
+      r.age += dt;
+      active = true;
+      if (r.age >= r.life) {
+        r.on = false;
+        M.makeScale(0, 0, 0);
+        this.rippleMesh.setMatrixAt(i, M);
+        this.rK.setX(i, 2);
+      } else this.rK.setX(i, r.age / r.life);
+    });
+    if (active || this.timer > T.rippleEverySec[1] - 0.05) {
+      this.rippleMesh.instanceMatrix.needsUpdate = true;
+      this.rK.needsUpdate = true;
+    }
+  }
+
+  dispose(): void {
+    this.scene.remove(this.group);
+    for (const o of [this.streakMesh, this.puddleMesh, this.rippleMesh]) o?.geometry.dispose();
+    for (const m of this.mats) m.dispose();
+  }
+}
+```
+
+#### `src/scenes/ContactShadows.ts`
+```ts
+// Contact shadow: blob gelap radial di bawah aktor dan prop (satu helper bersama, material dipakai ulang).
+// Dengan ?shadow=off semua blob disembunyikan.
+import * as THREE from "three";
+import { LIGHT_TUNE as T } from "../levels/lightTune";
+import type { TerrainSampler } from "../levels/Terrain";
+import { TERRAIN_TUNE } from "../levels/terrainTune";
+import { shadowTier } from "./ShadowKit";
+import { radialTexture } from "./ToonKit";
+
+const GY = 0.02;
+let geo: THREE.BufferGeometry | null = null;
+let tex: THREE.CanvasTexture | null = null;
+const mats = new Map<string, THREE.MeshBasicMaterial>();
+
+const texture = () => (tex ??= radialTexture("rgba(0,0,0,0.9)", "rgba(0,0,0,0)"));
+const geometry = () => (geo ??= new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2));
+
+function makeMat(opacity: number): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
+    map: texture(), transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
+}
+
+/** Lepas cache bersama (geometry, texture, material blob). Panggil SETELAH scene dilepas; cache dibuat ulang saat dipakai lagi. */
+export function resetContactShadows(): void {
+  geo?.dispose();
+  tex?.dispose();
+  for (const m of mats.values()) m.dispose();
+  geo = null;
+  tex = null;
+  mats.clear();
+}
+
+/** Opasitas dasar: lebih tipis di HIGH karena bayangan nyata sudah ada; 0 bila ?shadow=off. */
+export const blobBase = (): number => {
+  const t = shadowTier();
+  return t === "off" ? 0 : t === "high" ? T.blobOpacityHigh : T.blobOpacity;
+};
+
+/** Blob datar di bidang XZ (w = lebar x, d = kedalaman z). Posisikan oleh pemanggil. */
+export function blob(w: number, d: number, opacity = blobBase()): THREE.Mesh {
+  const key = opacity.toFixed(2);
+  let mat = mats.get(key);
+  if (!mat) mats.set(key, (mat = makeMat(opacity)));
+  const m = new THREE.Mesh(geometry(), mat);
+  m.scale.set(w, 1, d);
+  m.visible = shadowTier() !== "off" && opacity > 0;
+  m.userData.blob = true;
+  return m;
+}
+
+/** Blob aktor. Anya: mengecil dan memudar mengikuti tinggi lompat (tinggi relatif ke permukaan terakhir yang dipijak). */
+export class ActorBlobs {
+  private anyaMesh: THREE.Mesh;
+  private anyaMat: THREE.MeshBasicMaterial;
+  private dogMesh: THREE.Mesh;
+  private sentries: THREE.Mesh[] = [];
+  private surfaceY = 0;
+  private disposed = false;
+
+  constructor(private scene: THREE.Scene, nSentries: number, private terrain?: TerrainSampler) {
+    this.anyaMat = makeMat(blobBase());
+    this.anyaMesh = new THREE.Mesh(geometry(), this.anyaMat);
+    this.anyaMesh.visible = shadowTier() !== "off";
+    this.dogMesh = blob(T.dogBlob[0], T.dogBlob[1]);
+    scene.add(this.anyaMesh, this.dogMesh);
+    for (let i = 0; i < nSentries; i++) {
+      const b = blob(T.sentryBlob[0], T.sentryBlob[1]);
+      this.sentries.push(b);
+      scene.add(b);
+    }
+  }
+
+  anya(x: number, y: number, grounded: boolean, climbing: boolean, crawl: boolean): void {
+    const useT = TERRAIN_TUNE.enabled && !!this.terrain;
+    const tY = useT ? this.terrain!.groundY(x) : 0;
+    if ((grounded && !climbing) || y < this.surfaceY) this.surfaceY = y;
+    const refY = useT && !climbing && y <= Math.max(this.surfaceY, tY) + 1.5 ? Math.max(this.surfaceY, tY) : this.surfaceY;
+    const h = Math.max(0, y - refY);
+    const k = Math.min(1, h / T.jumpFadeM);
+    const w = T.anyaBlob[0] * (crawl ? 1.6 : 1) * (1 - k * T.jumpShrink);
+    this.anyaMesh.scale.set(w, 1, T.anyaBlob[1] * (1 - k * T.jumpShrink));
+    this.anyaMesh.position.set(x, refY + GY, 0.05);
+    this.anyaMesh.rotation.z = useT ? Math.atan(this.terrain!.slopeAt(x)) * TERRAIN_TUNE.blobTiltK : 0;
+    this.anyaMat.opacity = blobBase() * (1 - k);
+  }
+
+  dog(x: number, y: number): void {
+    this.dogMesh.position.set(x, y + GY, 0.3);
+  }
+
+  sentry(i: number, x: number, y: number): void {
+    this.sentries[i]?.position.set(x, y + GY, -0.35);
+  }
+
+  /** Lepas blob dari scene dan material milik Anya. Geometry dan texture bersama dilepas oleh resetContactShadows(). Idempoten. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.scene.remove(this.anyaMesh, this.dogMesh, ...this.sentries);
+    this.anyaMat.dispose();
+  }
+}
+```
+
+#### `src/scenes/CameraFeel.ts`
+```ts
+// Kamera sinematik: easing lookAhead halus (smooth damp) dan "napas" kamera sangat kecil (maks 0,05 m).
+// Pengikutan posisi tetap eksponensial seperti sebelumnya (CAMERA_TUNE.followLerp).
+import { FEEL_TUNE as F } from "../levels/fxTune";
+import { CAMERA_TUNE, PLAYER_TUNE, TERRAIN_TUNE } from "../levels/levelConfig";
+
+export class CameraFeel {
+  x: number;
+  y: number;
+  bx = 0; // napas, meter
+  by = 0;
+  private look = 0;
+  private lookV = 0;
+
+  constructor(x: number, y: number) {
+    this.x = x;
+    this.y = y;
+  }
+
+  update(dt: number, px: number, py: number, vx: number, facing: 1 | -1, lookAheadM: number): void {
+    const speedK = Math.min(1, Math.abs(vx) / PLAYER_TUNE.runSpeed);
+    const target = facing * lookAheadM * (F.idleLookK + (1 - F.idleLookK) * speedK);
+    const omega = 2 / Math.max(0.05, F.lookSmoothSec);
+    const x = omega * dt;
+    const e = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+    const change = this.look - target;
+    const temp = (this.lookV + omega * change) * dt;
+    this.lookV = (this.lookV - omega * temp) * e;
+    this.look = target + (change + temp) * e;
+    const k = 1 - Math.exp(-dt * CAMERA_TUNE.followLerp);
+    this.x += (px + this.look - this.x) * k;
+
+    if (TERRAIN_TUNE.enabled) {
+      // Damping vertikal lebih lembut di bukit/lembah agar kamera tidak bergoyang; tetap identik saat datar (py=0)
+      const targetY = py <= 1.0 ? py * TERRAIN_TUNE.camTerrainFollowK : Math.max(0, py * 0.7);
+      const ky = 1 - Math.exp(-dt * CAMERA_TUNE.followLerp * 0.65);
+      this.y += (targetY - this.y) * ky;
+    } else {
+      this.y += (Math.max(0, py * 0.7) - this.y) * k;
+    }
+  }
+
+  /** Mengisi bx/by. Amplitudo dibatasi 0,05 m; tanpa rotasi, hanya geser. */
+  breath(time: number): void {
+    const ax = Math.min(0.05, F.breathAmpX), ay = Math.min(0.05, F.breathAmpY);
+    this.by = ay * Math.sin((time * Math.PI * 2) / F.breathPeriodSec[0]);
+    this.bx = ax * Math.sin((time * Math.PI * 2) / F.breathPeriodSec[1] + 1.3);
+  }
+}
+```
+
+#### `src/scenes/GroundMist.ts`
+```ts
+// Kabut rendah bertepi lembut di pertemuan kabut terang dan tanah. Berada di belakang bidang main (z < 0),
+// jadi tidak pernah menutupi Anya atau rintangan. Memudar saat memasuki segmen terakhir (bunker).
+import * as THREE from "three";
+import type { LevelData } from "../levels/LevelSchema";
+import { POLISH_TUNE } from "../levels/polishTune";
+import { createTerrainSampler, type TerrainSampler } from "../levels/Terrain";
+import { TERRAIN_TUNE } from "../levels/terrainTune";
+import { lowTier } from "./FxKit";
+
+const T = POLISH_TUNE.mist;
+const TAU = Math.PI * 2;
+const sm = THREE.MathUtils.smoothstep;
+
+type Layer = { mesh: THREE.Mesh; tex: THREE.Texture; mat: THREE.MeshBasicMaterial; base: number; drift: number };
+
+/** Alfa saja (putih): profil vertikal lembut + variasi horizontal yang bisa diulang tanpa sambungan. */
+function mistTexture(): THREE.CanvasTexture {
+  const w = T.texW, h = T.texH;
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext("2d")!;
+  const img = ctx.createImageData(w, h);
+  for (let y = 0; y < h; y++) {
+    const v = 1 - y / (h - 1); // 0 dasar, 1 puncak
+    const prof = sm(v, 0, 0.16) * (1 - sm(v, 0.3, 1));
+    for (let x = 0; x < w; x++) {
+      const u = x / w;
+      const n = 0.5
+        + 0.26 * Math.sin(TAU * (u * 3 + v * 0.7))
+        + 0.16 * Math.sin(TAU * (u * 7 + 0.31 + v * 1.9))
+        + 0.1 * Math.sin(TAU * (u * 13 + 0.77 - v * 2.3));
+      const a = Math.max(0, Math.min(1, prof * (0.5 + 0.5 * n)));
+      const i = (y * w + x) * 4;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = 255;
+      img.data[i + 3] = Math.round(a * 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.RepeatWrapping;
+  return t;
+}
+
+export class GroundMist {
+  private layers: Layer[] = [];
+  private geo = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
+  private group = new THREE.Group();
+  private endX: number;
+  private disposed = false;
+  private terrain: TerrainSampler;
+  private baseY = 0;
+
+  constructor(private scene: THREE.Scene, data: LevelData) {
+    this.terrain = createTerrainSampler(data);
+    this.endX = data.segments[data.segments.length - 1]?.x0 ?? data.bounds.maxX;
+    const low = lowTier();
+    const specs = low ? T.layers.slice(0, T.lowLayers) : T.layers;
+    const k = low ? T.lowOpacityK : 1;
+    const base = mistTexture();
+    specs.forEach((s, i) => {
+      const tex = i === 0 ? base : base.clone();
+      tex.needsUpdate = true;
+      tex.repeat.set(T.widthM / T.tileM, 1);
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex, color: T.color, transparent: true, opacity: s.op * k, depthWrite: false, fog: false,
+      });
+      const mesh = new THREE.Mesh(this.geo, mat);
+      mesh.scale.set(T.widthM, s.h, 1);
+      mesh.position.set(data.spawn.x, 0, s.z);
+      mesh.frustumCulled = false;
+      this.group.add(mesh);
+      this.layers.push({ mesh, tex, mat, base: s.op * k, drift: s.drift });
+    });
+    this.group.name = "groundMist";
+    scene.add(this.group);
+  }
+
+  /** Ikuti kamera; tekstur digeser sesuai posisi dunia ditambah hanyutan lambat. */
+  update(dt: number, time: number, camX: number): void {
+    const fade = 1 - sm(camX, this.endX - T.fadeM * 2, this.endX);
+    if (TERRAIN_TUNE.enabled) {
+      const targetY = (this.terrain.groundY(camX - 3) + this.terrain.groundY(camX) + this.terrain.groundY(camX + 3)) / 3;
+      const k = dt >= 1 ? 1 : 1 - Math.exp(-dt / Math.max(0.05, TERRAIN_TUNE.mistFollowSmoothSec));
+      this.baseY += (targetY - this.baseY) * k;
+    } else {
+      this.baseY = 0;
+    }
+    for (const l of this.layers) {
+      l.mesh.position.x = camX;
+      l.mesh.position.y = this.baseY;
+      l.tex.offset.x = (camX + time * l.drift) / T.tileM;
+      l.mat.opacity = l.base * fade;
+      l.mesh.visible = fade > 0.01;
+    }
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.scene.remove(this.group);
+    this.geo.dispose();
+    for (const l of this.layers) {
+      l.mat.dispose();
+      l.tex.dispose();
+    }
+  }
+}
+```
+
+#### `src/scenes/ProxyActors.ts`
+```ts
+// Proksi visual Anya, anjing Wire Fox Terrier, dan penjaga: primitif + animasi prosedural.
+// Hanya visual: posisi/pose dibaca dari Level1Logic. anya.glb (src/character3d/) bisa
+// menggantikan AnyaProxy kapan saja selama mengikuti antarmuka ActorView yang sama.
+import * as THREE from "three";
+import { LIGHT_COLORS as LC, LIGHT_TUNE as LT } from "../levels/lightTune";
+import { PROP_COLORS as C, TERRAIN_TUNE } from "../levels/levelConfig";
+import { toon } from "./ToonKit";
+import type { Pose } from "./PlayerController";
+
+export type ActorPose = {
+  x: number; y: number; vx: number; facing: 1 | -1; pose: Pose;
+  grounded: boolean; pushing: boolean; climbing: boolean; frozen: boolean;
+  groundSlope?: number;
+};
+export interface ActorView { root: THREE.Object3D; update(s: ActorPose, dt: number): void }
+
+/** Material aktor: rim biru lebih kuat dan kabut dikurangi, supaya terbaca di depan latar. */
+const A = (hex: string, rim: number, rimHex: string, emissive = "#000000") =>
+  toon(hex, rim * LT.actorRimBoost, rimHex, emissive, LT.actorFogK);
+
+const caps = (r: number, len: number, mat: THREE.Material) => new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 4, 10), mat);
+const sph = (r: number, mat: THREE.Material) => new THREE.Mesh(new THREE.SphereGeometry(r, 14, 10), mat);
+const limb = (mesh: THREE.Mesh, y: number) => { const g = new THREE.Group(); mesh.position.y = -y; g.add(mesh); return g; };
+const lerpAngle = (a: number, b: number, k: number) => a + (b - a) * Math.min(1, k);
+
+export class AnyaProxy implements ActorView {
+  root = new THREE.Group();
+  private body = new THREE.Group(); // pivot pinggul
+  private torso = new THREE.Group();
+  private legL: THREE.Group; private legR: THREE.Group;
+  private kneeL: THREE.Group; private kneeR: THREE.Group;
+  private armL: THREE.Group; private armR: THREE.Group;
+  private leash: THREE.Mesh;
+  private phase = 0;
+  private yaw = Math.PI / 2;
+  private prevVx = 0;
+  private prevGrounded = true;
+  private dip = 0; // tekuk lutut sesaat saat mendarat
+  private slopeTilt = 0;
+
+  constructor(accentHex: string, rimHex: string) {
+    const jacket = A(accentHex, 0.9, rimHex, LC.jacketGlow); // titik fokus hangat
+    const skin = A(C.skin, 0.6, rimHex);
+    const hair = A(C.hair, 0.8, rimHex);
+    const pants = A(C.pants, 0.7, rimHex);
+    const boots = A(C.boots, 0.6, rimHex);
+    this.body.position.y = 0.62;
+    this.root.add(this.body);
+    this.body.add(this.torso);
+    // jaket hujan: badan + rok jaket melebar + kerah tinggi + tudung
+    const coat = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.21, 0.5, 12), jacket);
+    coat.position.y = 0.2;
+    const chest = caps(0.15, 0.2, jacket);
+    chest.position.y = 0.4;
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.1, 10), jacket);
+    collar.position.y = 0.6;
+    const hood = sph(0.15, jacket);
+    hood.scale.set(1, 0.7, 0.9);
+    hood.position.set(0, 0.58, -0.1);
+    const head = sph(0.12, skin);
+    head.position.y = 0.75;
+    const hairCap = sph(0.135, hair);
+    hairCap.scale.set(1.05, 1, 1.08);
+    hairCap.position.set(0, 0.78, -0.02);
+    const bob = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.15, 0.17, 12, 1, true), hair);
+    bob.position.set(0, 0.7, -0.02);
+    const bangs = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.06, 0.05), hair);
+    bangs.position.set(0, 0.82, 0.1);
+    this.torso.add(coat, chest, collar, hood, head, hairCap, bob, bangs);
+    // kaki: paha, lutut, betis + bot
+    const mkLeg = (side: number): [THREE.Group, THREE.Group] => {
+      const thigh = limb(caps(0.06, 0.2, pants), 0.15);
+      thigh.position.set(0.08 * side, 0, 0);
+      const knee = new THREE.Group();
+      knee.position.y = -0.3;
+      const shin = caps(0.055, 0.16, pants);
+      shin.position.y = -0.12;
+      const boot = caps(0.07, 0.08, boots);
+      boot.position.set(0, -0.26, 0.02);
+      knee.add(shin, boot);
+      thigh.add(knee);
+      this.body.add(thigh);
+      return [thigh, knee];
+    };
+    [this.legL, this.kneeL] = mkLeg(1);
+    [this.legR, this.kneeR] = mkLeg(-1);
+    const mkArm = (side: number) => {
+      const a = limb(caps(0.05, 0.26, jacket), 0.18);
+      a.position.set(0.19 * side, 0.52, 0);
+      const hand = sph(0.045, skin);
+      hand.position.y = -0.36;
+      a.add(hand);
+      this.torso.add(a);
+      return a;
+    };
+    this.armL = mkArm(1);
+    this.armR = mkArm(-1);
+    // tali tuntun kosong yang tergulung di tangan (cerita tanpa kata)
+    this.leash = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.012, 5, 14), A("#1B1F25", 0.5, rimHex));
+    this.leash.position.set(0, -0.42, 0.02);
+    this.armR.add(this.leash);
+  }
+
+  setLeashVisible(v: boolean) { this.leash.visible = v; }
+
+  update(s: ActorPose, dt: number): void {
+    this.root.position.set(s.x, s.y, 0);
+    const targetYaw = s.facing > 0 ? Math.PI / 2 - 0.3 : -Math.PI / 2 + 0.3; // sedikit menoleh ke kamera
+    this.yaw = lerpAngle(this.yaw, targetYaw, dt * 10);
+    this.root.rotation.y = this.yaw;
+    const targetTilt = TERRAIN_TUNE.enabled && s.grounded && !s.climbing && s.groundSlope
+      ? Math.atan(s.groundSlope) * TERRAIN_TUNE.bodyTiltK
+      : 0;
+    this.slopeTilt += (targetTilt - this.slopeTilt) * Math.min(1, dt * 10);
+    this.root.rotation.z = this.slopeTilt;
+    const speed = Math.abs(s.vx);
+    this.phase += dt * (s.pose === "crawl" ? 7 : 4 + speed * 2.6);
+    const sw = Math.sin(this.phase);
+    const run = Math.min(1, Math.max(0, (speed - 2.6) / 2));
+    const moving = speed > 0.15 && s.grounded;
+    let hipY = 0.62, pitch = 0, legAmp = moving ? 0.55 + run * 0.35 : 0, armAmp = legAmp * 0.9;
+    let kneeBend = 0, armLift = 0;
+    if (s.pose === "crouch") { hipY = 0.36; pitch = 0.35; kneeBend = 1.4; armAmp *= 0.4; }
+    if (s.pose === "crawl") { hipY = 0.3; pitch = 1.35; kneeBend = 1.5; legAmp = moving ? 0.35 : 0; armAmp = legAmp; armLift = 1.3; }
+    if (!s.grounded && !s.climbing) { legAmp = 0; kneeBend = 0.9; armLift = 0.6; }
+    if (s.pushing) { pitch = 0.4; armLift = 1.3; }
+    if (s.climbing) { armLift = 2.8; kneeBend = 1.0; pitch = 0.2; }
+    if (s.frozen) { pitch = 0.6; hipY = 0.4; kneeBend = 1.3; armLift = 1.0; } // berlutut memeluk / membuka kunci
+    pitch += run * 0.18;
+    if (dt > 0) { // condong ke arah percepatan; tekuk lutut saat mendarat
+      const acc = ((s.vx - this.prevVx) / dt) * s.facing;
+      pitch += Math.max(-0.12, Math.min(0.2, acc * 0.012)) * (s.grounded ? 1 : 0.3);
+      if (!this.prevGrounded && s.grounded && !s.climbing) this.dip = 0.12;
+      this.dip += (0 - this.dip) * Math.min(1, dt * 9);
+    }
+    this.prevVx = s.vx;
+    this.prevGrounded = s.grounded;
+    hipY -= this.dip;
+    kneeBend += this.dip * 5;
+    const k = Math.min(1, dt * 12);
+    this.body.position.y += (hipY + (moving ? Math.abs(sw) * 0.03 : 0) - this.body.position.y) * k;
+    this.torso.rotation.x += (pitch - this.torso.rotation.x) * k;
+    this.legL.rotation.x = sw * legAmp - (s.pose === "crawl" ? 0.1 : kneeBend * 0.5);
+    this.legR.rotation.x = -sw * legAmp - (s.pose === "crawl" ? 0.1 : kneeBend * 0.5);
+    this.kneeL.rotation.x = kneeBend + Math.max(0, -sw) * legAmp * 0.8;
+    this.kneeR.rotation.x = kneeBend + Math.max(0, sw) * legAmp * 0.8;
+    this.armL.rotation.x = -sw * armAmp - armLift;
+    this.armR.rotation.x = sw * armAmp - armLift;
+  }
+}
+
+export class DogProxy implements ActorView {
+  root = new THREE.Group();
+  private legs: THREE.Group[] = [];
+  private tail: THREE.Group;
+  private head: THREE.Group;
+  private phase = 0;
+  private yaw = -Math.PI / 2;
+
+  constructor(rimHex: string) {
+    const white = A(C.dogWhite, 1.1, rimHex);
+    const patch = A(C.dogPatch, 0.6, rimHex);
+    const body = caps(0.12, 0.3, white);
+    body.rotation.x = Math.PI / 2;
+    body.position.y = 0.33;
+    const saddle = sph(0.1, patch);
+    saddle.scale.set(1.15, 0.5, 1.4);
+    saddle.position.set(0, 0.43, -0.03);
+    this.root.add(body, saddle);
+    this.head = new THREE.Group();
+    this.head.position.set(0, 0.45, 0.24);
+    const skull = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.17), white);
+    const snout = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.09, 0.13), white);
+    snout.position.set(0, -0.03, 0.13);
+    const nose = sph(0.025, A("#0B0B0B", 0, rimHex));
+    nose.position.set(0, -0.01, 0.2);
+    for (const s of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.08, 4), patch);
+      ear.position.set(0.055 * s, 0.09, -0.01);
+      ear.rotation.z = -0.5 * s;
+      this.head.add(ear);
+    }
+    this.head.add(skull, snout, nose);
+    this.root.add(this.head);
+    // kalung transmiter logam + kunci akses tergantung
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.018, 6, 14), A("#3A4652", 0.8, "#CBEAF8"));
+    collar.rotation.x = Math.PI / 2 - 0.4;
+    collar.position.set(0, 0.4, 0.18);
+    const key = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.08, 0.012), new THREE.MeshToonMaterial({ color: "#9FA9A0", emissive: "#2C3A3E" }));
+    key.position.set(0, 0.32, 0.25);
+    const led = sph(0.012, new THREE.MeshBasicMaterial({ color: "#6FE3FF" }));
+    led.position.set(0.05, 0.37, 0.24);
+    this.root.add(collar, key, led);
+    for (const [x, z] of [[0.07, 0.15], [-0.07, 0.15], [0.07, -0.15], [-0.07, -0.15]]) {
+      const l = limb(caps(0.03, 0.16, white), 0.11);
+      l.position.set(x, 0.26, z);
+      this.legs.push(l);
+      this.root.add(l);
+    }
+    this.tail = new THREE.Group();
+    this.tail.position.set(0, 0.42, -0.24);
+    const t = caps(0.022, 0.12, white);
+    t.position.y = 0.08;
+    this.tail.add(t);
+    this.tail.rotation.x = -0.3;
+    this.root.add(this.tail);
+  }
+
+  update(s: ActorPose, dt: number): void {
+    this.root.position.set(s.x, s.y, 0.25);
+    const targetYaw = s.facing > 0 ? Math.PI / 2 - 0.35 : -Math.PI / 2 + 0.35;
+    this.yaw = lerpAngle(this.yaw, targetYaw, dt * 9);
+    this.root.rotation.y = this.yaw;
+    const speed = Math.abs(s.vx);
+    this.phase += dt * (6 + speed * 4);
+    const sw = Math.sin(this.phase);
+    const amp = speed > 0.2 ? 0.7 : 0;
+    this.legs.forEach((l, i) => (l.rotation.x = (i === 0 || i === 3 ? sw : -sw) * amp));
+    const low = s.pose !== "stand";
+    this.root.scale.y += ((low ? 0.75 : 1) - this.root.scale.y) * Math.min(1, dt * 10);
+    this.tail.rotation.z = Math.sin(this.phase * 2.5) * (s.frozen ? 0.9 : 0.35); // ekor bergoyang
+    this.head.rotation.x = s.frozen ? -0.4 : Math.sin(this.phase * 0.5) * 0.05;
+  }
+}
+
+/** Penjaga bermantel di catwalk dengan senter. */
+export function buildSentry(rimHex: string): THREE.Group {
+  const g = new THREE.Group();
+  const coat = A("#0E161E", 0.7, rimHex);
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.3, 1.25, 10), coat);
+  body.position.y = 0.95;
+  const head = sph(0.13, A("#1A222A", 0.6, rimHex));
+  head.position.y = 1.72;
+  const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.04, 12), coat);
+  hat.position.y = 1.82;
+  const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.13, 0.14, 10), coat);
+  crown.position.y = 1.9;
+  const legs = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.4, 0.2), A("#080C10", 0, rimHex));
+  legs.position.y = 0.2;
+  const arm = caps(0.06, 0.4, coat);
+  arm.rotation.x = -1.1;
+  arm.position.set(0.2, 1.3, 0.22);
+  const torch = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.18, 8), new THREE.MeshBasicMaterial({ color: "#CBEAF8" }));
+  torch.rotation.x = Math.PI / 2;
+  torch.position.set(0.2, 1.15, 0.5);
+  g.add(body, head, hat, crown, legs, arm, torch);
+  return g;
+}
+```
+
+#### `src/scenes/DepthNear.ts`
+```ts
+// L1 depan-main (ilalang pendek z 0,5..1,9 yang memudar di depan Anya) dan L3 belakang-main (pagar & semak z −1..−5).
+import * as THREE from "three";
+import type { LevelData } from "../levels/LevelSchema";
+import { DEPTH_TUNE as T, TERRAIN_TUNE } from "../levels/levelConfig";
+import { createTerrainSampler } from "../levels/Terrain";
+import { bushClusterGeometry, grassClumpGeometry, makeBackFence, rng } from "./FoliageGeo";
+import { fadeMaterial, InstPool, xf } from "./InstPool";
+import { segFrame } from "./SegmentLook";
+
+export class DepthNear {
+  private grassPool: InstPool;
+  private grassPos: { idx: number; x: number }[] = [];
+
+  constructor(scene: THREE.Scene, level: LevelData, fog: THREE.Color) {
+    const pal = level.look.palette;
+    const cL1 = "#" + new THREE.Color(pal.fgSilhouetteHex).lerp(fog, T.fogMixL1).getHexString();
+    const cL3 = "#" + new THREE.Color(pal.playGroundHex).lerp(fog, T.fogMixL3).getHexString();
+    const terrain = createTerrainSampler(level);
+    const useT = TERRAIN_TUNE.enabled;
+
+    const holes: [number, number][] = level.hazards.map((h) => [h.x - 0.4, h.x + h.w + 0.4]);
+    const blocked: [number, number][] = holes.concat(
+      level.props
+        .filter((p) => ["warehouse", "bunker", "quarantine_cage"].includes(p.kind))
+        .map((p) => [p.x, p.x + p.w] as [number, number]),
+    );
+    const open = (x: number) => !blocked.some(([a, b]) => x > a && x < b);
+
+    // L1: ilalang pendek (0.18–0.45 m) di sepanjang tepi depan jalur main
+    const r = rng(31);
+    this.grassPool = new InstPool(grassClumpGeometry(), fadeMaterial(cL1, true), 900, true);
+    for (const pl of level.platforms) {
+      if (pl.kind !== "ground") continue;
+      const baseTop = pl.y + pl.h;
+      for (let x = pl.x + 1; x < pl.x + pl.w - 1; x += T.grassSpacing * (0.7 + r() * 0.6)) {
+        if (!open(x)) continue;
+        const top = baseTop + (useT ? terrain.groundY(x) : 0);
+        const h = T.grassMinH + r() * (T.grassMaxH - T.grassMinH);
+        const z = 0.5 + r() * 1.4;
+        const idx = this.grassPool.add(xf(x, top, z, (r() - 0.5) * 0.18, 0.8 + r() * 0.5, h, 1), undefined, 1);
+        if (idx >= 0) this.grassPos.push({ idx, x });
+      }
+    }
+    this.grassPool.finish();
+    scene.add(this.grassPool.mesh);
+
+    // L3: semak & rumpun di belakang jalur main + pagar kawat belakang di segmen awal
+    const shrubPool = new InstPool(bushClusterGeometry(), new THREE.MeshBasicMaterial({ color: cL3 }), 400);
+    for (const pl of level.platforms) {
+      if (pl.kind !== "ground") continue;
+      const baseTop = pl.y + pl.h;
+      for (let x = pl.x + 2; x < pl.x + pl.w - 2; x += 1.9 + r() * 2.4) {
+        if (!open(x)) continue;
+        const top = baseTop + (useT ? terrain.groundY(x) : 0);
+        shrubPool.add(xf(x, top - 0.05, -1.2 - r() * 3.6, (r() - 0.5) * 0.25, 0.65 + r() * 0.7, 0.45 + r() * 0.55, 1));
+      }
+    }
+    shrubPool.finish();
+    scene.add(shrubPool.mesh);
+
+    const fenceSeg = level.segments.find((_, i) => segFrame(level, i) === "pipes");
+    if (fenceSeg) {
+      scene.add(makeBackFence(fenceSeg.x0 - 4, fenceSeg.x1 + 12, -5.2, 2.5, new THREE.Color(cL3)));
+    }
+  }
+
+  update(playerX: number): void {
+    const ss = THREE.MathUtils.smoothstep;
+    for (const g of this.grassPos) {
+      const a = T.grassNearAlpha + (1 - T.grassNearAlpha) * ss(Math.abs(g.x - playerX), T.grassClearM, T.grassFullM);
+      this.grassPool.setAlpha(g.idx, a);
+    }
+    this.grassPool.uploadAlpha();
+  }
+}
+```
+
+#### `src/scenes/ForegroundFrames.ts`
+```ts
+// L0 bingkai depan: potongan siluet terpaku di dunia (alpha memudar di tengah & depan Anya) + semak sudut mengikuti kamera.
+import * as THREE from "three";
+import type { LevelData } from "../levels/LevelSchema";
+import { CAMERA_TUNE, FRAME_TUNE as F, TERRAIN_TUNE } from "../levels/levelConfig";
+import { createTerrainSampler } from "../levels/Terrain";
+import { bushClusterGeometry, rng } from "./FoliageGeo";
+import { emitFrameChunk, type FramePools } from "./FrameBuilders";
+import { fadeMaterial, InstPool } from "./InstPool";
+import { segFrame, type ViewInfo } from "./SegmentLook";
+
+const D = CAMERA_TUNE.distance;
+
+export class ForegroundFrames {
+  private pools: FramePools;
+  private corners = new THREE.Group();
+  private zCorner: number;
+
+  constructor(scene: THREE.Scene, private level: LevelData, fgHex: string, private zBase: number) {
+    const mat = fadeMaterial(fgHex, false);
+    const box = new InstPool(new THREE.BoxGeometry(1, 1, 1), mat, 400, true);
+    const cyl = new InstPool(new THREE.CylinderGeometry(1, 1, 1, 8), mat, 220, true);
+    const bush = new InstPool(bushClusterGeometry(), mat, 220, true);
+    this.pools = { box, cyl, bush, tracks: [], all: [box, cyl, bush] };
+    const terrain = createTerrainSampler(level);
+    const useT = TERRAIN_TUNE.enabled;
+    const mTmp = new THREE.Matrix4();
+
+    const r = rng(5);
+    level.segments.forEach((s, si) => {
+      const frame = segFrame(level, si);
+      const [sMin, sMax] = F.spacingM[frame];
+      const start = si === 0 ? level.bounds.minX + 3 : s.x0 + 3;
+      const end = si === level.segments.length - 1 ? level.bounds.maxX + 4 : s.x1 - 2;
+      for (let x = start; x < end; x += sMin + r() * (sMax - sMin)) {
+        const before = this.pools.tracks.length;
+        emitFrameChunk(frame, si, x, zBase, r, this.pools);
+        if (useT) {
+          const gy = terrain.groundY(x);
+          if (Math.abs(gy) > 1e-5) {
+            for (let k = before; k < this.pools.tracks.length; k++) {
+              const tr = this.pools.tracks[k]!;
+              tr.pool.mesh.getMatrixAt(tr.idx, mTmp);
+              mTmp.elements[13]! += gy;
+              tr.pool.mesh.setMatrixAt(tr.idx, mTmp);
+            }
+          }
+        }
+      }
+    });
+    for (const p of this.pools.all) { p.finish(); scene.add(p.mesh); }
+
+    this.zCorner = zBase + 0.5;
+    this.buildCorners(fgHex);
+    scene.add(this.corners);
+  }
+
+  private buildCorners(fgHex: string): void {
+    const m = new THREE.MeshBasicMaterial({ color: fgHex, fog: false, side: THREE.DoubleSide });
+    const g = bushClusterGeometry();
+    for (const side of [-1, 1]) {
+      const bush = new THREE.Mesh(g, m);
+      bush.scale.set(F.cornerScale[0], F.cornerScale[1], 1);
+      bush.rotation.z = -0.18 * side;
+      bush.userData.side = side;
+      this.corners.add(bush);
+    }
+    this.corners.frustumCulled = false;
+  }
+
+  update(v: ViewInfo, w: number[]): void {
+    const ss = THREE.MathUtils.smoothstep;
+    const uAnya = (v.playerX - v.camX) / (D * v.tanHalfW);
+    for (const t of this.pools.tracks) {
+      const sw = w[t.seg] ?? 0;
+      if (sw < 0.01) {
+        t.pool.setAlpha(t.idx, 0);
+        continue;
+      }
+      const halfW = (D - t.z) * v.tanHalfW;
+      const u = (t.wx - v.camX) / Math.max(1, halfW);
+      const edgeA = F.fadeMin + (1 - F.fadeMin) * ss(Math.abs(u), F.edgeFrom, F.edgeTo);
+      const anyaA = F.fadeMin + (1 - F.fadeMin) * ss(Math.abs(u - uAnya), F.anyaClearU, F.anyaFullU);
+      t.pool.setAlpha(t.idx, Math.min(edgeA, anyaA) * sw);
+    }
+    for (const p of this.pools.all) p.uploadAlpha();
+
+    const dist = D - this.zCorner;
+    const halfW = dist * v.tanHalfW;
+    const botY = v.camY + dist * v.bottomSlope - 0.15;
+    this.corners.position.set(v.camX, botY, this.zCorner);
+    for (const c of this.corners.children) {
+      c.position.x = (c.userData.side as number) * F.cornerU * halfW;
+    }
+  }
+}
+```
+
+#### `src/scenes/Level1Scene.ts`
+```ts
+// Pengendali utama Level 1: renderer, kamera side-scrolling, sinkron logika → visual, event.
+import * as THREE from "three";
+import { CAMERA_TUNE, RENDER_TUNE } from "../levels/levelConfig";
+import { LIGHT_COLORS, LIGHT_TUNE } from "../levels/lightTune";
+import { type LoadedLevel, loadLevel } from "../levels/LevelLoader";
+import { AtmosphereFX } from "./AtmosphereFX";
+import type { AudioFX } from "./AudioFX";
+import { CameraFeel } from "./CameraFeel";
+import { ActorBlobs, resetContactShadows } from "./ContactShadows";
+import { searchlightSpotX, sentryEye } from "./Detection";
+import type { InputControls } from "./InputControls";
+import { Level1Logic } from "./Level1Logic";
+import { InsidePostFX, postFxWanted } from "./InsidePostFX";
+import { FlashlightRig, SearchlightRig } from "./LightRigs";
+import { ListenerBag } from "./ListenerBag";
+import { LookFX } from "./LookFX";
+import { AnyaProxy, buildSentry, DogProxy } from "./ProxyActors";
+import { disposeScene } from "./SceneDispose";
+import type { ViewInfo } from "./SegmentLook";
+import { applyRendererShadows, setShadows } from "./ShadowKit";
+import { type SpotSpec, SpotPool } from "./SpotPool";
+import { ViewPolish } from "./ViewPolish";
+
+export type SceneHooks = {
+  setFade(v: number): void;
+  setLit(v: number): void;
+  onEnd(): void;
+};
+
+const STEP = 1 / 120;
+
+export class Level1Scene {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(30, 1, 0.5, 400);
+  readonly logic: Level1Logic;
+  private loaded: LoadedLevel;
+  private atmo: AtmosphereFX;
+  private look: LookFX;
+  private feel: CameraFeel;
+  private polish: ViewPolish;
+  private anya: AnyaProxy;
+  private dog: DogProxy;
+  private sentryViews: THREE.Group[] = [];
+  private searchRigs: SearchlightRig[] = [];
+  private flashRigs: FlashlightRig[] = [];
+  private specs: SpotSpec[] = [];
+  private pool: SpotPool;
+  private blobs: ActorBlobs;
+  private camX: number;
+  private camY: number;
+  private acc = 0;
+  private last = 0;
+  private stepDist = 0;
+  private doorOpen = 0;
+  private running = false;
+  private endFade = -1;
+  private fx: InsidePostFX | null = null;
+  private view: ViewInfo = { camX: 0, camY: 0, playerX: 0, tanHalfW: 0.37, time: 0, bottomSlope: -0.286 };
+  private tmpV = new THREE.Vector3();
+  private listeners = new ListenerBag();
+  private disposed = false;
+
+  constructor(private host: HTMLElement, levelJson: unknown, private input: InputControls, private audio: AudioFX, private hooks: SceneHooks) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, RENDER_TUNE.maxPixelRatio));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
+    applyRendererShadows(this.renderer); // sebelum material pertama dikompilasi
+    host.appendChild(this.renderer.domElement);
+
+    this.loaded = loadLevel(levelJson);
+    const data = this.loaded.data;
+    const pal = data.look.palette;
+    this.logic = new Level1Logic(data);
+    this.scene.add(this.loaded.root);
+    this.atmo = new AtmosphereFX(this.scene, data);
+    this.look = new LookFX(this.scene, data, host);
+    this.feel = new CameraFeel(data.spawn.x, data.spawn.y);
+    this.polish = new ViewPolish(this.scene, data);
+    this.pool = new SpotPool(this.scene, LIGHT_TUNE.maxSpotLights);
+    this.blobs = new ActorBlobs(this.scene, data.sentries.length, this.logic.terrain);
+
+    this.anya = new AnyaProxy(pal.playerAccentHex, pal.rimLightBlueHex);
+    this.dog = new DogProxy(pal.keyLightColdHex);
+    setShadows(this.anya.root, true, false);
+    setShadows(this.dog.root, true, false);
+    this.scene.add(this.anya.root, this.dog.root);
+    for (const l of data.searchlights) {
+      const rig = new SearchlightRig(l, this.loaded.lampHeads.get(l.id)!, LIGHT_COLORS.beamCyan);
+      this.searchRigs.push(rig);
+      this.specs.push(rig.spec);
+      this.scene.add(rig.group);
+    }
+    for (const s of data.sentries) {
+      const v = buildSentry(pal.rimLightBlueHex);
+      setShadows(v, true, false);
+      this.sentryViews.push(v);
+      const f = new FlashlightRig(s, pal.keyLightColdHex);
+      this.flashRigs.push(f);
+      this.specs.push(f.spec);
+      this.scene.add(v, f.group);
+    }
+    this.camX = data.spawn.x;
+    this.camY = data.spawn.y;
+    this.listeners.on(window, "resize", () => this.resize());
+    this.resize();
+    this.syncVisuals(0);
+    if (postFxWanted()) {
+      const w = this.host.clientWidth || innerWidth, h = this.host.clientHeight || innerHeight;
+      InsidePostFX.create(this.renderer, this.scene, this.camera, w, h).then((f) => {
+        if (this.disposed) f?.dispose();
+        else this.fx = f;
+      });
+    }
+  }
+
+  resize(): void {
+    const w = this.host.clientWidth || innerWidth;
+    const h = this.host.clientHeight || innerHeight;
+    this.renderer.setSize(w, h);
+    this.fx?.setSize(w, h);
+    const aspect = w / h;
+    const viewH = Math.min(this.loaded.data.look.cameraFollow.viewWidthM / aspect, CAMERA_TUNE.maxViewHeightM);
+    this.polish.resize(viewH * aspect, viewH);
+    this.camera.aspect = aspect;
+    this.camera.fov = (2 * Math.atan(viewH / 2 / CAMERA_TUNE.distance) * 180) / Math.PI;
+    this.camera.updateProjectionMatrix();
+  }
+
+  start(): void {
+    if (this.running) return;
+    this.running = true;
+    this.last = performance.now();
+    const loop = (t: number) => {
+      if (!this.running) return;
+      const dt = Math.min(0.05, (t - this.last) / 1000);
+      this.last = t;
+      this.frame(dt);
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+
+  /** Render satu frame statis (untuk layar judul). Kamera dihitung dulu agar lapisan depth memakai posisi yang benar. */
+  renderStill(): void {
+    this.updateCamera(1);
+    this.polish.update(0.016, 0, this.camX);
+    this.look.update(0.016, this.camera, 0, this.camX, {});
+    this.syncLights();
+    this.atmo.update(0.016, this.camX, this.camY + 2, performance.now() / 1000, false, this.updateView());
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Bulan mengikuti pemain; SpotLight nyata dibagi ke sorot/senter aktif terdekat. */
+  private syncLights(): void {
+    const p = this.logic.player;
+    this.atmo.follow(p.x, p.y);
+    this.pool.assign(this.specs, p.x);
+  }
+
+  /** Info pandang kamera untuk lapisan kedalaman (objek dipakai ulang, tanpa alokasi per frame). */
+  private updateView(): ViewInfo {
+    const c = this.camera, v = this.view;
+    c.updateMatrixWorld();
+    const th = Math.tan(THREE.MathUtils.degToRad(c.fov / 2));
+    this.tmpV.set(0, -1, 0.5).unproject(c).sub(c.position);
+    v.camX = c.position.x;
+    v.camY = c.position.y;
+    v.playerX = this.logic.player.x;
+    v.tanHalfW = th * c.aspect;
+    v.time = this.logic.time;
+    v.bottomSlope = this.tmpV.y / -this.tmpV.z;
+    return v;
+  }
+
+  private frame(dt: number): void {
+    let inp = this.input.read();
+    this.acc += dt;
+    while (this.acc >= STEP) {
+      this.logic.step(STEP, inp);
+      inp = { ...inp, jumpPressed: false, actionPressed: false };
+      this.acc -= STEP;
+    }
+    this.handleEvents(inp.run);
+    this.syncVisuals(dt);
+    this.updateCamera(dt);
+    this.syncLights();
+    this.atmo.update(dt, this.camX, this.camY + 2, this.logic.time, this.logic.alarm, this.updateView());
+    const L = this.logic;
+    this.look.update(dt, this.camera, L.time, this.camX, L.lightOn);
+    this.polish.update(dt, L.time, this.camX);
+    const cage = this.loaded.data.props.find((p) => p.interactable === "rescueDog")!;
+    this.audio.tickBarkHint(dt, Math.abs(L.player.x - cage.x), L.dog.free);
+    this.hooks.setLit(Math.min(1, L.lit));
+    if (this.endFade >= 0) {
+      this.endFade += dt / 2.5;
+      this.hooks.setFade(Math.min(1, this.endFade));
+      if (this.endFade >= 1.2) { this.running = false; this.hooks.onEnd(); }
+    } else this.hooks.setFade(L.fade);
+    if (this.fx) this.fx.render();
+    else this.renderer.render(this.scene, this.camera);
+  }
+
+  private handleEvents(run: boolean): void {
+    const L = this.logic;
+    const a = this.audio;
+    for (const e of L.events) {
+      if (e === "caught") a.caught();
+      else if (e === "drown") a.splash();
+      else if (e === "checkpoint") a.checkpoint();
+      else if (e === "rescueStart") { a.rescue(); this.anya.setLeashVisible(false); }
+      else if (e === "alarm") a.setAlarm(true);
+      else if (e === "gateUnlock") a.gate(false);
+      else if (e === "gateClosed") { a.gate(true); a.setAlarm(false); }
+      else if (e === "levelEnd") this.endFade = 0;
+      else if (e === "land") a.step(false);
+    }
+    L.events.length = 0;
+    const p = L.player;
+    if (p.grounded && !p.climb) {
+      this.stepDist += Math.abs(p.vx) / 60;
+      const stride = p.pose === "stand" ? (run ? 0.75 : 0.55) : 0.45;
+      if (this.stepDist > stride) { this.stepDist = 0; a.step(p.pose !== "stand"); }
+    }
+  }
+
+  private syncVisuals(dt: number): void {
+    const L = this.logic;
+    const p = L.player;
+    this.anya.update({
+      x: p.x, y: p.y, vx: p.vx, facing: p.facing, pose: p.pose, grounded: p.grounded,
+      pushing: p.pushing, climbing: !!p.climb, frozen: p.frozen > 0,
+      groundSlope: L.terrain.slopeAt(p.x),
+    }, dt);
+    this.blobs.anya(p.x, p.y, p.grounded, !!p.climb, p.pose === "crawl");
+    const d = L.dog;
+    const nearCage = !d.free && Math.abs(p.x - d.x) < 6;
+    this.dog.update({
+      x: d.x, y: d.y, vx: d.free ? d.vx : 0, facing: d.free ? d.facing : (p.x < d.x ? -1 : 1),
+      pose: d.crawl ? "crawl" : "stand", grounded: true, pushing: false, climbing: false,
+      frozen: nearCage || (p.frozen > 0 && d.free),
+    }, dt);
+    this.blobs.dog(d.x, d.y);
+    for (const c of L.crates) this.loaded.crates.get(c.id)?.position.set(c.x0, c.y0, 0);
+    const gate = this.loaded.gate;
+    if (gate) {
+      const g = this.loaded.data.props.find((x) => x.kind === "gate")!;
+      gate.userData.slab.position.y = L.gateOpen * (g.h - 0.2);
+      gate.userData.symbol.material.color.set(d.free ? "#7CFFB8" : "#6FE3FF");
+    }
+    if (this.loaded.cageDoor) {
+      this.doorOpen += ((d.free ? 1 : 0) - this.doorOpen) * Math.min(1, dt * 4);
+      this.loaded.cageDoor.rotation.y = -this.doorOpen * 1.7;
+    }
+    this.loaded.data.searchlights.forEach((l, i) => this.searchRigs[i].update(searchlightSpotX(l, L.time), L.lightOn[l.id], dt));
+    L.sentries.forEach((s, i) => {
+      const v = this.sentryViews[i];
+      const walking = s.wait <= 0;
+      v.position.set(s.x, s.def.walkwayY + (walking ? Math.abs(Math.sin(L.time * 5)) * 0.03 : 0), -0.4);
+      v.rotation.y += ((s.dir > 0 ? Math.PI / 2 : -Math.PI / 2) - v.rotation.y) * Math.min(1, dt * 6);
+      this.flashRigs[i].update(sentryEye(s), s.dir, Math.min(1, L.lit));
+      this.blobs.sentry(i, s.x, s.def.walkwayY);
+    });
+  }
+
+  private updateCamera(dt: number): void {
+    const p = this.logic.player;
+    const cf = this.loaded.data.look.cameraFollow;
+    this.feel.update(dt, p.x, p.y, p.vx, p.facing, cf.lookAheadM);
+    this.camX = this.feel.x;
+    this.camY = this.feel.y;
+    this.feel.breath(this.logic.time);
+    const { minX, maxX } = this.loaded.data.bounds;
+    const cx = Math.max(minX + 5, Math.min(maxX - 5, this.camX)) + this.feel.bx;
+    const lookY = this.camY + CAMERA_TUNE.lookAtAbovePlayer + this.feel.by;
+    const sh = this.polish.camShift(dt, lookY, cx, this.logic.sentries);
+    this.camera.position.set(cx, this.camY + CAMERA_TUNE.heightAbovePlayer + 0.4 + this.feel.by - sh, CAMERA_TUNE.distance);
+    this.camera.lookAt(cx, lookY - sh, 0);
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.running = false;
+    this.listeners.removeAll();
+    this.fx?.dispose();
+    this.fx = null;
+    this.look.dispose();
+    this.polish.dispose();
+    this.blobs.dispose();
+    disposeScene(this.scene);
+    resetContactShadows();
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+    this.renderer.domElement.remove();
+  }
+}
+```
+
+---
+

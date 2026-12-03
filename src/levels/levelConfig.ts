@@ -158,3 +158,4 @@ export const PROP_COLORS = {
 } as const;
 
 export { LIGHT_TUNE, LIGHT_COLORS } from "./lightTune";
+export { TERRAIN_TUNE } from "./terrainTune";

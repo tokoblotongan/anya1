@@ -2,6 +2,8 @@
 // Dengan ?shadow=off semua blob disembunyikan.
 import * as THREE from "three";
 import { LIGHT_TUNE as T } from "../levels/lightTune";
+import type { TerrainSampler } from "../levels/Terrain";
+import { TERRAIN_TUNE } from "../levels/terrainTune";
 import { shadowTier } from "./ShadowKit";
 import { radialTexture } from "./ToonKit";
 
@@ -54,10 +56,10 @@ export class ActorBlobs {
   private anyaMat: THREE.MeshBasicMaterial;
   private dogMesh: THREE.Mesh;
   private sentries: THREE.Mesh[] = [];
-  private groundY = 0;
+  private surfaceY = 0;
   private disposed = false;
 
-  constructor(private scene: THREE.Scene, nSentries: number) {
+  constructor(private scene: THREE.Scene, nSentries: number, private terrain?: TerrainSampler) {
     this.anyaMat = makeMat(blobBase());
     this.anyaMesh = new THREE.Mesh(geometry(), this.anyaMat);
     this.anyaMesh.visible = shadowTier() !== "off";
@@ -71,12 +73,16 @@ export class ActorBlobs {
   }
 
   anya(x: number, y: number, grounded: boolean, climbing: boolean, crawl: boolean): void {
-    if ((grounded && !climbing) || y < this.groundY) this.groundY = y;
-    const h = Math.max(0, y - this.groundY);
+    const useT = TERRAIN_TUNE.enabled && !!this.terrain;
+    const tY = useT ? this.terrain!.groundY(x) : 0;
+    if ((grounded && !climbing) || y < this.surfaceY) this.surfaceY = y;
+    const refY = useT && !climbing && y <= Math.max(this.surfaceY, tY) + 1.5 ? Math.max(this.surfaceY, tY) : this.surfaceY;
+    const h = Math.max(0, y - refY);
     const k = Math.min(1, h / T.jumpFadeM);
     const w = T.anyaBlob[0] * (crawl ? 1.6 : 1) * (1 - k * T.jumpShrink);
     this.anyaMesh.scale.set(w, 1, T.anyaBlob[1] * (1 - k * T.jumpShrink));
-    this.anyaMesh.position.set(x, this.groundY + GY, 0.05);
+    this.anyaMesh.position.set(x, refY + GY, 0.05);
+    this.anyaMesh.rotation.z = useT ? Math.atan(this.terrain!.slopeAt(x)) * TERRAIN_TUNE.blobTiltK : 0;
     this.anyaMat.opacity = blobBase() * (1 - k);
   }
 

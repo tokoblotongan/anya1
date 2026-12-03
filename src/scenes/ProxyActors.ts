@@ -3,11 +3,15 @@
 // menggantikan AnyaProxy kapan saja selama mengikuti antarmuka ActorView yang sama.
 import * as THREE from "three";
 import { LIGHT_COLORS as LC, LIGHT_TUNE as LT } from "../levels/lightTune";
-import { PROP_COLORS as C } from "../levels/levelConfig";
+import { PROP_COLORS as C, TERRAIN_TUNE } from "../levels/levelConfig";
 import { toon } from "./ToonKit";
 import type { Pose } from "./PlayerController";
 
-export type ActorPose = { x: number; y: number; vx: number; facing: 1 | -1; pose: Pose; grounded: boolean; pushing: boolean; climbing: boolean; frozen: boolean };
+export type ActorPose = {
+  x: number; y: number; vx: number; facing: 1 | -1; pose: Pose;
+  grounded: boolean; pushing: boolean; climbing: boolean; frozen: boolean;
+  groundSlope?: number;
+};
 export interface ActorView { root: THREE.Object3D; update(s: ActorPose, dt: number): void }
 
 /** Material aktor: rim biru lebih kuat dan kabut dikurangi, supaya terbaca di depan latar. */
@@ -32,6 +36,7 @@ export class AnyaProxy implements ActorView {
   private prevVx = 0;
   private prevGrounded = true;
   private dip = 0; // tekuk lutut sesaat saat mendarat
+  private slopeTilt = 0;
 
   constructor(accentHex: string, rimHex: string) {
     const jacket = A(accentHex, 0.9, rimHex, LC.jacketGlow); // titik fokus hangat
@@ -103,6 +108,11 @@ export class AnyaProxy implements ActorView {
     const targetYaw = s.facing > 0 ? Math.PI / 2 - 0.3 : -Math.PI / 2 + 0.3; // sedikit menoleh ke kamera
     this.yaw = lerpAngle(this.yaw, targetYaw, dt * 10);
     this.root.rotation.y = this.yaw;
+    const targetTilt = TERRAIN_TUNE.enabled && s.grounded && !s.climbing && s.groundSlope
+      ? Math.atan(s.groundSlope) * TERRAIN_TUNE.bodyTiltK
+      : 0;
+    this.slopeTilt += (targetTilt - this.slopeTilt) * Math.min(1, dt * 10);
+    this.root.rotation.z = this.slopeTilt;
     const speed = Math.abs(s.vx);
     this.phase += dt * (s.pose === "crawl" ? 7 : 4 + speed * 2.6);
     const sw = Math.sin(this.phase);

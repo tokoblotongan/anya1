@@ -2,13 +2,20 @@
 import * as THREE from "three";
 import type { LevelPlatform } from "./LevelSchema";
 import { POLISH_TUNE } from "./polishTune";
+import type { TerrainSampler } from "./Terrain";
+import { TERRAIN_TUNE } from "./terrainTune";
 import { toon } from "../scenes/ToonKit";
 
 const CT = POLISH_TUNE.contour;
 
-export function buildGroundContour(pl: LevelPlatform, avoid: [number, number][]): THREE.Object3D {
+export function buildGroundContour(
+  pl: LevelPlatform,
+  avoid: [number, number][],
+  terrain?: TerrainSampler,
+): THREE.Object3D {
   const g = new THREE.Group();
-  const top = pl.y + pl.h;
+  const baseTop = pl.y + pl.h;
+  const topAt = (x: number) => baseTop + (TERRAIN_TUNE.enabled && terrain ? terrain.groundY(x) : 0);
   const mat = toon(CT.moundHex, CT.rimK);
   const lipMat = new THREE.MeshBasicMaterial({
     color: CT.topLipHex,
@@ -34,7 +41,7 @@ export function buildGroundContour(pl: LevelPlatform, avoid: [number, number][])
   for (let x = pl.x + 1; x < pl.x + pl.w - 1; x += 2.2 + rnd() * 1.6) {
     if (!free(x)) continue;
     const s = 0.7 + rnd() * 0.8;
-    const my = top - 0.3;
+    const my = topAt(x) - 0.3;
     const mz = -1.3 - rnd() * 3.2;
     const sx = 1.8 * s;
     const sy = 0.5 * s;
@@ -42,8 +49,14 @@ export function buildGroundContour(pl: LevelPlatform, avoid: [number, number][])
     const ry = rnd() * 3;
     put(mounds, x, my, mz, sx, sy, sz, ry);
     put(lips, x, my + sy * 0.88, mz, sx * 0.65, sy * 0.14, sz * 0.45, ry);
-    if (rnd() < 0.7) put(rocks, x + rnd() * 1.5, top + 0.02, -1.0 - rnd() * 2.5, 1.4, 0.65, 1.1, rnd() * 3);
-    if (rnd() < 0.35) put(rocks, x + rnd() * 2, top, 1.2 + rnd() * 1.2, 0.8, 0.4, 0.7, rnd() * 3);
+    if (rnd() < 0.7) {
+      const rx = x + rnd() * 1.5;
+      put(rocks, rx, topAt(rx) + 0.02, -1.0 - rnd() * 2.5, 1.4, 0.65, 1.1, rnd() * 3);
+    }
+    if (rnd() < 0.35) {
+      const rx2 = x + rnd() * 2;
+      put(rocks, rx2, topAt(rx2), 1.2 + rnd() * 1.2, 0.8, 0.4, 0.7, rnd() * 3);
+    }
   }
 
   const make = (geo: THREE.BufferGeometry, mtr: THREE.Material, list: THREE.Matrix4[]) => {

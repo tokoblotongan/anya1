@@ -1,7 +1,8 @@
 // L0 bingkai depan: potongan siluet terpaku di dunia (alpha memudar di tengah & depan Anya) + semak sudut mengikuti kamera.
 import * as THREE from "three";
 import type { LevelData } from "../levels/LevelSchema";
-import { CAMERA_TUNE, FRAME_TUNE as F } from "../levels/levelConfig";
+import { CAMERA_TUNE, FRAME_TUNE as F, TERRAIN_TUNE } from "../levels/levelConfig";
+import { createTerrainSampler } from "../levels/Terrain";
 import { bushClusterGeometry, rng } from "./FoliageGeo";
 import { emitFrameChunk, type FramePools } from "./FrameBuilders";
 import { fadeMaterial, InstPool } from "./InstPool";
@@ -20,6 +21,9 @@ export class ForegroundFrames {
     const cyl = new InstPool(new THREE.CylinderGeometry(1, 1, 1, 8), mat, 220, true);
     const bush = new InstPool(bushClusterGeometry(), mat, 220, true);
     this.pools = { box, cyl, bush, tracks: [], all: [box, cyl, bush] };
+    const terrain = createTerrainSampler(level);
+    const useT = TERRAIN_TUNE.enabled;
+    const mTmp = new THREE.Matrix4();
 
     const r = rng(5);
     level.segments.forEach((s, si) => {
@@ -28,7 +32,19 @@ export class ForegroundFrames {
       const start = si === 0 ? level.bounds.minX + 3 : s.x0 + 3;
       const end = si === level.segments.length - 1 ? level.bounds.maxX + 4 : s.x1 - 2;
       for (let x = start; x < end; x += sMin + r() * (sMax - sMin)) {
+        const before = this.pools.tracks.length;
         emitFrameChunk(frame, si, x, zBase, r, this.pools);
+        if (useT) {
+          const gy = terrain.groundY(x);
+          if (Math.abs(gy) > 1e-5) {
+            for (let k = before; k < this.pools.tracks.length; k++) {
+              const tr = this.pools.tracks[k]!;
+              tr.pool.mesh.getMatrixAt(tr.idx, mTmp);
+              mTmp.elements[13]! += gy;
+              tr.pool.mesh.setMatrixAt(tr.idx, mTmp);
+            }
+          }
+        }
       }
     });
     for (const p of this.pools.all) { p.finish(); scene.add(p.mesh); }

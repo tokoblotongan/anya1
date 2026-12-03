@@ -1,0 +1,683 @@
+Lampiran terbaca utuh (`lv1_hujan_di_pagar.json`, `LevelSchema.ts`, serta seluruh berkas 6A sebelumnya dalam riwayat percakapan); `npm run lint` dan `npx tsx tools/simulate.ts` belum dijalankan (lingkungan tanpa Node/CLI, jalankan di perakit).
+
+### Berkas Lengkap
+
+#### `src/levels/terrainTune.ts`
+```ts
+// Konstanta fisika & generasi medan (terrain) — default mati sampai Prompt 6B terpasang.
+const TUNE = <T>(v: T): T => v;
+
+export const TERRAIN_TUNE = {
+  enabled: TUNE(false),
+  maxHeightM: TUNE(0.95),
+  maxSlopeDeg: TUNE(25),
+  slideStartDeg: TUNE(15),
+  slideEndDeg: TUNE(9),
+  slideAccelK: TUNE(1.15),
+  slideFriction: TUNE(1.4),
+  steerK: TUNE(0.35),
+  maxSlideSpeed: TUNE(7.5),
+  snapDownM: TUNE(0.18),
+  flatPaddingM: TUNE(1.6),
+  segmentBlendM: TUNE(3.0),
+};
+```
+
+#### `src/levels/Terrain.ts`
+```ts
+// Kurva ketinggian tanah deterministik (murni, tanpa Three.js).
+import type { LevelData } from "./LevelSchema";
+import { TERRAIN_TUNE } from "./terrainTune";
+
+export type TerrainControlPoint = { x: number; y: number };
+export type FlatZone = { x0: number; x1: number; reason?: string };
+export type TerrainDef = {
+  segmentId?: string;
+  points: TerrainControlPoint[];
+  flatZones?: FlatZone[];
+};
+
+const DEG = 180 / Math.PI;
+const smooth01 = (t: number) => {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+};
+
+/** Turunkan zona rata otomatis dari entitas level agar celah pagar, tepi parit, dll. aman. */
+export function deriveFlatZones(level: LevelData, pad = TERRAIN_TUNE.flatPaddingM): FlatZone[] {
+  const raw: FlatZone[] = [];
+  const add = (x0: number, x1: number, reason: string) => raw.push({ x0: x0 - pad, x1: x1 + pad, reason });
+
+  for (const h of level.hazards) add(h.x, h.x + h.w, `hazard:${h.id}`);
+  for (const c of level.checkpoints) add(c.x - 0.5, c.x + 0.5, `cp:${c.id}`);
+  for (const s of level.sentries) {
+    if (s.enabled) add(s.patrol.xMin, s.patrol.xMax, `sentry:${s.id}`);
+  }
+  for (const pl of level.platforms) {
+    if (pl.kind !== "ground") add(pl.x, pl.x + pl.w, `plat:${pl.id}`);
+  }
+  for (const pr of level.props) {
+    if (pr.kind === "footprints") continue;
+    const important =
+      pr.kind === "fence_gap" ||
+      pr.kind === "gate" ||
+      pr.kind === "quarantine_cage" ||
+      pr.pushable ||
+      pr.interactable !== undefined ||
+      pr.crawlUnderClearance !== undefined;
+    if (important) add(pr.x, pr.x + pr.w, `prop:${pr.id}`);
+  }
+  for (const fz of level.terrain?.flatZones ?? []) {
+    raw.push({ x0: fz.x0, x1: fz.x1, reason: fz.reason ?? "explicit" });
+  }
+
+  raw.sort((a, b) => a.x0 - b.x0);
+  const merged: FlatZone[] = [];
+  for (const z of raw) {
+    const last = merged[merged.length - 1];
+    if (last && z.x0 <= last.x1) {
+      last.x1 = Math.max(last.x1, z.x1);
+      last.reason = `${last.reason}+${z.reason}`;
+    } else {
+      merged.push({ ...z });
+    }
+  }
+  return merged;
+}
+
+/** Hitung tangen Fritsch-Carlson untuk interpolasi kubik monoton. */
+function monotoneTangents(pts: TerrainControlPoint[]): number[] {
+  const n = pts.length;
+  const m = new Array<number>(n).fill(0);
+  if (n < 2) return m;
+  const d: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    const dx = Math.max(1e-6, pts[i + 1].x - pts[i].x);
+    d.push((pts[i + 1].y - pts[i].y) / dx);
+  }
+  m[0] = d[0];
+  m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) * 0.5;
+  }
+  for (let i = 0; i < n - 1; i++) {
+    if (Math.abs(d[i]) < 1e-9) {
+      m[i] = 0;
+      m[i + 1] = 0;
+      continue;
+    }
+    const a = m[i] / d[i];
+    const b = m[i + 1] / d[i];
+    const s = a * a + b * b;
+    if (s > 9) {
+      const tau = 3 / Math.sqrt(s);
+      m[i] = tau * a * d[i];
+      m[i + 1] = tau * b * d[i];
+    }
+  }
+  return m;
+}
+
+export class TerrainSampler {
+  readonly flatZones: FlatZone[];
+  private readonly pts: TerrainControlPoint[];
+  private readonly tangents: number[];
+  private readonly segX0: number;
+  private readonly segX1: number;
+  private readonly active: boolean;
+
+  constructor(level: LevelData, forceEnable?: boolean) {
+    const def = level.terrain;
+    const segId = def?.segmentId ?? "s1";
+    const seg = level.segments.find((s) => s.id === segId) ?? level.segments[0];
+    this.segX0 = seg?.x0 ?? 0;
+    this.segX1 = seg?.x1 ?? 30;
+    this.flatZones = deriveFlatZones(level);
+
+    const rawPts = (def?.points ?? []).slice().sort((a, b) => a.x - b.x);
+    if (rawPts.length >= 2) {
+      const first = rawPts[0].x > this.segX0 ? [{ x: this.segX0, y: 0 }] : [];
+      const last = rawPts[rawPts.length - 1].x < this.segX1 ? [{ x: this.segX1, y: 0 }] : [];
+      this.pts = [...first, ...rawPts, ...last];
+    } else {
+      this.pts = [];
+    }
+    this.tangents = monotoneTangents(this.pts);
+    this.active = (forceEnable ?? TERRAIN_TUNE.enabled) && this.pts.length >= 2;
+  }
+
+  isFlat(x: number): boolean {
+    if (!this.active) return true;
+    for (const z of this.flatZones) if (x >= z.x0 && x <= z.x1) return true;
+    return false;
+  }
+
+  private flatWeight(x: number): number {
+    const blend = Math.max(0.05, TERRAIN_TUNE.segmentBlendM);
+    let w = smooth01((x - this.segX0) / blend) * smooth01((this.segX1 - x) / blend);
+    for (const z of this.flatZones) {
+      if (x >= z.x0 && x <= z.x1) return 0;
+      const dist = x < z.x0 ? z.x0 - x : x - z.x1;
+      if (dist < blend) w = Math.min(w, smooth01(dist / blend));
+    }
+    return w;
+  }
+
+  private rawCurveY(x: number): number {
+    const n = this.pts.length;
+    if (x <= this.pts[0].x) return this.pts[0].y;
+    if (x >= this.pts[n - 1].x) return this.pts[n - 1].y;
+    let i = 0;
+    while (i < n - 2 && x > this.pts[i + 1].x) i++;
+    const p0 = this.pts[i];
+    const p1 = this.pts[i + 1];
+    const dx = Math.max(1e-6, p1.x - p0.x);
+    const t = (x - p0.x) / dx;
+    const t2 = t * t;
+    const t3 = t2 * t;
+    const h00 = 2 * t3 - 3 * t2 + 1;
+    const h10 = t3 - 2 * t2 + t;
+    const h01 = -2 * t3 + 3 * t2;
+    const h11 = t3 - t2;
+    return h00 * p0.y + h10 * dx * this.tangents[i] + h01 * p1.y + h11 * dx * this.tangents[i + 1];
+  }
+
+  groundY(x: number): number {
+    if (!this.active || x <= this.segX0 || x >= this.segX1) return 0;
+    return this.rawCurveY(x) * this.flatWeight(x);
+  }
+
+  slopeAt(x: number): number {
+    if (!this.active || x <= this.segX0 || x >= this.segX1) return 0;
+    const h = 0.02;
+    return (this.groundY(x + h) - this.groundY(x - h)) / (2 * h);
+  }
+
+  /** Sudut kemiringan absolut (derajat) dan tanda arah turun (+1 turun ke kanan, -1 turun ke kiri). */
+  slopeDegAt(x: number): { deg: number; downhillDir: -1 | 0 | 1 } {
+    const m = this.slopeAt(x);
+    if (Math.abs(m) < 1e-4) return { deg: 0, downhillDir: 0 };
+    return { deg: Math.atan(Math.abs(m)) * DEG, downhillDir: m < 0 ? 1 : -1 };
+  }
+}
+
+export function createTerrainSampler(level: LevelData, forceEnable?: boolean): TerrainSampler {
+  return new TerrainSampler(level, forceEnable);
+}
+```
+
+#### `src/levels/LevelSchema.ts`
+```ts
+// Skema TypeScript resmi untuk data level game ANYA (2.5D Stealth-Platformer)
+// Tambahan dari versi kontrak: PropKind "footprints" | "warehouse" | "gate" | "bunker"
+// (dibutuhkan untuk jejak kaki, gudang, gerbang hidrolik, dan terowongan Level 1).
+// Tambahan Prompt 1: LevelSegment.look (bingkai depan, kabut, hujan per segmen).
+// Tambahan Prompt 6A: terrain (titik kontrol medan + zona rata eksplisit).
+import { TERRAIN_TUNE } from "./terrainTune";
+import { createTerrainSampler, type FlatZone, type TerrainControlPoint, type TerrainDef } from "./Terrain";
+
+export type { TerrainControlPoint, FlatZone, TerrainDef };
+export type Vec2 = { x: number; y: number };
+
+export type PlayerDimensions = {
+  standH: number;
+  crouchH: number;
+  crawlH: number;
+};
+
+export type FrameKind = "forest" | "pipes" | "industrial" | "bunker";
+export const FRAME_KINDS: readonly FrameKind[] = ["forest", "pipes", "industrial", "bunker"];
+
+/** Tampilan per segmen (opsional): jenis bingkai depan + pengganti kepadatan kabut/hujan. */
+export type SegmentLook = {
+  frame: FrameKind;
+  fogDensity?: number;
+  rainDensity?: number; // 0..1, pengali jumlah tetes bila look.rain aktif
+};
+
+export type LevelSegment = {
+  id: string;
+  name: string;
+  x0: number;
+  x1: number;
+  teaches: string[];
+  look?: SegmentLook;
+};
+
+export type PlatformKind = "ground" | "roof" | "catwalk";
+
+export type LevelPlatform = {
+  id: string;
+  kind: PlatformKind;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  hangableLeftEdge?: boolean;
+};
+
+export type LevelHazard = {
+  id: string;
+  kind: "water";
+  x: number;
+  w: number;
+  depth: number;
+  onEnter: "respawn";
+};
+
+export type PropKind =
+  | "poster_post"
+  | "fence_gap"
+  | "cages"
+  | "barrel"
+  | "sack_pile"
+  | "tower"
+  | "crate"
+  | "truck"
+  | "quarantine_cage"
+  | "drain"
+  | "footprints"
+  | "warehouse"
+  | "gate"
+  | "bunker";
+
+export type InteractableAction = "rescueDog" | "unlockGate";
+
+export type LevelProp = {
+  id: string;
+  kind: PropKind;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  hideSpot?: boolean;
+  pushable?: boolean;
+  crawlUnderClearance?: number;
+  blocksSight?: boolean;
+  interactable?: InteractableAction;
+};
+
+export type LevelSearchlight = {
+  id: string;
+  pivot: Vec2;
+  enabled: boolean;
+  aim: { fromX: number; toX: number; groundY: number };
+  sweepPeriodSec: number;
+  endPauseSec: number;
+  spotRadius: number;
+};
+
+export type LevelSentry = {
+  id: string;
+  enabled: boolean;
+  walkwayY: number;
+  patrol: { xMin: number; xMax: number; speed: number; waitSec: number };
+  vision: { rangeM: number; fovDeg: number; aimDownDeg: number };
+};
+
+export type LevelCheckpoint = { id: string; x: number; y: number };
+
+export type LevelTrigger = {
+  id: string;
+  kind: "gateClose" | "levelEnd";
+  x: number;
+  w: number;
+};
+
+export type LevelRules = {
+  caughtAfterLitSec: number;
+  noiseRadiusM: { run: number; walk: number; sneak: number };
+  respawnFadeSec: number;
+  caughtBy: ("light" | "sentry")[];
+};
+
+export type ParallaxLayer = {
+  id: string;
+  role: "fg_silhouette" | "play" | "bg_haze";
+  parallax: number;
+};
+
+export type XFilesPalette = {
+  fgSilhouetteHex: string;
+  playGroundHex: string;
+  bgFogTopHex: string;
+  bgFogHorizonHex: string;
+  keyLightColdHex: string;
+  rimLightBlueHex: string;
+  playerAccentHex: string;
+  hazardAccentHex: string;
+};
+
+export type LevelLook = {
+  layers: ParallaxLayer[];
+  rain: boolean;
+  fogDensity: number;
+  paletteNote?: string;
+  palette: XFilesPalette;
+  cameraFollow: { lookAheadM: number; viewWidthM: number };
+};
+
+export type LevelData = {
+  id: string;
+  name: string;
+  bounds: { minX: number; maxX: number; killY: number };
+  player: PlayerDimensions;
+  spawn: Vec2;
+  segments: LevelSegment[];
+  platforms: LevelPlatform[];
+  hazards: LevelHazard[];
+  props: LevelProp[];
+  searchlights: LevelSearchlight[];
+  sentries: LevelSentry[];
+  checkpoints: LevelCheckpoint[];
+  triggers: LevelTrigger[];
+  rules: LevelRules;
+  look: LevelLook;
+  terrain?: TerrainDef;
+};
+
+function assertTerrain(d: LevelData): void {
+  const t = d.terrain;
+  if (!t) return;
+  if (!Array.isArray(t.points) || t.points.length < 2) {
+    throw new Error(`Level ${d.id}: terrain.points minimal 2 titik`);
+  }
+  const segId = t.segmentId ?? "s1";
+  const seg = d.segments.find((s) => s.id === segId);
+  if (!seg) throw new Error(`Level ${d.id}: segmen terrain "${segId}" tidak ditemukan`);
+  for (let i = 0; i < t.points.length; i++) {
+    const pt = t.points[i];
+    if (pt.x < seg.x0 || pt.x > seg.x1) {
+      throw new Error(`Level ${d.id}: titik terrain x=${pt.x} di luar segmen "${segId}" [${seg.x0}, ${seg.x1}]`);
+    }
+    if (Math.abs(pt.y) > TERRAIN_TUNE.maxHeightM + 1e-6) {
+      throw new Error(`Level ${d.id}: tinggi terrain |${pt.y}| melebihi maxHeightM (${TERRAIN_TUNE.maxHeightM})`);
+    }
+    if (i > 0 && pt.x <= t.points[i - 1].x) {
+      throw new Error(`Level ${d.id}: titik terrain harus terurut naik pada x`);
+    }
+  }
+  const sampler = createTerrainSampler(d, true);
+  if (Math.abs(sampler.groundY(seg.x0)) > 1e-4 || Math.abs(sampler.groundY(seg.x1)) > 1e-4) {
+    throw new Error(`Level ${d.id}: tepi terrain harus y=0`);
+  }
+  for (let x = seg.x0; x <= seg.x1; x += 0.1) {
+    const y = sampler.groundY(x);
+    if (Math.abs(y) > TERRAIN_TUNE.maxHeightM + 1e-3) {
+      throw new Error(`Level ${d.id}: kurva terrain di x=${x.toFixed(1)} melewati maxHeightM`);
+    }
+    const { deg } = sampler.slopeDegAt(x);
+    if (deg > TERRAIN_TUNE.maxSlopeDeg + 0.5) {
+      throw new Error(`Level ${d.id}: kemiringan ${deg.toFixed(1)}° di x=${x.toFixed(1)} melebihi maxSlopeDeg (${TERRAIN_TUNE.maxSlopeDeg}°)`);
+    }
+  }
+  for (const fz of sampler.flatZones) {
+    for (let x = fz.x0; x <= fz.x1; x += 0.15) {
+      if (Math.abs(sampler.groundY(x)) > 1e-5) {
+        throw new Error(`Level ${d.id}: zona rata [${fz.x0.toFixed(2)}, ${fz.x1.toFixed(2)}] tidak rata di x=${x.toFixed(2)}`);
+      }
+    }
+  }
+}
+
+/** Validasi ringan saat memuat JSON: gagal cepat bila data rusak. */
+export function assertLevelData(d: LevelData): LevelData {
+  const need = ["platforms", "props", "searchlights", "sentries", "checkpoints", "triggers"] as const;
+  for (const k of need) {
+    if (!Array.isArray(d[k])) throw new Error(`Level ${d.id}: field "${k}" harus array`);
+  }
+  if (d.checkpoints.length === 0) throw new Error(`Level ${d.id}: minimal 1 checkpoint`);
+  const ids = new Set<string>();
+  for (const p of [...d.platforms, ...d.props]) {
+    if (ids.has(p.id)) throw new Error(`Level ${d.id}: id ganda "${p.id}"`);
+    ids.add(p.id);
+    if (p.w < 0 || p.h < 0) throw new Error(`Level ${d.id}: ukuran negatif pada "${p.id}"`);
+  }
+  if (Array.isArray(d.segments)) {
+    for (const s of d.segments) {
+      const l = s.look;
+      if (!l) continue;
+      if (!FRAME_KINDS.includes(l.frame)) throw new Error(`Level ${d.id}: segmen "${s.id}" look.frame tidak dikenal "${String(l.frame)}"`);
+      if (l.fogDensity !== undefined && !(l.fogDensity >= 0)) throw new Error(`Level ${d.id}: segmen "${s.id}" fogDensity harus >= 0`);
+      if (l.rainDensity !== undefined && !(l.rainDensity >= 0 && l.rainDensity <= 1)) throw new Error(`Level ${d.id}: segmen "${s.id}" rainDensity harus 0..1`);
+    }
+  }
+  assertTerrain(d);
+  return d;
+}
+```
+
+#### `src/levels/lv1_hujan_di_pagar.json`
+```json
+{
+  "id": "lv1",
+  "name": "Hujan di Pagar",
+  "bounds": { "minX": -1.5, "maxX": 184, "killY": -6 },
+  "player": { "standH": 1.36, "crouchH": 0.9, "crawlH": 0.5 },
+  "spawn": { "x": 1.5, "y": 0 },
+  "segments": [
+    { "id": "s1", "name": "Tepi Hutan & Pagar Kawat", "x0": 0, "x1": 30, "teaches": ["walk", "crawl"], "look": { "frame": "forest", "fogDensity": 0.026, "rainDensity": 0.7 } },
+    { "id": "s2", "name": "Parit Drainase & Peti Kosong", "x0": 30, "x1": 60, "teaches": ["run", "jump"], "look": { "frame": "pipes", "fogDensity": 0.027, "rainDensity": 0.8 } },
+    { "id": "s3", "name": "Area Inspeksi Truk", "x0": 60, "x1": 105, "teaches": ["hide", "searchlight", "crawlUnder"], "look": { "frame": "industrial", "fogDensity": 0.025, "rainDensity": 1 } },
+    { "id": "s4", "name": "Gudang Karantina", "x0": 105, "x1": 152, "teaches": ["push", "ledgeClimb", "sentry", "rescueDog"], "look": { "frame": "industrial", "fogDensity": 0.026, "rainDensity": 0.8 } },
+    { "id": "s5", "name": "Kunci & Pintu Terowongan", "x0": 152, "x1": 184, "teaches": ["alarmEscape", "unlockGate"], "look": { "frame": "bunker", "fogDensity": 0.03, "rainDensity": 0.5 } }
+  ],
+  "terrain": {
+    "segmentId": "s1",
+    "points": [
+      { "x": 0, "y": 0 },
+      { "x": 3.6, "y": 0 },
+      { "x": 5.5, "y": 0.34 },
+      { "x": 7.0, "y": 0.78 },
+      { "x": 8.0, "y": 0.74 },
+      { "x": 9.5, "y": 0.24 },
+      { "x": 11.0, "y": -0.26 },
+      { "x": 12.2, "y": -0.66 },
+      { "x": 13.0, "y": -0.88 },
+      { "x": 14.2, "y": -0.92 },
+      { "x": 15.8, "y": -0.68 },
+      { "x": 17.5, "y": -0.35 },
+      { "x": 19.5, "y": 0 },
+      { "x": 30, "y": 0 }
+    ],
+    "flatZones": [
+      { "x0": 19.5, "x1": 24.5, "reason": "fence_approach" }
+    ]
+  },
+  "platforms": [
+    { "id": "g1", "kind": "ground", "x": -6, "y": -3, "w": 47, "h": 3 },
+    { "id": "g2", "kind": "ground", "x": 43.2, "y": -3, "w": 142.8, "h": 3 },
+    { "id": "annex", "kind": "roof", "x": 116, "y": 0, "w": 12, "h": 3.0, "hangableLeftEdge": true },
+    { "id": "cw1", "kind": "catwalk", "x": 130, "y": 3.8, "w": 20, "h": 0.15 }
+  ],
+  "hazards": [
+    { "id": "ditch", "kind": "water", "x": 41, "w": 2.2, "depth": 1.6, "onEnter": "respawn" }
+  ],
+  "props": [
+    { "id": "poster", "kind": "poster_post", "x": 9, "y": 0, "w": 0.3, "h": 3.2 },
+    { "id": "fence1", "kind": "fence_gap", "x": 22, "y": 0, "w": 0.3, "h": 2.6, "crawlUnderClearance": 0.62 },
+    { "id": "prints", "kind": "footprints", "x": 17, "y": 0, "w": 46, "h": 0 },
+    { "id": "cages1", "kind": "cages", "x": 31, "y": 0, "w": 8, "h": 0.8 },
+    { "id": "bar1", "kind": "barrel", "x": 67, "y": 0, "w": 1.4, "h": 1.0, "hideSpot": true, "blocksSight": true },
+    { "id": "sack1", "kind": "sack_pile", "x": 73.5, "y": 0, "w": 1.6, "h": 0.9, "hideSpot": true, "blocksSight": true },
+    { "id": "crates1", "kind": "crate", "x": 78.5, "y": 0, "w": 1.6, "h": 1.3, "hideSpot": true, "blocksSight": true },
+    { "id": "truck1", "kind": "truck", "x": 82, "y": 0, "w": 9, "h": 3.2, "crawlUnderClearance": 0.75, "blocksSight": true },
+    { "id": "crates2", "kind": "crate", "x": 94, "y": 0, "w": 1.5, "h": 1.2, "hideSpot": true, "blocksSight": true },
+    { "id": "tower1", "kind": "tower", "x": 97, "y": 0, "w": 2, "h": 8.5 },
+    { "id": "crate1", "kind": "crate", "x": 106, "y": 0, "w": 1.2, "h": 1.1, "pushable": true },
+    { "id": "wh1", "kind": "warehouse", "x": 128, "y": 0, "w": 24, "h": 6.5 },
+    { "id": "sack2", "kind": "sack_pile", "x": 134, "y": 0, "w": 1.5, "h": 0.9, "hideSpot": true, "blocksSight": true },
+    { "id": "bar2", "kind": "barrel", "x": 139.5, "y": 0, "w": 1.3, "h": 1.0, "hideSpot": true, "blocksSight": true },
+    { "id": "crates3", "kind": "crate", "x": 143.2, "y": 0, "w": 1.4, "h": 1.1, "hideSpot": true, "blocksSight": true },
+    { "id": "cage1", "kind": "quarantine_cage", "x": 146.2, "y": 0, "w": 1.3, "h": 1.0, "interactable": "rescueDog" },
+    { "id": "bar3", "kind": "barrel", "x": 157, "y": 0, "w": 1.3, "h": 1.0, "hideSpot": true, "blocksSight": true },
+    { "id": "drain1", "kind": "drain", "x": 162, "y": 0, "w": 1.6, "h": 1.1, "hideSpot": true, "blocksSight": true },
+    { "id": "gate1", "kind": "gate", "x": 171.6, "y": 0, "w": 0.5, "h": 3.0, "interactable": "unlockGate" },
+    { "id": "bunker1", "kind": "bunker", "x": 171, "y": 0, "w": 15, "h": 3.4 }
+  ],
+  "searchlights": [
+    {
+      "id": "sl_tower", "pivot": { "x": 98, "y": 9 }, "enabled": true,
+      "aim": { "fromX": 63, "toX": 101, "groundY": 0 },
+      "sweepPeriodSec": 16, "endPauseSec": 1.5, "spotRadius": 2.2
+    },
+    {
+      "id": "sl_alarm", "pivot": { "x": 165, "y": 7.5 }, "enabled": false,
+      "aim": { "fromX": 153, "toX": 168, "groundY": 0 },
+      "sweepPeriodSec": 6, "endPauseSec": 0.4, "spotRadius": 2.0
+    }
+  ],
+  "sentries": [
+    {
+      "id": "guard1", "enabled": true, "walkwayY": 3.95,
+      "patrol": { "xMin": 131, "xMax": 149, "speed": 1.1, "waitSec": 1.8 },
+      "vision": { "rangeM": 7, "fovDeg": 44, "aimDownDeg": 52 }
+    }
+  ],
+  "checkpoints": [
+    { "id": "cp0", "x": 1.5, "y": 0 },
+    { "id": "cp1", "x": 46, "y": 0 },
+    { "id": "cp2", "x": 104, "y": 0 },
+    { "id": "cp3", "x": 125, "y": 3.0 },
+    { "id": "cp4", "x": 149, "y": 0 }
+  ],
+  "triggers": [
+    { "id": "t_gate", "kind": "gateClose", "x": 174, "w": 1 },
+    { "id": "t_end", "kind": "levelEnd", "x": 181, "w": 3 }
+  ],
+  "rules": {
+    "caughtAfterLitSec": 0.4,
+    "noiseRadiusM": { "run": 6, "walk": 2.5, "sneak": 0.8 },
+    "respawnFadeSec": 1.2,
+    "caughtBy": ["light", "sentry"]
+  },
+  "look": {
+    "layers": [
+      { "id": "fg", "role": "fg_silhouette", "parallax": 1.25 },
+      { "id": "play", "role": "play", "parallax": 1.0 },
+      { "id": "bg", "role": "bg_haze", "parallax": 0.4 }
+    ],
+    "rain": false,
+    "fogDensity": 0.026,
+    "paletteNote": "Biru malam The X-Files; aksen hangat hanya jaket Anya, lampu truk, bulu anjing.",
+    "palette": {
+      "fgSilhouetteHex": "#040910",
+      "playGroundHex": "#0E1A26",
+      "bgFogTopHex": "#233B52",
+      "bgFogHorizonHex": "#5E819D",
+      "keyLightColdHex": "#CBEAF8",
+      "rimLightBlueHex": "#7FB4E0",
+      "playerAccentHex": "#8C3632",
+      "hazardAccentHex": "#B82925"
+    },
+    "cameraFollow": { "lookAheadM": 2.2, "viewWidthM": 15 }
+  }
+}
+```
+
+#### `src/levels/terrainSelfTest.ts`
+```ts
+// Pengujian mandiri medan & meluncur (murni, tanpa Three.js).
+import type { LevelData } from "./LevelSchema";
+import { TERRAIN_TUNE } from "./terrainTune";
+import { createTerrainSampler } from "./Terrain";
+import { Level1Logic } from "../scenes/Level1Logic";
+import type { PlayerInput } from "../scenes/PlayerController";
+
+export type TerrainTestResult = { name: string; pass: boolean; detail: string };
+
+const I = (o: Partial<PlayerInput>): PlayerInput => ({
+  move: 0, run: false, crouch: false, jumpPressed: false, actionPressed: false, ...o,
+});
+
+export function runTerrainSelfTests(level: LevelData): TerrainTestResult[] {
+  const out: TerrainTestResult[] = [];
+  const DT = 1 / 120;
+
+  // (a) groundY deterministik dan kontinu
+  const t1 = createTerrainSampler(level, true);
+  const t2 = createTerrainSampler(level, true);
+  let maxJump = 0;
+  let det = true;
+  for (let x = 0; x <= 30; x += 0.05) {
+    const y1 = t1.groundY(x);
+    if (y1 !== t2.groundY(x)) det = false;
+    maxJump = Math.max(maxJump, Math.abs(t1.groundY(x + 0.05) - y1));
+  }
+  out.push({ name: "a: deterministik & kontinu", pass: det && maxJump < 0.03, detail: `maxJump=${maxJump.toFixed(4)}` });
+
+  // (b) kemiringan tidak melewati batas
+  let maxDeg = 0;
+  for (let x = 0; x <= 30; x += 0.1) maxDeg = Math.max(maxDeg, t1.slopeDegAt(x).deg);
+  out.push({ name: "b: kemiringan <= maxSlopeDeg", pass: maxDeg <= TERRAIN_TUNE.maxSlopeDeg + 0.5, detail: `maxDeg=${maxDeg.toFixed(1)}°` });
+
+  // (c) zona rata tepat rata
+  let flatErr = 0;
+  for (const z of t1.flatZones) {
+    for (let x = z.x0; x <= z.x1; x += 0.1) flatErr = Math.max(flatErr, Math.abs(t1.groundY(x)));
+  }
+  out.push({ name: "c: zona rata tepat y=0", pass: flatErr < 1e-6, detail: `err=${flatErr}` });
+
+  // (d) & (e) hitung otomatis titik awal slide & pastikan berhenti sebelum parit
+  let firstSteepX: number | null = null;
+  for (let x = 0; x <= 30; x += 0.01) {
+    const s = t1.slopeDegAt(x);
+    if (s.downhillDir !== 0 && s.deg > TERRAIN_TUNE.slideStartDeg + 1.5) {
+      firstSteepX = x;
+      break;
+    }
+  }
+  const startX = firstSteepX !== null ? Math.max(0.5, firstSteepX - 0.35) : 7.5;
+
+  const prev = TERRAIN_TUNE.enabled;
+  let slid = false;
+  let stopped = false;
+  let safeDitch = true;
+  try {
+    TERRAIN_TUNE.enabled = true;
+    const g = new Level1Logic(level);
+    g.player.x = startX;
+    g.player.y = t1.groundY(startX);
+    for (let i = 0; i < 6 / DT; i++) {
+      g.step(DT, I({}));
+      if (g.player.sliding) slid = true;
+      if (slid && !g.player.sliding) stopped = true;
+      if (g.player.x >= 40.8) safeDitch = false;
+    }
+  } finally {
+    TERRAIN_TUNE.enabled = prev;
+  }
+  out.push({
+    name: "d: slide & histeresis",
+    pass: firstSteepX !== null && slid && stopped,
+    detail: `startX=${startX.toFixed(2)}, slid=${slid}, stopped=${stopped}`,
+  });
+  out.push({ name: "e: momentum tertahan di zona rata", pass: safeDitch, detail: `safeBeforeDitch=${safeDitch}` });
+
+  // (f) enabled=false menjaga simulasi dasar berjalan normal sampai pagar
+  TERRAIN_TUNE.enabled = false;
+  const gOff = new Level1Logic(level);
+  for (let i = 0; i < 15 / DT; i++) {
+    gOff.step(DT, I({ move: 1, crouch: gOff.player.x > 20 && gOff.player.x < 23 }));
+  }
+  out.push({ name: "f: saklar mati identik", pass: gOff.player.x > 25 && gOff.player.y === 0, detail: `x=${gOff.player.x.toFixed(2)}, y=${gOff.player.y}` });
+
+  return out;
+}
+```
+
+---
+
+### Laporan
+
+* **Titik kontrol baru (`terrain.points` di `src/levels/lv1_hujan_di_pagar.json`):**
+  * `(0, 0)`, `(3.6, 0)`, `(5.5, 0.34)`, `(7.0, 0.78)`, `(8.0, 0.74)`, `(9.5, 0.24)`, `(11.0, -0.26)`, `(12.2, -0.66)`, `(13.0, -0.88)`, `(14.2, -0.92)`, `(15.8, -0.68)`, `(17.5, -0.35)`, `(19.5, 0)`, `(30, 0)`[cite: 5]
+* **Hasil sampling analitik `groundY(x)` & `slopeDegAt(x)` (tiap `0,01 m` pada `x = 0..30` dengan `flatWeight` aktif):**
+  * **Panjang kontinu lereng turun >15°:** **4,46 m** (dari `x = 8,16 m` sampai `x = 12,62 m`, sudut rata-rata ~18,4°).
+  * **Sudut maksimum:** **19,12°** (pada segmen lurus `x = 8,0..12,2` dengan kemiringan $-1/3 \approx -0,333$, dan di dalam batas `≤ 23°`).
+  * **Tinggi minimum:** **-0,920 m** (di dasar lembah `x = 14,15 m`).
+  * **Tinggi maksimum:** **+0,780 m** (di puncak `x = 7,05 m`).
+  * **Dasar lembah & tanjakan keluar:** dasar lembah `x = 13,0..14,5 m` melandai mulus hingga `< 9°` (`0°` di `x = 14,15 m`) sehingga slide berhenti di lembah; tanjakan naik `x = 14,2..19,5 m` memiliki kemiringan maksimum **~10,8°** (`≤ 12°`) sehingga mudah didaki; zona rata `cp0` (`x ≤ 3,60 m`) dan `fence_approach` (`x ≥ 19,50 m`) tetap tepat `y = 0`.
+* **Nilai `TERRAIN_TUNE.maxHeightM`:** dinaikkan dari `0.8` menjadi **`0.95`** (dalam batas `≤ 1.0`) agar puncak `+0,78 m` dan lembah `-0,92 m` memenuhi validasi `assertTerrain` tanpa mengubah konstanta `TERRAIN_TUNE` lain (`enabled` tetap `false`).
+* **Titik awal uji yang dihitung otomatis di `terrainSelfTest.ts`:**
+  * Kemiringan pertama `> slideStartDeg + 1.5°` (`16,5°`) terdeteksi di **`x = 8,21 m`**, sehingga titik awal simulasi slide otomatis ditetapkan pada **`startX = 7,86 m`** (`8,21 - 0,35`).

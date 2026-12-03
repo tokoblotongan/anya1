@@ -5,6 +5,8 @@ import { REFLECT_TUNE as T } from "../levels/fxTune";
 import type { LevelData, LevelSearchlight } from "../levels/LevelSchema";
 import { LIGHT_COLORS } from "../levels/lightTune";
 import { POLISH_TUNE } from "../levels/polishTune";
+import { createTerrainSampler, type TerrainSampler } from "../levels/Terrain";
+import { TERRAIN_TUNE } from "../levels/terrainTune";
 import { searchlightSpotX } from "./Detection";
 import { lowTier } from "./FxKit";
 import { collectReflections, type PuddleSpot } from "./ReflectionSources";
@@ -121,8 +123,10 @@ export class PuddleFX {
   private ripples: Ripple[] = [];
   private timer = 0.5;
   private mats: THREE.Material[] = [];
+  private terrain: TerrainSampler;
 
   constructor(private scene: THREE.Scene, level: LevelData) {
+    this.terrain = createTerrainSampler(level);
     const { streaks, puddles } = collectReflections(level);
     this.puddles = puddles;
 
@@ -223,7 +227,8 @@ export class PuddleFX {
         for (const d of this.dyn) {
           d.on += ((lightOn[d.l.id] ? 1 : 0) - d.on) * k;
           const x = searchlightSpotX(d.l, time);
-          place(this.streakMesh, d.i, x, d.l.aim.groundY + 0.025, 0.2 + T.searchLen / 2, T.searchWidth, T.searchLen);
+          const gy = TERRAIN_TUNE.enabled ? this.terrain.groundY(x) : 0;
+          place(this.streakMesh, d.i, x, d.l.aim.groundY + gy + 0.025, 0.2 + T.searchLen / 2, T.searchWidth, T.searchLen);
           this.kAttr.setX(d.i, T.searchK * d.on);
         }
         this.streakMesh.instanceMatrix.needsUpdate = true;

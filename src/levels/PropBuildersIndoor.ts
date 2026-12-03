@@ -3,11 +3,13 @@ import * as THREE from "three";
 import type { LevelHazard, LevelPlatform, LevelProp } from "./LevelSchema";
 import { PROP_COLORS as C, RENDER_TUNE } from "./levelConfig";
 import { POLISH_TUNE } from "./polishTune";
+import type { TerrainSampler } from "./Terrain";
+import { TERRAIN_TUNE } from "./terrainTune";
+import { groundTexture, radialTexture, toon } from "../scenes/ToonKit";
+import { box, cyl, wireCage } from "./PropBuilders";
 
 const FRONT_Z = 5; // tepi depan lantai; sisanya membentang ke belakang
 const midZ = FRONT_Z - RENDER_TUNE.groundDepthM / 2;
-import { groundTexture, radialTexture, toon } from "../scenes/ToonKit";
-import { box, cyl, wireCage } from "./PropBuilders";
 
 export function buildPlatform(pl: LevelPlatform, groundHex: string): THREE.Object3D {
   if (pl.kind === "ground") {
@@ -53,18 +55,34 @@ export function buildWater(h: LevelHazard): THREE.Object3D {
   return g;
 }
 
-/** Genangan air di tanah yang memantulkan cahaya sorot. */
-export function buildPuddles(fromX: number, toX: number, avoid: [number, number][]): THREE.Object3D {
+/** Genangan air di tanah yang memantulkan cahaya sorot (mengikuti groundY bila enabled). */
+export function buildPuddles(
+  fromX: number,
+  toX: number,
+  avoid: [number, number][],
+  terrain?: TerrainSampler,
+): THREE.Object3D {
   const g = new THREE.Group();
   const mat = new THREE.MeshPhongMaterial({ color: "#0A141D", specular: "#9FC4DD", shininess: 120, transparent: true, opacity: 0.9 });
   let seed = 7;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const useT = TERRAIN_TUNE.enabled && !!terrain;
   for (let x = fromX; x < toX; x += 2.5 + rnd() * 4) {
+    const r = 0.5 + rnd() * 0.9;
+    const sx = 1.6 + rnd();
+    const sz = 0.5 + rnd() * 0.4;
+    const z = 0.3 + rnd() * 2.2;
     if (avoid.some(([a, b]) => x > a - 1 && x < b + 1)) continue;
-    const m = new THREE.Mesh(new THREE.CircleGeometry(0.5 + rnd() * 0.9, 16), mat);
+    let py = 0;
+    if (useT) {
+      if (terrain!.slopeDegAt(x).deg >= TERRAIN_TUNE.puddleMaxSlopeDeg) continue;
+      const hw = r * sx;
+      py = Math.min(terrain!.groundY(x - hw), terrain!.groundY(x), terrain!.groundY(x + hw));
+    }
+    const m = new THREE.Mesh(new THREE.CircleGeometry(r, 16), mat);
     m.rotation.x = -Math.PI / 2;
-    m.scale.set(1.6 + rnd(), 0.5 + rnd() * 0.4, 1);
-    m.position.set(x, 0.008, 0.3 + rnd() * 2.2);
+    m.scale.set(sx, sz, 1);
+    m.position.set(x, py + 0.008, z);
     g.add(m);
   }
   return g;

@@ -1,7 +1,8 @@
 // Simulasi alur Level 1 (murni, tanpa Three.js) — bisa diuji headless.
 // Level1Scene hanya membaca state ini untuk render + memutar event audio/visual.
 import type { LevelData, LevelProp } from "../levels/LevelSchema";
-import { DETECT_TUNE, DOG_TUNE, PLAYER_TUNE } from "../levels/levelConfig";
+import { DETECT_TUNE, DOG_TUNE, PLAYER_TUNE, TERRAIN_TUNE } from "../levels/levelConfig";
+import { createTerrainSampler, type TerrainSampler } from "../levels/Terrain";
 import { type Box, createPlayer, PlayerController, type PlayerInput, type PlayerState, type Pushable } from "./PlayerController";
 import {
   createSentry, hearNoise, isHidden, litBySearchlight, noiseRadius, sentrySees, type SentryState, stepSentry,
@@ -15,6 +16,7 @@ export type DogState = { x: number; y: number; vx: number; facing: 1 | -1; free:
 
 export class Level1Logic {
   readonly ctrl: PlayerController;
+  readonly terrain: TerrainSampler;
   player: PlayerState;
   crates: Pushable[];
   sentries: SentryState[];
@@ -37,8 +39,10 @@ export class Level1Logic {
   private lastRun = false;
 
   constructor(readonly level: LevelData) {
-    this.ctrl = new PlayerController(level.player);
-    this.player = createPlayer(level.spawn.x, level.spawn.y);
+    this.terrain = createTerrainSampler(level);
+    this.ctrl = new PlayerController(level.player, this.terrain);
+    const spawnY = TERRAIN_TUNE.enabled ? this.terrain.groundY(level.spawn.x) : level.spawn.y;
+    this.player = createPlayer(level.spawn.x, spawnY);
     this.crates = level.props.filter((p) => p.pushable).map((p) => ({
       id: p.id, x0: p.x, y0: p.y, x1: p.x + p.w, y1: p.y + p.h, w: p.w, h: p.h,
     }));
@@ -139,7 +143,8 @@ export class Level1Logic {
     d.vx += (want - d.vx) * Math.min(1, dt * 8);
     d.x += d.vx * dt;
     if (Math.abs(d.vx) > 0.2) d.facing = d.vx > 0 ? 1 : -1;
-    d.y += (groundTopAt(this.solids(), d.x, p.y + 0.6) - d.y) * Math.min(1, dt * 14);
+    const top = groundTopAt(this.solids(), d.x, p.y + 0.6, TERRAIN_TUNE.enabled ? this.terrain : undefined);
+    d.y += (top - d.y) * Math.min(1, dt * 14);
     d.crawl = p.pose !== "stand";
   }
 
@@ -147,7 +152,8 @@ export class Level1Logic {
     const p = this.player;
     const cps = this.level.checkpoints;
     for (let i = this.cp + 1; i < cps.length; i++) {
-      if (p.x >= cps[i].x && p.grounded && Math.abs(p.y - cps[i].y) < 0.6) {
+      const cy = TERRAIN_TUNE.enabled ? Math.max(cps[i].y, this.terrain.groundY(cps[i].x)) : cps[i].y;
+      if (p.x >= cps[i].x && p.grounded && Math.abs(p.y - cy) < 0.6) {
         this.cp = i;
         this.events.push("checkpoint");
       }
@@ -214,10 +220,11 @@ export class Level1Logic {
 
   private respawn(): void {
     const c = this.level.checkpoints[this.cp];
-    Object.assign(this.player, createPlayer(c.x, c.y));
+    const cy = TERRAIN_TUNE.enabled ? Math.max(c.y, this.terrain.groundY(c.x)) : c.y;
+    Object.assign(this.player, createPlayer(c.x, cy));
     this.lit = 0;
     for (const s of this.sentries) Object.assign(s, createSentry(s.def));
-    if (this.dog.free) Object.assign(this.dog, { x: c.x - 1, y: c.y, vx: 0 });
+    if (this.dog.free) Object.assign(this.dog, { x: c.x - 1, y: cy, vx: 0 });
     this.events.push("respawn");
   }
 
@@ -232,7 +239,10 @@ export function buildStaticSolids(level: LevelData): Box[] {
   const out: Box[] = [];
   for (const pl of level.platforms) {
     if (pl.kind === "catwalk") continue; // jalur penjaga, tidak bisa dipijak Anya
-    out.push({ id: pl.id, x0: pl.x, y0: pl.y, x1: pl.x + pl.w, y1: pl.y + pl.h, hangLeft: pl.hangableLeftEdge });
+    out.push({
+      id: pl.id, x0: pl.x, y0: pl.y, x1: pl.x + pl.w, y1: pl.y + pl.h,
+      hangLeft: pl.hangableLeftEdge, isGround: pl.kind === "ground",
+    });
   }
   for (const pr of level.props) {
     if (pr.crawlUnderClearance !== undefined) {
@@ -242,8 +252,11 @@ export function buildStaticSolids(level: LevelData): Box[] {
   return out;
 }
 
-export function groundTopAt(solids: Box[], x: number, maxY: number): number {
+export function groundTopAt(solids: Box[], x: number, maxY: number, terrain?: TerrainSampler): number {
   let top = -99;
-  for (const s of solids) if (x >= s.x0 && x <= s.x1 && s.y1 <= maxY && s.y1 > top) top = s.y1;
+  for (const s of solids) {
+    const sy1 = s.isGround && terrain ? terrain.groundY(x) : s.y1;
+    if (x >= s.x0 && x <= s.x1 && sy1 <= maxY && sy1 > top) top = sy1;
+  }
   return top;
 }

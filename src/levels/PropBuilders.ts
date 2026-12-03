@@ -4,6 +4,8 @@ import * as THREE from "three";
 import type { LevelProp } from "./LevelSchema";
 import { POSTER_TUNE as PT, PROP_COLORS as C } from "./levelConfig";
 import { LIGHT_COLORS } from "./lightTune";
+import type { TerrainSampler } from "./Terrain";
+import { TERRAIN_TUNE } from "./terrainTune";
 import { floorWash, halo } from "../scenes/GlowKit";
 import { chainLinkTexture, posterTexture, radialTexture, toon } from "../scenes/ToonKit";
 
@@ -114,20 +116,27 @@ export function buildFenceGap(p: LevelProp): THREE.Object3D {
 }
 
 /** Jejak tapak kaki anjing kecil di lumpur: kompas alami tanpa UI. */
-export function buildFootprints(p: LevelProp, skip: [number, number][]): THREE.Object3D {
+export function buildFootprints(p: LevelProp, skip: [number, number][], terrain?: TerrainSampler): THREE.Object3D {
   const geo = new THREE.CircleGeometry(0.045, 6);
   geo.rotateX(-Math.PI / 2);
   const mat = new THREE.MeshBasicMaterial({ color: "#05090D", transparent: true, opacity: 0.55, depthWrite: false });
   const count = Math.floor(p.w / 0.28);
   const inst = new THREE.InstancedMesh(geo, mat, count);
   const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const v = new THREE.Vector3();
+  const sc = new THREE.Vector3(1, 1, 1.4);
+  const baseGy = TERRAIN_TUNE.enabled && terrain ? terrain.groundY(p.x) : 0;
   let n = 0;
   for (let i = 0; i < count; i++) {
     const gx = p.x + i * 0.28;
     if (skip.some(([a, b]) => gx > a && gx < b)) continue;
     const z = 0.35 + (i % 2 ? 0.07 : -0.07);
-    m.makeScale(1, 1, 1.4);
-    m.setPosition(i * 0.28, 0.012, z);
+    const gy = TERRAIN_TUNE.enabled && terrain ? terrain.groundY(gx) - baseGy : 0;
+    const slope = TERRAIN_TUNE.enabled && terrain ? Math.atan(terrain.slopeAt(gx)) : 0;
+    e.set(0, 0, slope);
+    m.compose(v.set(i * 0.28, gy + 0.012, z), q.setFromEuler(e), sc);
     inst.setMatrixAt(n++, m);
   }
   inst.count = n;

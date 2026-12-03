@@ -3,6 +3,8 @@ import * as THREE from "three";
 import type { LevelData } from "../levels/LevelSchema";
 import { RENDER_TUNE } from "../levels/levelConfig";
 import { POLISH_TUNE } from "../levels/polishTune";
+import { createTerrainSampler, type TerrainSampler } from "../levels/Terrain";
+import { TERRAIN_TUNE } from "../levels/terrainTune";
 import { lowTier } from "./FxKit";
 
 const T = POLISH_TUNE.mist;
@@ -66,8 +68,11 @@ export class GroundMist {
   private horizonMat: THREE.MeshBasicMaterial;
   private endX: number;
   private disposed = false;
+  private terrain: TerrainSampler;
+  private baseY = 0;
 
   constructor(private scene: THREE.Scene, data: LevelData) {
+    this.terrain = createTerrainSampler(data);
     this.endX = data.segments[data.segments.length - 1]?.x0 ?? data.bounds.maxX;
     const low = lowTier();
     const specs = low ? T.layers.slice(0, T.lowLayers) : T.layers;
@@ -102,17 +107,25 @@ export class GroundMist {
     scene.add(this.group);
   }
 
-  update(_dt: number, time: number, camX: number, depthOffset = 0): void {
+  update(dt: number, time: number, camX: number, depthOffset = 0): void {
     const fade = 1 - sm(camX, this.endX - T.fadeM * 2, this.endX);
     const opK = 1 + (TP.mistOpacityK - 1) * Math.min(1, depthOffset / Math.max(0.01, TP.mistDepthM));
+    if (TERRAIN_TUNE.enabled) {
+      const targetY = (this.terrain.groundY(camX - 3) + this.terrain.groundY(camX) + this.terrain.groundY(camX + 3)) / 3;
+      const k = dt >= 1 ? 1 : 1 - Math.exp(-dt / Math.max(0.05, TERRAIN_TUNE.mistFollowSmoothSec));
+      this.baseY += (targetY - this.baseY) * k;
+    } else {
+      this.baseY = 0;
+    }
     for (const l of this.layers) {
       l.mesh.position.x = camX;
-      l.mesh.position.y = -depthOffset;
+      l.mesh.position.y = this.baseY - depthOffset;
       l.tex.offset.x = (camX + time * l.drift) / T.tileM;
       l.mat.opacity = l.base * fade * opK;
       l.mesh.visible = fade > 0.01;
     }
     this.horizonMesh.position.x = camX;
+    this.horizonMesh.position.y = -0.05 + this.baseY;
     this.horizonMat.opacity = T.horizonOpacity * fade;
     this.horizonMesh.visible = fade > 0.01;
   }

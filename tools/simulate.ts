@@ -6,6 +6,7 @@ import { assertLevelData } from "../src/levels/LevelSchema";
 import { Level1Logic } from "../src/scenes/Level1Logic";
 import { searchlightSpotX } from "../src/scenes/Detection";
 import type { PlayerInput } from "../src/scenes/PlayerController";
+import { runTerrainSelfTests } from "../src/levels/terrainSelfTest";
 
 const L = assertLevelData(level as LevelData);
 const DT = 1 / 120;
@@ -99,3 +100,7 @@ function bot(g: Level1Logic): PlayerInput {
 }
 const full = run("bot penuh: cp1 → selesai", (g) => g.warpTo(1), bot, (g) => g.finished, 400);
 console.log("  checkpoint akhir:", full.cp, "anjing bebas:", full.dog.free, "gerbang:", full.gateState);
+for (const r of runTerrainSelfTests(L)) {
+  console.log(`${r.pass ? "✔" : "✘"} terrain ${r.name}: ${r.detail}`);
+  if (!r.pass) process.exitCode = 1;
+}
