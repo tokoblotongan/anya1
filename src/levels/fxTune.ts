@@ -53,16 +53,18 @@ export const REFLECT_TUNE = {
 };
 
 export const MUD_TUNE = {
-  layerH: TUNE<[number, number]>([0.32, 0.7]),
-  protrude: TUNE<[number, number]>([0.03, 0.3]),
-  jitter: TUNE(0.07),
-  segM: TUNE(1.1),
-  zFront: TUNE(4.8),
+  layerH: TUNE<[number, number]>([0.35, 0.65]),
+  protrude: TUNE<[number, number]>([0.02, 0.14]),
+  jitter: TUNE(0.03),
+  segM: TUNE(1.3),
+  zFront: TUNE(3.6),
   zBack: TUNE(-14),
-  lipW: TUNE(0.09),
-  lipOpacity: TUNE(0.55),
+  zFeatherM: TUNE(1.4), // jarak pudar alpha menuju zFront agar tidak memotong tajam di tepi depan
+  yFeatherM: TUNE(0.45), // jarak pudar alpha menuju dasar dinding yBot
+  lipW: TUNE(0.08),
+  lipOpacity: TUNE(0.42),
   lipColor: TUNE("#6C93AA"),
-  rim: TUNE(0.3),
+  rim: TUNE(0.24),
   tones: TUNE(["#151D24", "#1D1B1A", "#10191F"]),
   seed: TUNE(31),
 };
