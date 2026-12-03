@@ -6,6 +6,7 @@ import { POLISH_TUNE } from "../levels/polishTune";
 import { lowTier } from "./FxKit";
 
 const T = POLISH_TUNE.mist;
+const TP = POLISH_TUNE.parit;
 const TAU = Math.PI * 2;
 const sm = THREE.MathUtils.smoothstep;
 
@@ -101,12 +102,14 @@ export class GroundMist {
     scene.add(this.group);
   }
 
-  update(_dt: number, time: number, camX: number): void {
+  update(_dt: number, time: number, camX: number, depthOffset = 0): void {
     const fade = 1 - sm(camX, this.endX - T.fadeM * 2, this.endX);
+    const opK = 1 + (TP.mistOpacityK - 1) * Math.min(1, depthOffset / Math.max(0.01, TP.mistDepthM));
     for (const l of this.layers) {
       l.mesh.position.x = camX;
+      l.mesh.position.y = -depthOffset;
       l.tex.offset.x = (camX + time * l.drift) / T.tileM;
-      l.mat.opacity = l.base * fade;
+      l.mat.opacity = l.base * fade * opK;
       l.mesh.visible = fade > 0.01;
     }
     this.horizonMesh.position.x = camX;

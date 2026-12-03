@@ -46,4 +46,9 @@ export const POLISH_TUNE = {
     light: "#5E819D",
     trunkK: TUNE(0.5), // kekuatan siluet batang pantulan
   },
+  // Parit: kabut rendah turun ke cekungan parit dan menebal halus.
+  parit: {
+    mistDepthM: TUNE(0.9), // seberapa dalam kabut turun ke parit
+    mistOpacityK: TUNE(1.4), // pengali opacity kabut di dalam parit
+  },
 };

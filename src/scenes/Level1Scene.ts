@@ -145,7 +145,7 @@ export class Level1Scene {
 
   renderStill(): void {
     this.updateCamera(1);
-    this.polish.update(0.016, 0, this.camX);
+    this.polish.update(0.016, 0, this.camX, this.logic.player.x);
     this.look.update(0.016, this.camera, 0, this.camX, {});
     this.syncLights();
     this.atmo.update(0.016, this.camX, this.camY + 2, performance.now() / 1000, false, this.updateView());
@@ -187,7 +187,7 @@ export class Level1Scene {
     this.atmo.update(dt, this.camX, this.camY + 2, this.logic.time, this.logic.alarm, this.updateView());
     const L = this.logic;
     this.look.update(dt, this.camera, L.time, this.camX, L.lightOn);
-    this.polish.update(dt, L.time, this.camX);
+    this.polish.update(dt, L.time, this.camX, L.player.x);
     const cage = this.loaded.data.props.find((p) => p.interactable === "rescueDog")!;
     this.audio.tickBarkHint(dt, Math.abs(L.player.x - cage.x), L.dog.free);
     this.hooks.setLit(Math.min(1, L.lit));

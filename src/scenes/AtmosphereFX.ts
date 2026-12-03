@@ -3,8 +3,10 @@
 import * as THREE from "three";
 import type { LevelData } from "../levels/LevelSchema";
 import { CAMERA_TUNE, PROP_COLORS as C, RENDER_TUNE } from "../levels/levelConfig";
+import { DRIP_TUNE } from "../levels/fxTune";
 import { LIGHT_TUNE } from "../levels/lightTune";
 import { DepthStack } from "./DepthStack";
+import { lowTier } from "./FxKit";
 import { halo } from "./GlowKit";
 import { type ViewInfo, blendedLook, defaultView, segmentWeights } from "./SegmentLook";
 import { MoonRig } from "./ShadowKit";
@@ -19,6 +21,13 @@ export class AtmosphereFX {
   private beacons: THREE.Mesh[] = [];
   private halos: THREE.Sprite[] = [];
   private rays: THREE.Mesh[] = [];
+  private drips?: THREE.InstancedMesh;
+  private dripData: { x: number; y: number; z: number; speed: number }[] = [];
+  private dripActive = 0;
+  private dripM = new THREE.Matrix4();
+  private dripQ = new THREE.Quaternion();
+  private dripV = new THREE.Vector3();
+  private dripS = new THREE.Vector3(1, 1, 1);
   private depth: DepthStack;
   private moon: MoonRig;
   private fogObj: THREE.FogExp2;
@@ -42,6 +51,7 @@ export class AtmosphereFX {
 
     this.depth = new DepthStack(scene, level, fogColor, top);
     if (level.look.rain) this.buildRain();
+    this.buildDrips();
     this.buildSoftRays();
     this.buildAlarm();
   }
@@ -103,6 +113,51 @@ export class AtmosphereFX {
     }
   }
 
+  private buildDrips(): void {
+    const n = lowTier() ? DRIP_TUNE.maxDripsLow : DRIP_TUNE.maxDrips;
+    const geo = new THREE.CylinderGeometry(0.015, 0.015, DRIP_TUNE.length, 4);
+    geo.translate(0, -DRIP_TUNE.length / 2, 0);
+    const mat = new THREE.MeshBasicMaterial({
+      color: DRIP_TUNE.dripColor, transparent: true, opacity: DRIP_TUNE.opacity,
+      blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+    });
+    this.drips = new THREE.InstancedMesh(geo, mat, n);
+    this.drips.frustumCulled = false;
+    this.drips.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.scene.add(this.drips);
+    this.dripM.makeScale(0, 0, 0);
+    for (let i = 0; i < n; i++) {
+      this.dripData.push({ x: 0, y: -10, z: 0, speed: 0 });
+      this.drips.setMatrixAt(i, this.dripM);
+    }
+  }
+
+  private updateDrips(dt: number, camX: number, dripRate: number): void {
+    if (!this.drips) return;
+    this.dripActive += (dripRate - this.dripActive) * Math.min(1, dt * 2);
+    const hz = this.level.hazards[0];
+    const hx0 = hz ? hz.x + 0.5 : 41.5;
+    const hw = hz ? Math.max(0.2, hz.w - 1.0) : 1.2;
+    const nearDitch = Math.abs(camX - (hx0 + hw / 2)) <= DRIP_TUNE.spawnRadius * 5;
+    const n = this.drips.count;
+    for (let i = 0; i < n; i++) {
+      const d = this.dripData[i]!;
+      if (d.y > -10) {
+        d.y -= d.speed * dt;
+        if (d.y < -5) d.y = -10;
+      } else if (nearDitch && this.dripActive > 0.1 && Math.random() < 0.05 * this.dripActive) {
+        d.x = hx0 + Math.random() * hw;
+        d.y = 2.5 + Math.random() * 3;
+        d.z = -2 + Math.random() * 4;
+        d.speed = DRIP_TUNE.fallSpeed * (0.8 + Math.random() * 0.4);
+      }
+      if (d.y > -10) this.dripM.compose(this.dripV.set(d.x, d.y, d.z), this.dripQ, this.dripS);
+      else this.dripM.makeScale(0, 0, 0);
+      this.drips.setMatrixAt(i, this.dripM);
+    }
+    this.drips.instanceMatrix.needsUpdate = true;
+  }
+
   /** view opsional (dari Level1Scene); tanpanya lapisan memakai perkiraan dari camX. */
   update(dt: number, camX: number, camY: number, time: number, alarm: boolean, view?: ViewInfo): void {
     const v = view ?? defaultView(camX, camY - 2, time);
@@ -110,6 +165,7 @@ export class AtmosphereFX {
     const look = blendedLook(this.level, w);
     this.fogObj.density = look.fog;
     this.depth.update(v, w);
+    this.updateDrips(dt, camX, look.drip);
     this.rays.forEach((r, i) => (r.rotation.z = -0.22 + Math.sin(time * 0.18 + i * 1.7) * 0.03));
     if (this.rain && this.rainPos) {
       const p = this.rainPos;

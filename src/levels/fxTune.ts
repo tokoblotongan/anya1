@@ -88,3 +88,13 @@ export const FEEL_TUNE = {
   breathAmpY: TUNE(0.03),
   breathPeriodSec: TUNE<[number, number]>([11, 7]),
 };
+
+export const DRIP_TUNE = {
+  maxDrips: TUNE(24),
+  maxDripsLow: TUNE(8),
+  fallSpeed: TUNE(6.5),
+  spawnRadius: TUNE(3.0), // meter dari kamera
+  dripColor: TUNE("#CBEAF8"),
+  length: TUNE(0.15),
+  opacity: TUNE(0.4),
+};

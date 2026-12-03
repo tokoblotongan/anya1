@@ -29,5 +29,20 @@ export function collectReflections(d: LevelData): { streaks: Streak[]; puddles: 
       add(p.x + p.w / 2, p.y, 0.4, LIGHT_COLORS.cageLamp, T.lampK, T.streakWidth * 0.7);
     }
   }
+  for (const h of d.hazards) {
+    if (h.kind === "water") {
+      const seg = d.segments.find((s) => h.x >= s.x0 && h.x <= s.x1);
+      const dens = seg?.look?.puddleDensity ?? 0;
+      if (dens > 0) {
+        puddles.push({
+          x: h.x + h.w / 2,
+          y: -h.depth + 0.05,
+          z: 1.5,
+          w: T.puddleSize[0] * 0.8,
+          d: T.puddleSize[1] * 0.8,
+        });
+      }
+    }
+  }
   return { streaks, puddles };
 }

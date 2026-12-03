@@ -33,15 +33,17 @@ export function segmentWeights(level: LevelData, x: number, out: number[] = []):
   return out;
 }
 
-/** Kepadatan kabut dan hujan hasil campuran dari bobot segmen. */
-export function blendedLook(level: LevelData, w: number[]): { fog: number; rain: number } {
-  let sum = 0, fog = 0, rain = 0;
+/** Kepadatan kabut, hujan, genangan parit, dan tetesan air hasil campuran dari bobot segmen. */
+export function blendedLook(level: LevelData, w: number[]): { fog: number; rain: number; puddle: number; drip: number } {
+  let sum = 0, fog = 0, rain = 0, puddle = 0, drip = 0;
   level.segments.forEach((s, i) => {
     const k = w[i] ?? 0;
     sum += k;
     fog += k * (s.look?.fogDensity ?? level.look.fogDensity);
     rain += k * (s.look?.rainDensity ?? 1);
+    puddle += k * (s.look?.puddleDensity ?? 0);
+    drip += k * (s.look?.dripRate ?? 0);
   });
-  if (sum < 1e-4) return { fog: level.look.fogDensity, rain: 1 };
-  return { fog: fog / sum, rain: rain / sum };
+  if (sum < 1e-4) return { fog: level.look.fogDensity, rain: 1, puddle: 0, drip: 0 };
+  return { fog: fog / sum, rain: rain / sum, puddle: puddle / sum, drip: drip / sum };
 }

@@ -19,6 +19,8 @@ export type SegmentLook = {
   frame: FrameKind;
   fogDensity?: number;
   rainDensity?: number; // 0..1, pengali jumlah tetes bila look.rain aktif
+  puddleDensity?: number; // 0..1, pengali genangan di parit
+  dripRate?: number; // 0..1, pengali tetesan air dari pipa
 };
 
 export type LevelSegment = {
@@ -181,6 +183,8 @@ export function assertLevelData(d: LevelData): LevelData {
       if (!FRAME_KINDS.includes(l.frame)) throw new Error(`Level ${d.id}: segmen "${s.id}" look.frame tidak dikenal "${String(l.frame)}"`);
       if (l.fogDensity !== undefined && !(l.fogDensity >= 0)) throw new Error(`Level ${d.id}: segmen "${s.id}" fogDensity harus >= 0`);
       if (l.rainDensity !== undefined && !(l.rainDensity >= 0 && l.rainDensity <= 1)) throw new Error(`Level ${d.id}: segmen "${s.id}" rainDensity harus 0..1`);
+      if (l.puddleDensity !== undefined && !(l.puddleDensity >= 0 && l.puddleDensity <= 1)) throw new Error(`Level ${d.id}: segmen "${s.id}" puddleDensity harus 0..1`);
+      if (l.dripRate !== undefined && !(l.dripRate >= 0 && l.dripRate <= 1)) throw new Error(`Level ${d.id}: segmen "${s.id}" dripRate harus 0..1`);
     }
   }
   return d;

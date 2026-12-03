@@ -4,16 +4,18 @@ import { CAMERA_TUNE } from "../levels/levelConfig";
 import type { LevelData } from "../levels/LevelSchema";
 import { POLISH_TUNE as T } from "../levels/polishTune";
 import { GroundMist } from "./GroundMist";
+import { blendedLook, segmentWeights } from "./SegmentLook";
 
 type SentryLike = { x: number; def: { walkwayY: number; enabled?: boolean } };
 
 export class ViewPolish {
   private mist: GroundMist;
+  private w: number[] = [];
   private viewW = 16;
   private viewH = 8;
   private shift = 0;
 
-  constructor(scene: THREE.Scene, data: LevelData) {
+  constructor(scene: THREE.Scene, private data: LevelData) {
     this.mist = new GroundMist(scene, data);
   }
 
@@ -41,8 +43,10 @@ export class ViewPolish {
     return this.shift;
   }
 
-  update(dt: number, time: number, camX: number): void {
-    this.mist.update(dt, time, camX);
+  update(dt: number, time: number, camX: number, playerX = camX): void {
+    const look = blendedLook(this.data, segmentWeights(this.data, playerX, this.w));
+    const depthOffset = look.puddle * T.parit.mistDepthM;
+    this.mist.update(dt, time, camX, depthOffset);
   }
 
   dispose(): void {
