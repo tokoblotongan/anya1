@@ -4,7 +4,7 @@ import type { LevelData } from "../levels/LevelSchema";
 import { CAMERA_TUNE, FRAME_TUNE as F } from "../levels/levelConfig";
 import { bushClusterGeometry, rng } from "./FoliageGeo";
 import { emitFrameChunk, type FramePools } from "./FrameBuilders";
-import { fadeMaterial, InstPool, xf } from "./InstPool";
+import { fadeMaterial, InstPool } from "./InstPool";
 import { segFrame, type ViewInfo } from "./SegmentLook";
 
 const D = CAMERA_TUNE.distance;
@@ -16,17 +16,17 @@ export class ForegroundFrames {
 
   constructor(scene: THREE.Scene, private level: LevelData, fgHex: string, private zBase: number) {
     const mat = fadeMaterial(fgHex, false);
-    const box = new InstPool(new THREE.BoxGeometry(1, 1, 1), mat, 600, true);
-    const cyl = new InstPool(new THREE.CylinderGeometry(1, 1, 1, 8), mat, 320, true);
-    const bush = new InstPool(bushClusterGeometry(), mat, 320, true);
+    const box = new InstPool(new THREE.BoxGeometry(1, 1, 1), mat, 400, true);
+    const cyl = new InstPool(new THREE.CylinderGeometry(1, 1, 1, 8), mat, 220, true);
+    const bush = new InstPool(bushClusterGeometry(), mat, 220, true);
     this.pools = { box, cyl, bush, tracks: [], all: [box, cyl, bush] };
 
     const r = rng(5);
     level.segments.forEach((s, si) => {
       const frame = segFrame(level, si);
       const [sMin, sMax] = F.spacingM[frame];
-      const start = si === 0 ? level.bounds.minX + 2 : s.x0 + 2;
-      const end = si === level.segments.length - 1 ? level.bounds.maxX + 4 : s.x1 - 1;
+      const start = si === 0 ? level.bounds.minX + 3 : s.x0 + 3;
+      const end = si === level.segments.length - 1 ? level.bounds.maxX + 4 : s.x1 - 2;
       for (let x = start; x < end; x += sMin + r() * (sMax - sMin)) {
         emitFrameChunk(frame, si, x, zBase, r, this.pools);
       }
@@ -43,7 +43,7 @@ export class ForegroundFrames {
     const g = bushClusterGeometry();
     for (const side of [-1, 1]) {
       const bush = new THREE.Mesh(g, m);
-      bush.scale.set(1.5, 1.35, 1);
+      bush.scale.set(F.cornerScale[0], F.cornerScale[1], 1);
       bush.rotation.z = -0.18 * side;
       bush.userData.side = side;
       this.corners.add(bush);

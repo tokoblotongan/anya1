@@ -97,18 +97,18 @@ export function chainLinkTexture(): THREE.CanvasTexture {
 /** Selebaran basah bergambar siluet anjing (tanpa tulisan). */
 export function posterTexture(): THREE.CanvasTexture {
   const [c, g] = canvas(128, 160);
-  g.fillStyle = "#C9D2D6";
+  g.fillStyle = "#E8F4FA";
   g.fillRect(0, 0, 128, 160);
-  g.fillStyle = "rgba(60,80,95,0.25)";
-  for (let i = 0; i < 9; i++) g.fillRect(Math.random() * 128, 0, 2 + Math.random() * 3, 160);
-  g.fillStyle = "#1E2730";
+  g.fillStyle = "rgba(94,129,157,0.22)";
+  for (let i = 0; i < 7; i++) g.fillRect(10 + i * 16, 0, 3, 160);
+  g.fillStyle = "#182430";
   g.beginPath(); g.ellipse(62, 82, 30, 15, 0, 0, Math.PI * 2); g.fill();
   g.beginPath(); g.ellipse(94, 62, 13, 12, 0, 0, Math.PI * 2); g.fill();
   g.fillRect(100, 60, 18, 9);
   g.beginPath(); g.moveTo(86, 54); g.lineTo(90, 40); g.lineTo(96, 52); g.fill();
   g.beginPath(); g.moveTo(34, 76); g.lineTo(26, 50); g.lineTo(38, 72); g.fill();
   for (const lx of [40, 52, 74, 86]) g.fillRect(lx, 90, 6, 26);
-  g.fillRect(14, 128, 100, 4); g.fillRect(14, 138, 70, 4);
+  g.fillRect(14, 128, 100, 5); g.fillRect(14, 139, 70, 5);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;

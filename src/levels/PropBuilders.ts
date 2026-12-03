@@ -2,10 +2,10 @@
 // Semua koordinat lokal: origin = sudut kiri-bawah prop (prop.x, prop.y), z=0 bidang main.
 import * as THREE from "three";
 import type { LevelProp } from "./LevelSchema";
-import { PROP_COLORS as C } from "./levelConfig";
+import { POSTER_TUNE as PT, PROP_COLORS as C } from "./levelConfig";
 import { LIGHT_COLORS } from "./lightTune";
 import { floorWash, halo } from "../scenes/GlowKit";
-import { chainLinkTexture, posterTexture, toon } from "../scenes/ToonKit";
+import { chainLinkTexture, posterTexture, radialTexture, toon } from "../scenes/ToonKit";
 
 export type BuildCtx = { palette: { hazardAccentHex: string; rimLightBlueHex: string; playGroundHex: string } };
 
@@ -41,9 +41,32 @@ export function buildPosterPost(p: LevelProp): THREE.Object3D {
   const post = cyl(0.11, p.h, toon(C.wood, 0.4), 0.15, p.h / 2, -0.6, 7);
   post.rotation.z = 0.03;
   g.add(post);
-  const paper = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.45), new THREE.MeshToonMaterial({ map: posterTexture(), side: THREE.DoubleSide }));
-  paper.position.set(0.15, 1.75, -0.48);
+  const posterHalo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: radialTexture(PT.haloHex, "rgba(203,234,248,0)"),
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  posterHalo.scale.set(PT.haloSize[0], PT.haloSize[1], 1);
+  posterHalo.position.set(0.15, PT.posY, PT.posZ - 0.05);
+  g.add(posterHalo);
+  const paper = new THREE.Mesh(
+    new THREE.PlaneGeometry(PT.widthM, PT.heightM),
+    new THREE.MeshToonMaterial({
+      map: posterTexture(),
+      color: PT.tintHex,
+      emissive: PT.emissiveHex,
+      emissiveIntensity: 0.55,
+      side: THREE.DoubleSide,
+      fog: false,
+    }),
+  );
+  paper.position.set(0.15, PT.posY, PT.posZ);
   paper.rotation.z = -0.05;
+  paper.renderOrder = 4;
   g.add(paper);
   return g;
 }

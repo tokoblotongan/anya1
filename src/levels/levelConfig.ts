@@ -65,21 +65,36 @@ export const RENDER_TUNE = {
 /** L0: bingkai depan. u = koordinat layar (-1 kiri, 0 tengah, +1 kanan). */
 export const FRAME_TUNE = {
   blendM: TUNE(6), // lebar campuran antar segmen di sekitar x pemain (m)
-  fadeMin: TUNE(0.25), // alpha minimum di tengah layar / di depan Anya
-  edgeFrom: TUNE(0.45), // |u| tempat siluet mulai pulih dari fadeMin
-  edgeTo: TUNE(0.62), // |u| tempat siluet penuh (tepi ±20% layar)
-  anyaClearU: TUNE(0.1), // jarak layar dari Anya yang masih memakai fadeMin
-  anyaFullU: TUNE(0.38), // jarak layar dari Anya yang sudah alpha penuh
+  fadeMin: TUNE(0.18), // alpha minimum di tengah layar / di depan Anya
+  edgeFrom: TUNE(0.70), // |u| mulai pulih agar siluet fokus di tepi ±12–15% layar
+  edgeTo: TUNE(0.86), // |u| tempat siluet penuh di tepi layar
+  anyaClearU: TUNE(0.12), // jarak layar dari Anya yang masih memakai fadeMin
+  anyaFullU: TUNE(0.42), // jarak layar dari Anya yang sudah alpha penuh
+  trunkWidthRange: TUNE<[number, number]>([0.14, 0.24]), // lebar batang L0 lebih ramping
+  forestBushes: TUNE(1), // jumlah semak hitam per batang hutan L0 dikurangi
   zNear: TUNE(4), // cadangan bila JSON tak punya layer fg_silhouette
   zSpan: TUNE(1.8), // variasi kedalaman potongan bingkai (L0 = zNear … zNear+zSpan)
   tintFog: TUNE(0.08), // campuran siluet ke warna kabut (biru tipis)
-  cornerU: TUNE(0.93), // posisi layar semak sudut
+  cornerU: TUNE(0.95), // posisi layar semak sudut
+  cornerScale: TUNE<[number, number]>([0.9, 0.85]),
   spacingM: TUNE<Record<FrameKind, [number, number]>>({
-    forest: [8, 12],
-    pipes: [8, 12],
-    industrial: [9, 13],
-    bunker: [9, 13],
+    forest: [14, 20],
+    pipes: [12, 17],
+    industrial: [12, 17],
+    bunker: [12, 17],
   }),
+};
+
+/** Papan tanda anjing (poster_post): terang & berkontras di kabut tanpa PointLight baru. */
+export const POSTER_TUNE = {
+  tintHex: TUNE("#CBEAF8"),
+  emissiveHex: TUNE("#2B4A60"),
+  widthM: TUNE(0.42),
+  heightM: TUNE(0.52),
+  posY: TUNE(1.78),
+  posZ: TUNE(-0.42),
+  haloHex: TUNE("rgba(203,234,248,0.28)"),
+  haloSize: TUNE<[number, number]>([1.05, 1.15]),
 };
 
 /** L1/L3/L5 + kabut antar lapisan. */
