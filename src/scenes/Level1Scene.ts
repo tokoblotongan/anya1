@@ -67,7 +67,7 @@ export class Level1Scene {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
-    applyRendererShadows(this.renderer); // sebelum material pertama dikompilasi
+    applyRendererShadows(this.renderer);
     host.appendChild(this.renderer.domElement);
 
     this.loaded = loadLevel(levelJson);
@@ -143,7 +143,6 @@ export class Level1Scene {
     requestAnimationFrame(loop);
   }
 
-  /** Render satu frame statis (untuk layar judul). Kamera dihitung dulu agar lapisan depth memakai posisi yang benar. */
   renderStill(): void {
     this.updateCamera(1);
     this.polish.update(0.016, 0, this.camX);
@@ -153,14 +152,12 @@ export class Level1Scene {
     this.renderer.render(this.scene, this.camera);
   }
 
-  /** Bulan mengikuti pemain; SpotLight nyata dibagi ke sorot/senter aktif terdekat. */
   private syncLights(): void {
     const p = this.logic.player;
     this.atmo.follow(p.x, p.y);
     this.pool.assign(this.specs, p.x);
   }
 
-  /** Info pandang kamera untuk lapisan kedalaman (objek dipakai ulang, tanpa alokasi per frame). */
   private updateView(): ViewInfo {
     const c = this.camera, v = this.view;
     c.updateMatrixWorld();

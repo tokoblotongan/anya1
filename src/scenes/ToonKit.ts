@@ -100,22 +100,21 @@ export function posterTexture(): THREE.CanvasTexture {
   g.fillStyle = "#C9D2D6";
   g.fillRect(0, 0, 128, 160);
   g.fillStyle = "rgba(60,80,95,0.25)";
-  for (let i = 0; i < 9; i++) g.fillRect(Math.random() * 128, 0, 2 + Math.random() * 3, 160); // bekas air
+  for (let i = 0; i < 9; i++) g.fillRect(Math.random() * 128, 0, 2 + Math.random() * 3, 160);
   g.fillStyle = "#1E2730";
-  // siluet terrier: badan, kepala, telinga, ekor tegak, kaki
   g.beginPath(); g.ellipse(62, 82, 30, 15, 0, 0, Math.PI * 2); g.fill();
   g.beginPath(); g.ellipse(94, 62, 13, 12, 0, 0, Math.PI * 2); g.fill();
   g.fillRect(100, 60, 18, 9);
   g.beginPath(); g.moveTo(86, 54); g.lineTo(90, 40); g.lineTo(96, 52); g.fill();
   g.beginPath(); g.moveTo(34, 76); g.lineTo(26, 50); g.lineTo(38, 72); g.fill();
   for (const lx of [40, 52, 74, 86]) g.fillRect(lx, 90, 6, 26);
-  g.fillRect(14, 128, 100, 4); g.fillRect(14, 138, 70, 4); // garis coretan (bukan teks)
+  g.fillRect(14, 128, 100, 4); g.fillRect(14, 138, 70, 4);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
 
-/** Bercak radial lembut (genangan cahaya, halo lampu, blob bayangan). */
+/** Bercak radial lembut (genangan cahaya sorot di tanah, lampu, glow). */
 export function radialTexture(inner = "rgba(255,255,255,1)", outer = "rgba(255,255,255,0)"): THREE.CanvasTexture {
   const [c, g] = canvas(128, 128);
   const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
@@ -129,23 +128,35 @@ export function radialTexture(inner = "rgba(255,255,255,1)", outer = "rgba(255,2
   return t;
 }
 
-/** Tanah lumpur basah dengan noise halus. */
-export function groundTexture(baseHex: string): THREE.CanvasTexture {
+/** Tanah lumpur basah dengan gradien dari bidang main (#0E1A26) ke depan kamera (#040910) + kilau basah lemah. */
+export function groundTexture(baseHex: string, frontHex = "#040910", glossK = 0.14): THREE.CanvasTexture {
   const [c, g] = canvas(256, 256);
-  g.fillStyle = baseHex;
+  const grad = g.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, baseHex);
+  grad.addColorStop(0.68, baseHex);
+  grad.addColorStop(1, frontHex);
+  g.fillStyle = grad;
   g.fillRect(0, 0, 256, 256);
   for (let i = 0; i < 1800; i++) {
+    const y = Math.random() * 256;
+    const x = Math.random() * 256;
     const a = Math.random() * 0.12;
     g.fillStyle = Math.random() < 0.5 ? `rgba(0,0,0,${a})` : `rgba(120,160,190,${a * 0.5})`;
-    g.fillRect(Math.random() * 256, Math.random() * 256, 1 + Math.random() * 4, 1 + Math.random() * 2);
+    g.fillRect(x, y, 1 + Math.random() * 4, 1 + Math.random() * 2);
   }
+  const sheen = g.createLinearGradient(0, 16, 0, 220);
+  sheen.addColorStop(0, `rgba(127,180,224,${glossK * 0.35})`);
+  sheen.addColorStop(0.55, `rgba(94,129,157,${glossK * 0.55})`);
+  sheen.addColorStop(1, "rgba(4,9,16,0)");
+  g.fillStyle = sheen;
+  g.fillRect(0, 0, 256, 256);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
 
-/** Kerucut cahaya volumetrik palsu (additive, fade di tepi dan ujung). */
+/** Kerucut cahaya volumetrik palsu (additive, fade di tepi & ujung). */
 export function lightConeMaterial(hex: string, strength = 0.55): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: { uColor: { value: new THREE.Color(hex) }, uK: { value: strength } },
@@ -177,12 +188,12 @@ export function lightConeMaterial(hex: string, strength = 0.55): THREE.ShaderMat
 
 /** Kerucut terbuka dengan apex di origin, mengarah ke -Y sepanjang 1 m (skala Y = panjang). */
 export function coneGeometry(radius: number): THREE.BufferGeometry {
-  const g = new THREE.ConeGeometry(radius, 1, 28, 1, true); // apex di y=+0.5, alas di y=-0.5
-  g.translate(0, -0.5, 0); // apex di 0, alas di -1
+  const g = new THREE.ConeGeometry(radius, 1, 28, 1, true);
+  g.translate(0, -0.5, 0);
   return g;
 }
 
-/** Sinar kabut: memudar halus di kiri-kanan dan atas-bawah, tanpa tepi kotak. */
+/** Sinar kabut: memudar halus di kiri-kanan (gradasi horizontal) dan atas-bawah, tanpa tepi kotak. */
 export function softRayTexture(): THREE.CanvasTexture {
   const [c, g] = canvas(256, 256);
   const h = g.createLinearGradient(0, 0, 256, 0);
@@ -198,7 +209,5 @@ export function softRayTexture(): THREE.CanvasTexture {
   v.addColorStop(1, "rgba(255,255,255,0)");
   g.fillStyle = v;
   g.fillRect(0, 0, 256, 256);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+  return new THREE.CanvasTexture(c);
 }

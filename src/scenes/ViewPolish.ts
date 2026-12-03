@@ -1,4 +1,4 @@
-// Perapian tampilan 3B: bingkai kamera (kaki Anya naik di layar, kepala penjaga tetap utuh) dan kabut rendah.
+// Perapian tampilan 3B & Tahap 2: bingkai kamera (kaki Anya ~74–78% dari atas layar) dan kabut rendah.
 import type * as THREE from "three";
 import type { LevelData } from "../levels/LevelSchema";
 import { POLISH_TUNE as T } from "../levels/polishTune";
@@ -23,8 +23,8 @@ export class ViewPolish {
   }
 
   /**
-   * Meter yang dikurangkan dari posisi dan titik bidik kamera. Positif = kamera turun (kaki naik di layar).
-   * Bila ada penjaga aktif dalam pandangan dan kepalanya akan terpotong, geseran dikurangi sampai negatif (kamera naik).
+   * Mengatur geseran vertikal kamera agar kaki Anya berada di kisaran 74–78% dari atas layar,
+   * sembari tetap menjaga kepala penjaga aktif agar tidak terpotong di tepi atas.
    */
   camShift(dt: number, lookY: number, camX: number, sentries: readonly SentryLike[]): number {
     let want = T.frameDropFrac * this.viewH;
@@ -32,7 +32,7 @@ export class ViewPolish {
     const half = this.viewW / 2 + 0.5;
     for (const s of sentries) {
       if (s.def.enabled === false || Math.abs(s.x - camX) > half) continue;
-      want = Math.min(want, top - (s.def.walkwayY + T.sentryHeadM));
+      want = Math.max(want, Math.min(0, top - (s.def.walkwayY + T.sentryHeadM)));
     }
     want = Math.max(want, -T.maxRiseM);
     this.shift += (want - this.shift) * (dt >= 1 ? 1 : 1 - Math.exp(-dt / T.shiftSmoothSec));

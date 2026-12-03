@@ -1,7 +1,7 @@
-// Kabut rendah bertepi lembut di pertemuan kabut terang dan tanah. Berada di belakang bidang main (z < 0),
-// jadi tidak pernah menutupi Anya atau rintangan. Memudar saat memasuki segmen terakhir (bunker).
+// Kabut rendah bertepi lembut di pertemuan kabut terang dan tanah + tepi belakang tanah (horison).
 import * as THREE from "three";
 import type { LevelData } from "../levels/LevelSchema";
+import { RENDER_TUNE } from "../levels/levelConfig";
 import { POLISH_TUNE } from "../levels/polishTune";
 import { lowTier } from "./FxKit";
 
@@ -11,7 +11,6 @@ const sm = THREE.MathUtils.smoothstep;
 
 type Layer = { mesh: THREE.Mesh; tex: THREE.Texture; mat: THREE.MeshBasicMaterial; base: number; drift: number };
 
-/** Alfa saja (putih): profil vertikal lembut + variasi horizontal yang bisa diulang tanpa sambungan. */
 function mistTexture(): THREE.CanvasTexture {
   const w = T.texW, h = T.texH;
   const c = document.createElement("canvas");
@@ -20,7 +19,7 @@ function mistTexture(): THREE.CanvasTexture {
   const ctx = c.getContext("2d")!;
   const img = ctx.createImageData(w, h);
   for (let y = 0; y < h; y++) {
-    const v = 1 - y / (h - 1); // 0 dasar, 1 puncak
+    const v = 1 - y / (h - 1);
     const prof = sm(v, 0, 0.16) * (1 - sm(v, 0.3, 1));
     for (let x = 0; x < w; x++) {
       const u = x / w;
@@ -41,10 +40,29 @@ function mistTexture(): THREE.CanvasTexture {
   return t;
 }
 
+function horizonGradTexture(): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = 16;
+  c.height = 128;
+  const ctx = c.getContext("2d")!;
+  const g = ctx.createLinearGradient(0, 0, 0, 128);
+  g.addColorStop(0, "rgba(255,255,255,0)");
+  g.addColorStop(0.45, "rgba(255,255,255,0.65)");
+  g.addColorStop(1, "rgba(255,255,255,1)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 16, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 export class GroundMist {
   private layers: Layer[] = [];
   private geo = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
   private group = new THREE.Group();
+  private horizonMesh: THREE.Mesh;
+  private horizonTex: THREE.CanvasTexture;
+  private horizonMat: THREE.MeshBasicMaterial;
   private endX: number;
   private disposed = false;
 
@@ -68,11 +86,21 @@ export class GroundMist {
       this.group.add(mesh);
       this.layers.push({ mesh, tex, mat, base: s.op * k, drift: s.drift });
     });
+
+    this.horizonTex = horizonGradTexture();
+    this.horizonMat = new THREE.MeshBasicMaterial({
+      map: this.horizonTex, color: T.horizonColor, transparent: true, opacity: T.horizonOpacity, depthWrite: false, fog: false,
+    });
+    this.horizonMesh = new THREE.Mesh(this.geo, this.horizonMat);
+    this.horizonMesh.scale.set(T.widthM, T.horizonHeightM, 1);
+    this.horizonMesh.position.set(data.spawn.x, -0.05, 5 - RENDER_TUNE.groundDepthM);
+    this.horizonMesh.frustumCulled = false;
+    this.group.add(this.horizonMesh);
+
     this.group.name = "groundMist";
     scene.add(this.group);
   }
 
-  /** Ikuti kamera; tekstur digeser sesuai posisi dunia ditambah hanyutan lambat. */
   update(_dt: number, time: number, camX: number): void {
     const fade = 1 - sm(camX, this.endX - T.fadeM * 2, this.endX);
     for (const l of this.layers) {
@@ -81,6 +109,9 @@ export class GroundMist {
       l.mat.opacity = l.base * fade;
       l.mesh.visible = fade > 0.01;
     }
+    this.horizonMesh.position.x = camX;
+    this.horizonMat.opacity = T.horizonOpacity * fade;
+    this.horizonMesh.visible = fade > 0.01;
   }
 
   dispose(): void {
@@ -92,5 +123,7 @@ export class GroundMist {
       l.mat.dispose();
       l.tex.dispose();
     }
+    this.horizonMat.dispose();
+    this.horizonTex.dispose();
   }
 }
