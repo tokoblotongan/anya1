@@ -47,7 +47,7 @@ export const DETECT_TUNE = {
 export const CAMERA_TUNE = {
   distance: TUNE(20),
   heightAbovePlayer: TUNE(2.1),
-  lookAtAbovePlayer: TUNE(1.9), // dinaikkan ~0,8 m dari 1,1 agar kaki Anya di ~74-78% dari atas layar
+  lookAtAbovePlayer: TUNE(1.1),
   followLerp: TUNE(3.2),
   maxViewHeightM: TUNE(10.5), // batas tinggi pandang di layar portrait
 };

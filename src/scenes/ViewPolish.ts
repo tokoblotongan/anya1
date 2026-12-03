@@ -1,5 +1,6 @@
-// Perapian tampilan 3B & Tahap 2: bingkai kamera (kaki Anya ~74–78% dari atas layar) dan kabut rendah.
+// Perapian tampilan 3B: bingkai kamera (kaki Anya di fraksi layar konsisten, kepala penjaga tetap utuh) dan kabut rendah.
 import type * as THREE from "three";
+import { CAMERA_TUNE } from "../levels/levelConfig";
 import type { LevelData } from "../levels/LevelSchema";
 import { POLISH_TUNE as T } from "../levels/polishTune";
 import { GroundMist } from "./GroundMist";
@@ -23,16 +24,17 @@ export class ViewPolish {
   }
 
   /**
-   * Mengatur geseran vertikal kamera agar kaki Anya berada di kisaran 74–78% dari atas layar,
-   * sembari tetap menjaga kepala penjaga aktif agar tidak terpotong di tepi atas.
+   * Meter yang dikurangkan dari posisi dan titik bidik kamera agar kaki Anya berada pada T.footScreenFrac dari atas layar.
+   * Bila ada penjaga aktif dalam pandangan dan kepalanya akan terpotong, geseran dikurangi (kamera naik).
    */
   camShift(dt: number, lookY: number, camX: number, sentries: readonly SentryLike[]): number {
-    let want = T.frameDropFrac * this.viewH;
+    const desiredOffsetFromFoot = (T.footScreenFrac - 0.5) * this.viewH;
+    let want = CAMERA_TUNE.lookAtAbovePlayer - desiredOffsetFromFoot;
     const top = lookY + this.viewH / 2 - T.headMargin;
     const half = this.viewW / 2 + 0.5;
     for (const s of sentries) {
       if (s.def.enabled === false || Math.abs(s.x - camX) > half) continue;
-      want = Math.max(want, Math.min(0, top - (s.def.walkwayY + T.sentryHeadM)));
+      want = Math.min(want, top - (s.def.walkwayY + T.sentryHeadM));
     }
     want = Math.max(want, -T.maxRiseM);
     this.shift += (want - this.shift) * (dt >= 1 ? 1 : 1 - Math.exp(-dt / T.shiftSmoothSec));

@@ -1,14 +1,14 @@
-// Konstanta Prompt 3B & Tahap 2: bingkai kamera, kabut rendah/horison, tanah basah, gundukan.
+// Konstanta Prompt 3B: bingkai kamera, kabut rendah, genangan. TUNE = nilai belum diukur di perangkat nyata.
 const TUNE = <T>(v: T): T => v;
 
 export const POLISH_TUNE = {
-  // Bingkai kamera: kaki Anya di sekitar 74–78% tinggi layar dari atas.
-  frameDropFrac: TUNE(-0.145),
+  // Bingkai kamera: titik pijak Anya di fraksi tinggi layar dari ATAS (0.76 = 76% dari atas) pada semua aspek rasio.
+  footScreenFrac: TUNE(0.76),
   headMargin: TUNE(0.45), // jarak aman kepala penjaga dari tepi atas layar (m)
   sentryHeadM: TUNE(1.85), // tinggi kepala penjaga dari walkwayY (m)
-  maxRiseM: TUNE(1.2), // kamera boleh naik sebanyak ini demi kepala penjaga (m)
+  maxRiseM: TUNE(1.6), // kamera boleh naik sebanyak ini demi kepala penjaga di 16:9 & 20:9 (m)
   shiftSmoothSec: TUNE(0.8),
-  // Kabut rendah di pertemuan kabut terang dan tanah + tepi belakang tanah (horison).
+  // Kabut rendah di pertemuan kabut terang dan tanah (di belakang bidang main, z negatif).
   mist: {
     color: "#5E819D",
     horizonColor: "#233B52",

@@ -121,7 +121,7 @@ function featherToon(hex: string, rim: number): THREE.MeshToonMaterial {
     sh.vertexShader = "attribute float aAlpha;\nvarying float vMudAlpha;\n" +
       sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n  vMudAlpha = aAlpha;");
     sh.fragmentShader = "varying float vMudAlpha;\n" +
-      sh.fragmentShader.replace("gl_FragColor = vec4( outgoingLight, diffuseColor.a );", "gl_FragColor = vec4( outgoingLight, diffuseColor.a * vMudAlpha );");
+      sh.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\n  diffuseColor.a *= vMudAlpha;");
   };
   m.customProgramCacheKey = () => `mudFeather|${hex}|${rim}`;
   return m;
@@ -149,7 +149,7 @@ export function buildMudWalls(data: LevelData): THREE.Group {
       new THREE.ShaderMaterial({
         uniforms: { uColor: { value: new THREE.Color(T.lipColor) }, uOpacity: { value: T.lipOpacity } },
         vertexShader: "attribute float aAlpha; varying float vA; void main(){ vA = aAlpha; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
-        fragmentShader: "uniform vec3 uColor; uniform float uOpacity; varying float vA; void main(){ gl_FragColor = vec4(uColor, uOpacity * vA); #include <tonemapping_fragment> #include <colorspace_fragment> }",
+        fragmentShader: "uniform vec3 uColor; uniform float uOpacity; varying float vA; void main(){ gl_FragColor = vec4(uColor, uOpacity * vA);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}",
         transparent: true,
         depthWrite: false,
         fog: false,
