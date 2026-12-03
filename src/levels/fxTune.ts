@@ -70,9 +70,10 @@ export const MUD_TUNE = {
 };
 
 export const FILM_TUNE = {
-  grainTilePx: TUNE(160),
-  grainAmp: TUNE(0.16),
-  grainAlpha: TUNE(0.55),
+  grainTilePx: TUNE(224),
+  grainAmp: TUNE(0.056), // ~35% dari 0.16 agar butiran halus di langit & siluet pohon
+  grainAlpha: TUNE(0.24),
+  grainLowScale: TUNE(0.45), // pengurang tambahan saat lowTier() aktif
   grainSteps: TUNE(8),
   grainFps: TUNE(10),
   vignetteInner: TUNE(0.5),
