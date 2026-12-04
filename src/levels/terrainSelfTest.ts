@@ -108,11 +108,17 @@ export function runTerrainSelfTests(level: LevelData): TerrainTestResult[] {
     const rOn = runFence(true);
     const rOff = runFence(false);
     const maxTraceDiff = rOn.trace.reduce((acc, v, idx) => Math.max(acc, Math.abs(v - (rOff.trace[idx] ?? v))), 0);
-    const houndBehindFence = FENCE_PATROL_TUNE.hound.fenceStopZ < FENCE_PATROL_TUNE.backFenceZ;
+    const pk = FENCE_PATROL_TUNE.pack;
+    const packPhasesValid =
+      pk.count === 3 &&
+      pk.fenceStopZ < FENCE_PATROL_TUNE.backFenceZ &&
+      pk.ditchTriggerX > 43.2 &&
+      pk.warehouseTriggerX > 100 &&
+      pk.annexRoofX >= 115.5;
     out.push({
-      name: "3: merangkak pagar x=19.5..27 (on & off)",
-      pass: rOn.x >= 27.0 && rOff.x >= 27.0 && rOn.lit === 0 && houndBehindFence,
-      detail: `xOn=${rOn.x.toFixed(2)}, xOff=${rOn.x.toFixed(2)}, lit=${rOn.lit}, houndZ=${FENCE_PATROL_TUNE.hound.fenceStopZ}`,
+      name: "3: merangkak pagar & fase serigala",
+      pass: rOn.x >= 27.0 && rOff.x >= 27.0 && rOn.lit === 0 && packPhasesValid,
+      detail: `xOn=${rOn.x.toFixed(2)}, xOff=${rOff.x.toFixed(2)}, lit=${rOn.lit}, packValid=${packPhasesValid}`,
     });
     out.push({
       name: "4: jejak off vs on di zona pagar",

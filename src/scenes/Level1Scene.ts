@@ -182,7 +182,8 @@ export class Level1Scene {
     this.syncLights();
     this.atmo.update(dt, this.camX, this.camY + 2, this.logic.time, this.logic.alarm, this.updateView());
     const L = this.logic;
-    this.perimeter.update(dt, L.time, L.player.x, L.player.grounded, this.audio);
+    const crateX = L.crates[0]?.x0 ?? 106;
+    this.perimeter.update(dt, L.time, L.player.x, L.player.y, L.player.grounded, crateX, this.audio);
     this.look.update(dt, this.camera, L.time, this.camX, L.lightOn);
     this.polish.update(dt, L.time, this.camX, L.player.x);
     const cage = this.loaded.data.props.find((p) => p.interactable === "rescueDog")!;

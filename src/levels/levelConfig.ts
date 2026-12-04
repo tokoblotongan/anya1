@@ -128,32 +128,44 @@ export const FOREST_TUNE = {
   ]),
 };
 
-/** Pagar perimeter musuh, patroli penjaga latar (x > 22), dan anjing penjaga di balik pagar belakang. */
+/** Pagar perimeter musuh, penjaga jauh di kabut, dan kawanan 3 serigala pemburu (s2 -> s4). */
 export const FENCE_PATROL_TUNE = {
-  wireThicknessPx: TUNE(4.2), // ketebalan garis kawat jaring di tekstur kanvas 64x64
-  postRadiusM: TUNE(0.085), // jari-jari tiang utama pagar (lebih tebal & berdimensi)
-  braceRadiusM: TUNE(0.05), // jari-jari palang atas & penyangga miring menghadap pemain
-  frontSidePostZ: TUNE(2.35), // tiang tepi depan (z > 0) yang menghadap pemain
-  backFenceZ: TUNE(-7.0), // pagar pembatas belakang
-  backFenceLengthM: TUNE(42.0), // membentang dari x=22 sampai melewati parit (x=64)
-  patrolZ: TUNE(-7.45), // jalur patroli penjaga jauh di balik pagar belakang
+  wireThicknessPx: TUNE(4.2),
+  postRadiusM: TUNE(0.085),
+  braceRadiusM: TUNE(0.05),
+  frontSidePostZ: TUNE(2.35),
+  backFenceZ: TUNE(-7.0),
+  backFenceLengthM: TUNE(42.0), // membentang dari x=22 sampai x=64 (berhenti sebelum area sorot s3)
+  patrolZ: TUNE(-12.2), // penjaga mundur lebih jauh ke kabut (z ≈ -12.2)
   guards: TUNE([
-    { xMin: 27.5, xMax: 34.5, speed: 0.85, sweepCenterDeg: -145, sweepAmpDeg: 26, phase: 0.2 },
-    { xMin: 38.0, xMax: 44.5, speed: 0.75, sweepCenterDeg: -135, sweepAmpDeg: 30, phase: 2.1 },
-    { xMin: 49.5, xMax: 57.5, speed: 0.95, sweepCenterDeg: -150, sweepAmpDeg: 24, phase: 4.0 },
+    { xMin: 26.5, xMax: 34.5, speed: 0.8, sweepCenterDeg: -165, sweepAmpDeg: 28, phase: 0.2 },
+    { xMin: 38.5, xMax: 47.0, speed: 0.75, sweepCenterDeg: -175, sweepAmpDeg: 32, phase: 2.1 },
+    { xMin: 51.0, xMax: 60.5, speed: 0.9, sweepCenterDeg: 170, sweepAmpDeg: 26, phase: 4.0 },
   ]),
-  beamLengthM: TUNE(7.2),
-  beamRadiusM: TUNE(1.15),
-  beamStrength: TUNE(0.32),
-  hound: TUNE({
-    homeX: 45.2,
-    patrolSpanM: 2.6,
-    z: -7.6,
-    fenceStopZ: -7.32, // tertahan tepat di balik pagar kawat belakang (z = -7.0)
-    triggerAfterDitchX: 43.5, // aktif begitu Anya melompati parit (ditch x=41..43.2)
-    activeMaxX: 60.0,
-    barkIntervalSec: 2.1,
-    barkVol: 0.26,
+  beamLengthM: TUNE(13.2), // menjorok jauh menyapu wilayah dekat jalur main Anya (z ≈ -1.5..+1.0)
+  beamRadiusM: TUNE(1.55),
+  beamStrength: TUNE(0.3),
+  pack: TUNE({
+    count: 3,
+    distantHomeX: 55.5,
+    distantZ: -11.8,
+    fenceStopZ: -7.36, // tertahan tepat di balik pagar kawat belakang (z = -7.0)
+    fenceEndX: 64.0,
+    ditchTriggerX: 43.5, // pemicu saat Anya melompati parit (41..43.2) dan mendarat di x > 43.5
+    chargeSpeed: 6.4, // lari cepat dari kejauhan menuju pagar saat mendengar lompatan parit
+    distantBarkIntervalSec: 3.8,
+    distantBarkVol: 0.06,
+    distantBarkMuffleHz: 620,
+    fenceBarkIntervalSec: 1.35,
+    fenceBarkVol: 0.3,
+    fenceBarkMuffleHz: 1850,
+    warehouseTriggerX: 103.5, // setelah lolos sorot s3 & masuk area gudang (pagar sudah tak ada)
+    warehouseEntryX: 98.5,
+    warehouseChaseSpeed: 5.5,
+    crateOrbitRadiusM: 1.55,
+    annexRoofX: 115.5,
+    annexRoofY: 2.6,
+    annexWallX: 115.2,
   }),
 };
 

@@ -1,4 +1,4 @@
-// Suara sintetis WebAudio (tanpa file): hujan, gonggongan tertahan, anjing penjaga jauh, alarm, langkah, gerbang.
+// Suara sintetis WebAudio (tanpa file): hujan, gonggongan tertahan, kawanan serigala jauh->dekat, alarm, langkah, gerbang.
 export class AudioFX {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
@@ -57,20 +57,28 @@ export class AudioFX {
     o.stop(t + dur + 0.05);
   }
 
-  /** Gonggong kecil; muffled = terdengar dari balik dinding besi. */
+  /** Gonggong kecil anjing Anya; muffled = terdengar dari balik dinding besi. */
   bark(muffled: boolean, vol = 0.25): void {
     const m = muffled ? 700 : 4000;
     this.tone(620, 0.12, "sawtooth", vol, 380, m);
     setTimeout(() => this.tone(560, 0.1, "sawtooth", vol * 0.8, 340, m), 170);
   }
 
-  /** Gonggongan berat anjing penjaga besar di balik pagar perimeter (nada lebih rendah & agresif). */
-  guardDogBark(vol = 0.26): void {
-    this.tone(240, 0.15, "sawtooth", vol, 145, 1300);
-    this.tone(160, 0.16, "triangle", vol * 0.75, 110, 900);
+  /** Gonggongan serigala pemburu dengan jarak dinamis (pelan teredam dari jauh -> keras agresif di pagar/gudang). */
+  wolfPackBark(vol = 0.26, muffleHz = 1600, pitchShift = 1): void {
+    const f1 = 235 * pitchShift;
+    const f2 = 155 * pitchShift;
+    this.tone(f1, 0.16, "sawtooth", vol, f1 * 0.58, muffleHz);
+    this.tone(f2, 0.18, "triangle", vol * 0.8, f2 * 0.65, Math.min(muffleHz, 1100));
     setTimeout(() => {
-      this.tone(220, 0.14, "sawtooth", vol * 0.9, 135, 1300);
-    }, 190);
+      this.tone(f1 * 0.92, 0.14, "sawtooth", vol * 0.88, f1 * 0.54, muffleHz);
+    }, 185);
+  }
+
+  /** Derak & denting kawat pagar saat kawanan serigala mengoyak pagar. */
+  fenceRattle(vol = 0.12): void {
+    this.tone(115, 0.11, "square", vol, 72, 950);
+    setTimeout(() => this.tone(148, 0.09, "triangle", vol * 0.85, 84, 1100), 85);
   }
 
   /** Dipanggil tiap frame: gonggongan tertahan memandu pemain mendekati gudang. */

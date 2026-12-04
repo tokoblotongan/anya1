@@ -1,37 +1,30 @@
-// Penjaga patroli latar dengan senter volumetrik (tanpa SpotLight) & siluet anjing penjaga di balik pagar kawat belakang.
+// Penjaga jauh di kabut dengan senter ke arah wilayah Anya + kawanan 3 serigala pemburu (pagar s2 -> gudang/atap s4).
 import * as THREE from "three";
 import { FENCE_PATROL_TUNE as FP } from "../levels/levelConfig";
 import { LIGHT_COLORS as LC } from "../levels/lightTune";
 import type { AudioFX } from "./AudioFX";
 import { floorWash, halo } from "./GlowKit";
 import { coneGeometry, lightConeMaterial, toon } from "./ToonKit";
+import { createWolfRig, type WolfRig } from "./WolfPackBuilder";
 
 type GuardRig = {
-  root: THREE.Group;
-  arm: THREE.Group;
-  beam: THREE.Mesh;
-  spot: THREE.Mesh;
-  cfg: (typeof FP.guards)[number];
-  x: number;
-  dir: 1 | -1;
+  root: THREE.Group; arm: THREE.Group; spot: THREE.Mesh;
+  cfg: (typeof FP.guards)[number]; x: number; dir: 1 | -1;
 };
 
 export class PerimeterPatrolFX {
   readonly group = new THREE.Group();
   private guards: GuardRig[] = [];
-  private houndRoot = new THREE.Group();
-  private houndHead = new THREE.Group();
-  private houndLegs: THREE.Mesh[] = [];
-  private rippleRings: THREE.Mesh[] = [];
-  private houndX = FP.hound.homeX;
-  private houndDir: 1 | -1 = -1;
-  private alerted = false;
-  private barkTimer = 0;
-  private barkPulse = 0;
+  private wolves: WolfRig[] = [];
+  private fenceDust: THREE.Mesh[] = [];
+  private fenceAlerted = false;
+  private warehouseMode = false;
+  private barkTimer = 1.2;
+  private rattleTimer = 0;
 
   constructor(scene: THREE.Scene, rimHex: string) {
     this.group.name = "perimeterPatrolFX";
-    const silMat = toon("#081018", 0.55, rimHex);
+    const silMat = toon("#0A131C", 0.45, rimHex);
     const beamMat = lightConeMaterial(LC.beamCyan, FP.beamStrength);
     const coneGeo = coneGeometry(FP.beamRadiusM);
 
@@ -40,25 +33,24 @@ export class PerimeterPatrolFX {
       const x0 = (cfg.xMin + cfg.xMax) * 0.5;
       root.position.set(x0, 0, FP.patrolZ);
 
-      // Siluet penjaga bertopi & bermantel di balik pagar kawat
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.28, 1.25, 8), silMat);
-      body.position.y = 0.92;
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), silMat);
-      head.position.y = 1.68;
-      const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.04, 10), silMat);
-      hat.position.y = 1.79;
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.3, 1.3, 8), silMat);
+      body.position.y = 0.94;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.135, 10, 8), silMat);
+      head.position.y = 1.72;
+      const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.04, 10), silMat);
+      hat.position.y = 1.83;
       const legs = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.42, 0.18), silMat);
       legs.position.y = 0.21;
 
       const arm = new THREE.Group();
-      arm.position.set(0.14, 1.32, 0.14);
+      arm.position.set(0.14, 1.35, 0.14);
       const torch = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.18, 6), new THREE.MeshBasicMaterial({ color: "#CBEAF8" }));
       torch.rotation.x = Math.PI / 2;
       torch.position.z = 0.22;
 
       const beam = new THREE.Mesh(coneGeo, beamMat);
       beam.scale.set(1, FP.beamLengthM, 1);
-      beam.rotation.x = -Math.PI / 2 + 0.34;
+      beam.rotation.x = -Math.PI / 2 + 0.16; // menyorot rendah melintasi pagar ke arah wilayah Anya
       beam.position.z = 0.28;
 
       const gl = halo(LC.beamCyan, 0.65, 0.65, 0.85);
@@ -66,140 +58,189 @@ export class PerimeterPatrolFX {
       arm.add(torch, beam, gl);
       root.add(body, head, hat, legs, arm);
 
-      const spot = floorWash(LC.beamCyan, 2.3, 1.4, 0.24);
-      spot.position.set(x0, 0.02, FP.patrolZ + 3.2);
-
+      const spot = floorWash(LC.beamCyan, 3.0, 1.8, 0.22);
+      spot.position.set(x0, 0.02, -1.2);
       this.group.add(root, spot);
-      this.guards.push({ root, arm, beam, spot, cfg, x: x0, dir: 1 });
+      this.guards.push({ root, arm, spot, cfg, x: x0, dir: 1 });
     }
 
-    this.buildHound(silMat);
+    const p = FP.pack;
+    for (let i = 0; i < p.count; i++) {
+      const w = createWolfRig(rimHex, i, p.distantHomeX, p.distantZ);
+      this.wolves.push(w);
+      this.group.add(w.root);
+    }
+    for (let i = 0; i < 4; i++) {
+      const dust = new THREE.Mesh(
+        new THREE.SphereGeometry(0.08, 6, 6),
+        new THREE.MeshBasicMaterial({ color: "#8FA8BC", transparent: true, opacity: 0, depthWrite: false }),
+      );
+      this.fenceDust.push(dust);
+      this.group.add(dust);
+    }
     scene.add(this.group);
   }
 
-  private buildHound(silMat: THREE.Material): void {
-    const h = FP.hound;
-    this.houndRoot.position.set(h.homeX, 0, h.z);
-
-    // Tubuh anjing penjaga besar (hound tegap, telinga tegak runcing)
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.46, 4, 8), silMat);
-    torso.rotation.z = Math.PI / 2;
-    torso.position.y = 0.54;
-    const chest = new THREE.Mesh(new THREE.SphereGeometry(0.21, 10, 8), silMat);
-    chest.position.set(0.22, 0.56, 0);
-    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.04, 0.32, 6), silMat);
-    tail.position.set(-0.38, 0.66, 0);
-    tail.rotation.z = 0.55;
-
-    this.houndHead.position.set(0.36, 0.72, 0);
-    const skull = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.19, 0.18), silMat);
-    const snout = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.11, 0.12), silMat);
-    snout.position.set(0.17, -0.02, 0);
-    for (const sz of [-0.055, 0.055]) {
-      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.14, 4), silMat);
-      ear.position.set(-0.02, 0.14, sz);
-      this.houndHead.add(ear);
-    }
-    this.houndHead.add(skull, snout);
-
-    const legGeo = new THREE.BoxGeometry(0.075, 0.42, 0.075);
-    for (const [lx, lz] of [[0.22, 0.09], [0.22, -0.09], [-0.22, 0.09], [-0.22, -0.09]]) {
-      const leg = new THREE.Mesh(legGeo, silMat);
-      leg.position.set(lx, 0.21, lz);
-      this.houndLegs.push(leg);
-      this.houndRoot.add(leg);
-    }
-
-    // Gelombang riak suara visual di depan moncong saat menyalak (tanpa teks)
-    for (let i = 0; i < 2; i++) {
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.14, 0.19, 20, 1, -0.7, 1.4),
-        new THREE.MeshBasicMaterial({ color: "#CBEAF8", transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }),
-      );
-      ring.position.set(0.32, 0.02, 0);
-      this.houndHead.add(ring);
-      this.rippleRings.push(ring);
-    }
-
-    this.houndRoot.add(torso, chest, tail, this.houndHead);
-    this.group.add(this.houndRoot);
+  update(dt: number, time: number, playerX: number, playerY: number, playerGrounded: boolean, crateX: number, audio: AudioFX): void {
+    this.updateGuards(dt, time);
+    this.updateWolves(dt, time, playerX, playerY, playerGrounded, crateX, audio);
   }
 
-  update(dt: number, time: number, playerX: number, playerGrounded: boolean, audio: AudioFX): void {
-    // 1. Patroli penjaga latar + sapuan senter ke arah dalam pagar
+  private updateGuards(dt: number, time: number): void {
     for (const g of this.guards) {
       g.x += g.dir * g.cfg.speed * dt;
       if (g.x >= g.cfg.xMax) { g.x = g.cfg.xMax; g.dir = -1; }
       if (g.x <= g.cfg.xMin) { g.x = g.cfg.xMin; g.dir = 1; }
       g.root.position.x = g.x;
-      g.root.position.y = Math.abs(Math.sin(time * 4.5 + g.cfg.phase)) * 0.025;
+      g.root.position.y = Math.abs(Math.sin(time * 4.2 + g.cfg.phase)) * 0.025;
       const sweepRad = THREE.MathUtils.degToRad(
-        g.cfg.sweepCenterDeg + Math.sin(time * 0.9 + g.cfg.phase) * g.cfg.sweepAmpDeg,
+        g.cfg.sweepCenterDeg + Math.sin(time * 0.85 + g.cfg.phase) * g.cfg.sweepAmpDeg,
       );
-      g.root.rotation.y = g.dir > 0 ? 0.35 : -0.35;
+      g.root.rotation.y = g.dir > 0 ? 0.25 : -0.25;
       g.arm.rotation.y = sweepRad - g.root.rotation.y;
-      g.spot.position.x = g.x + Math.sin(sweepRad) * 3.8;
-      g.spot.position.z = FP.patrolZ + Math.max(1.2, Math.cos(sweepRad) * 3.8);
+      // Bintik sorot senter menyapu dekat jalur main Anya (z ≈ -1.6..+0.8)
+      const reach = FP.beamLengthM * 0.88;
+      g.spot.position.x = g.x + Math.sin(sweepRad) * reach;
+      g.spot.position.z = FP.patrolZ - Math.cos(sweepRad) * reach;
+    }
+  }
+
+  private updateWolves(
+    dt: number, time: number, playerX: number, playerY: number, playerGrounded: boolean, crateX: number, audio: AudioFX,
+  ): void {
+    const p = FP.pack;
+    // Transisi fase:
+    // 1) Setelah melewati pagar (x > 22) & mendarat melompati parit (x > 43.5) -> serigala menyerbu pagar kawat
+    if (playerX >= p.ditchTriggerX && playerX < p.warehouseTriggerX && playerGrounded && !this.fenceAlerted) {
+      this.fenceAlerted = true;
+      this.barkTimer = 0.05;
+    }
+    // 2) Setelah lolos dari lampu sorot s3 & masuk area gudang (x >= 103.5, tanpa pagar) -> menyusul ke gudang
+    if (playerX >= p.warehouseTriggerX && !this.warehouseMode) {
+      this.warehouseMode = true;
+      this.barkTimer = 0.1;
+      this.wolves.forEach((w, i) => {
+        w.x = p.warehouseEntryX - i * 1.1;
+        w.z = -0.55 + (i - 1) * 0.42;
+      });
     }
 
-    // 2. Anjing penjaga di balik pagar belakang: sadar begitu Anya melewati pagar & melompati parit (x > 43.5)
-    const h = FP.hound;
-    const inSector = playerX >= h.triggerAfterDitchX && playerX <= h.activeMaxX;
-    if (inSector && playerGrounded && !this.alerted) {
-      this.alerted = true;
-      this.barkTimer = 0; // langsung menyalak saat menyadari penyusup
-    }
+    const onAnnexRoof = this.warehouseMode && playerX >= p.annexRoofX && playerY >= p.annexRoofY;
+    let avgDistToAnya = 30;
+    let atFenceCount = 0;
 
-    if (this.alerted && playerX <= h.activeMaxX + 4) {
-      // Menerjang menuju x Anya di sepanjang pagar, namun tertahan di z <= fenceStopZ (balik pagar kawat)
-      const targetX = Math.max(43.5, Math.min(54.0, playerX));
-      const dx = targetX - this.houndX;
-      if (Math.abs(dx) > 0.25) {
-        this.houndDir = dx > 0 ? 1 : -1;
-        this.houndX += this.houndDir * Math.min(Math.abs(dx), 3.6 * dt);
+    this.wolves.forEach((w, i) => {
+      let tx = w.x, tz = w.z, spd = 1.0, moving = false;
+      if (!this.warehouseMode && !this.fenceAlerted) {
+        // Fase A: berkeliaran jauh di kabut (sebelum Anya melompati parit)
+        tx = p.distantHomeX + w.offsetX + Math.sin(time * 0.6 + w.phase) * 2.2;
+        tz = p.distantZ + w.offsetZ;
+        spd = 1.2;
+        moving = true;
+      } else if (!this.warehouseMode && this.fenceAlerted) {
+        // Fase B: lari cepat mendekati bunyi lompatan parit lalu bergerombol mengoyak pagar kawat belakang
+        const clampX = Math.max(43.2, Math.min(p.fenceEndX - 1.5, playerX));
+        tx = clampX + (i - 1) * 0.72;
+        tz = p.fenceStopZ - (i % 2) * 0.12;
+        spd = p.chargeSpeed;
+        moving = Math.hypot(tx - w.x, tz - w.z) > 0.18;
+        if (w.z >= p.fenceStopZ - 0.35 && playerX <= p.fenceEndX + 2) atFenceCount++;
+      } else if (onAnnexRoof) {
+        // Fase D: Anya sudah di atap annex -> serigala berkumpul di kaki kotak/dinding & melompat mencoba memanjat
+        const footX = Math.min(p.annexWallX, crateX + 0.55);
+        tx = footX - 0.35 - i * 0.52;
+        tz = -0.35 + (i - 1) * 0.38;
+        spd = p.warehouseChaseSpeed;
+        moving = Math.hypot(tx - w.x, tz - w.z) > 0.2;
+      } else {
+        // Fase C: di area gudang sebelum Anya naik atap -> berlari berputar kecil mengitari sekitar Anya & peti
+        const ang = time * 2.35 + (i * Math.PI * 2) / p.count;
+        const center = Math.min(p.annexWallX - 1.2, Math.max(101.5, playerX - 0.6));
+        tx = center + Math.cos(ang) * p.crateOrbitRadiusM;
+        tz = -0.25 + Math.sin(ang) * 0.72;
+        spd = p.warehouseChaseSpeed;
+        moving = true;
       }
-      this.houndRoot.position.x = this.houndX;
-      // Mendekat ke pagar belakang lalu tertahan oleh kawat pagar
-      const targetZ = inSector ? h.fenceStopZ : h.z;
-      this.houndRoot.position.z += (targetZ - this.houndRoot.position.z) * Math.min(1, dt * 6);
-      const yawToAnya = Math.atan2(0 - this.houndRoot.position.z, playerX - this.houndX);
-      this.houndRoot.rotation.y = yawToAnya;
 
-      this.barkTimer -= dt;
-      if (inSector && this.barkTimer <= 0) {
-        this.barkTimer = h.barkIntervalSec;
-        this.barkPulse = 0.42;
-        audio.guardDogBark(h.barkVol);
+      const dx = tx - w.x;
+      const dz = tz - w.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.04) {
+        const step = Math.min(dist, spd * dt);
+        w.x += (dx / dist) * step;
+        w.z += (dz / dist) * step;
       }
-    } else {
-      // Berjaga mondar-mandir pelan di dekat penjaga sebelum Anya melompati parit
-      this.houndX += this.houndDir * 0.7 * dt;
-      if (this.houndX > h.homeX + h.patrolSpanM) this.houndDir = -1;
-      if (this.houndX < h.homeX - h.patrolSpanM) this.houndDir = 1;
-      this.houndRoot.position.x = this.houndX;
-      this.houndRoot.position.z += (h.z - this.houndRoot.position.z) * Math.min(1, dt * 4);
-      this.houndRoot.rotation.y = this.houndDir > 0 ? 0 : Math.PI;
-    }
+      w.root.position.x = w.x;
+      w.root.position.z = w.z;
+      const lookX = onAnnexRoof ? Math.max(playerX, crateX) : moving && !this.fenceAlerted ? tx : playerX;
+      const lookZ = onAnnexRoof ? 0 : moving && !this.fenceAlerted ? tz : 0;
+      w.root.rotation.y = Math.atan2(-(lookZ - w.z), lookX - w.x);
 
-    // Animasi kuda-kuda menyalak & riak gelombang suara visual
-    if (this.barkPulse > 0) this.barkPulse = Math.max(0, this.barkPulse - dt);
-    const snap = this.barkPulse > 0 ? Math.sin((this.barkPulse / 0.42) * Math.PI) : 0;
-    this.houndHead.rotation.z = snap * 0.28;
-    this.houndRoot.position.y = snap * 0.08;
-    this.houndLegs.forEach((leg, i) => {
-      const stride = this.alerted ? snap * 0.22 : Math.sin(time * 5) * 0.14;
-      leg.rotation.z = (i < 2 ? 1 : -1) * stride;
+      // Animasi lari, mengoyak pagar, & melompat memanjat kotak saat Anya di atap
+      if (w.barkPulse > 0) w.barkPulse = Math.max(0, w.barkPulse - dt);
+      const snap = w.barkPulse > 0 ? Math.sin((w.barkPulse / 0.4) * Math.PI) : 0;
+      const climbHop = onAnnexRoof && !moving ? Math.abs(Math.sin(time * 5.2 + w.phase)) * 0.48 : 0;
+      const fenceLunge = !this.warehouseMode && atFenceCount > 0 ? Math.max(0, Math.sin(time * 8.5 + w.phase)) * 0.24 : 0;
+      w.root.position.y = climbHop + fenceLunge * 0.45 + snap * 0.06;
+      w.root.rotation.z = climbHop > 0.05 ? 0.42 : fenceLunge > 0.05 ? 0.22 : 0;
+      w.head.rotation.z = snap * 0.24 + (onAnnexRoof ? 0.28 : 0);
+      w.jaw.rotation.z = -(0.12 + snap * 0.42); // rahang membuka lebar memamerkan taring putih tajam
+      w.tail.rotation.z = Math.sin(time * 10 + w.phase) * 0.25;
+
+      const stride = moving ? Math.sin(time * (spd * 2.4) + w.phase) * 0.48 : snap * 0.25;
+      w.legs.forEach((leg, li) => {
+        leg.rotation.z = (li < 2 ? 1 : -1) * stride;
+      });
+      w.ripples.forEach((ring, ri) => {
+        const t = w.barkPulse > 0 ? Math.max(0, 1 - w.barkPulse / 0.4 - ri * 0.25) : 0;
+        const mat = ring.material as THREE.MeshBasicMaterial;
+        mat.opacity = t > 0 && t < 1 ? (1 - t) * 0.72 : 0;
+        if (mat.opacity > 0) {
+          ring.scale.setScalar(0.8 + t * 2.2);
+          ring.position.x = 0.34 + t * 0.42;
+        }
+      });
+      avgDistToAnya = Math.min(avgDistToAnya, Math.hypot(playerX - w.x, 0 - w.z));
     });
-    this.rippleRings.forEach((ring, idx) => {
-      const t = this.barkPulse > 0 ? Math.max(0, 1 - this.barkPulse / 0.42 - idx * 0.25) : 0;
-      const mat = ring.material as THREE.MeshBasicMaterial;
-      if (t > 0 && t < 1) {
-        mat.opacity = (1 - t) * 0.75;
-        ring.scale.setScalar(0.8 + t * 2.4);
-        ring.position.x = 0.3 + t * 0.45;
+
+    // Efek getar & debu kawat pagar saat kawanan mengoyak pagar belakang
+    this.fenceDust.forEach((d, idx) => {
+      const mat = d.material as THREE.MeshBasicMaterial;
+      if (atFenceCount > 0 && !this.warehouseMode) {
+        const w = this.wolves[idx % this.wolves.length];
+        const cyc = (time * 2.4 + idx * 0.31) % 1;
+        d.position.set(w.x + Math.sin(time * 12 + idx) * 0.15, 0.55 + cyc * 0.85, FP.backFenceZ + 0.05);
+        d.scale.setScalar(0.6 + cyc * 1.4);
+        mat.opacity = (1 - cyc) * 0.45;
       } else {
         mat.opacity = 0;
       }
     });
+
+    // Audio gonggongan progresif: pelan dari jauh (x=22..43) -> keras di pagar & area gudang
+    const inActiveRange = (playerX >= 22 && playerX <= p.fenceEndX + 3) || this.warehouseMode;
+    if (!inActiveRange) return;
+
+    this.barkTimer -= dt;
+    if (this.barkTimer <= 0) {
+      const lead = this.wolves[Math.floor(time * 3) % this.wolves.length];
+      lead.barkPulse = 0.4;
+      if (!this.warehouseMode && !this.fenceAlerted) {
+        this.barkTimer = p.distantBarkIntervalSec;
+        audio.wolfPackBark(p.distantBarkVol, p.distantBarkMuffleHz, 0.96);
+      } else {
+        this.barkTimer = p.fenceBarkIntervalSec;
+        const proximity = Math.max(0.25, Math.min(1, 1 - (avgDistToAnya - 3) / 24));
+        audio.wolfPackBark(p.fenceBarkVol * proximity, p.fenceBarkMuffleHz, 0.92 + (lead.offsetX + 1) * 0.05);
+      }
+    }
+
+    if (atFenceCount > 0 && !this.warehouseMode) {
+      this.rattleTimer -= dt;
+      if (this.rattleTimer <= 0) {
+        this.rattleTimer = 1.65;
+        audio.fenceRattle(0.11);
+      }
+    }
   }
 }
