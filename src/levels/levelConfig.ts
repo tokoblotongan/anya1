@@ -151,6 +151,7 @@ export const FENCE_PATROL_TUNE = {
     distantZ: -11.8,
     fenceStopZ: -7.36, // tertahan tepat di balik pagar kawat belakang (z = -7.0)
     fenceEndX: 64.0,
+    fenceFadeOutEndX: 66.5, // batas fade-out suara di pagar saat Anya menjauh menuju lampu sorot
     ditchTriggerX: 43.5, // pemicu saat Anya melompati parit (41..43.2) dan mendarat di x > 43.5
     chargeSpeed: 6.4, // lari cepat dari kejauhan menuju pagar saat mendengar lompatan parit
     distantBarkIntervalSec: 3.8,
@@ -166,6 +167,16 @@ export const FENCE_PATROL_TUNE = {
     annexRoofX: 115.5,
     annexRoofY: 2.6,
     annexWallX: 115.2,
+  }),
+  audio: TUNE({
+    farUrl: "/assets/aistudio/anjing_masih_jauh_f6017f45.mp3",
+    fenceUrl: "/assets/aistudio/anjing_dipagar_1ccc6558.mp3",
+    chaseUrl: "/assets/aistudio/anjing_mendekat_0685e05a.mp3",
+    farBaseVol: 0.28,
+    fenceBaseVol: 0.82,
+    chaseBaseVol: 0.88,
+    fadeSec: 0.45,
+    pulseIntervalSec: 1.45,
   }),
 };
 

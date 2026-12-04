@@ -1,13 +1,17 @@
-// Suara sintetis WebAudio (tanpa file): hujan, gonggongan tertahan, kawanan serigala jauh->dekat, alarm, langkah, gerbang.
+// Suara sintetis WebAudio (tanpa file) + integrasi 3 MP3 kawanan serigala dengan fallback otomatis.
+import { WolfAudioBank, type WolfAudioPhase } from "./WolfAudioBank";
+
 export class AudioFX {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
   private rainGain!: GainNode;
   private alarmOsc: OscillatorNode | null = null;
   private barkCooldown = 3;
+  private wolfBank = new WolfAudioBank();
 
   /** Harus dipanggil dari gesture pengguna (kebijakan autoplay browser). */
   start(): void {
+    this.wolfBank.init();
     if (this.ctx) return;
     const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!Ctor) return;
@@ -64,7 +68,12 @@ export class AudioFX {
     setTimeout(() => this.tone(560, 0.1, "sawtooth", vol * 0.8, 340, m), 170);
   }
 
-  /** Gonggongan serigala pemburu dengan jarak dinamis (pelan teredam dari jauh -> keras agresif di pagar/gudang). */
+  /** Memperbarui MP3 kawanan serigala per fase; mengembalikan true jika MP3 berjalan, false jika perlu fallback. */
+  updateWolfAudio(dt: number, phase: WolfAudioPhase, proximity: number): boolean {
+    return this.wolfBank.update(dt, phase, proximity);
+  }
+
+  /** Fallback WebAudio sintetis bila file MP3 gagal dimuat atau belum tersedia. */
   wolfPackBark(vol = 0.26, muffleHz = 1600, pitchShift = 1): void {
     const f1 = 235 * pitchShift;
     const f2 = 155 * pitchShift;
@@ -117,9 +126,19 @@ export class AudioFX {
     }
   }
 
+  stopAll(): void {
+    this.wolfBank.stopAll();
+    this.setAlarm(false);
+  }
+
+  dispose(): void {
+    this.stopAll();
+    this.wolfBank.dispose();
+  }
+
   step(soft: boolean): void { this.tone(soft ? 140 : 190, 0.06, "triangle", soft ? 0.03 : 0.06, 90, 900); }
-  caught(): void { this.tone(220, 0.9, "sawtooth", 0.18, 55, 900); }
-  splash(): void { this.tone(300, 0.5, "triangle", 0.2, 60, 1400); }
+  caught(): void { this.stopAll(); this.tone(220, 0.9, "sawtooth", 0.18, 55, 900); }
+  splash(): void { this.stopAll(); this.tone(300, 0.5, "triangle", 0.2, 60, 1400); }
   rescue(): void { this.bark(false, 0.3); setTimeout(() => this.tone(880, 0.5, "sine", 0.08, 1320), 300); }
   gate(closing: boolean): void { this.tone(closing ? 70 : 110, closing ? 0.6 : 1.4, "sawtooth", 0.2, closing ? 40 : 60, 500); }
   checkpoint(): void { this.tone(660, 0.25, "sine", 0.04, 990); }

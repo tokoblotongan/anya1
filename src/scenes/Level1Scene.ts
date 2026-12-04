@@ -285,6 +285,7 @@ export class Level1Scene {
     this.look.dispose();
     this.polish.dispose();
     this.blobs.dispose();
+    this.audio.dispose();
     disposeScene(this.scene);
     resetContactShadows();
     this.renderer.dispose();

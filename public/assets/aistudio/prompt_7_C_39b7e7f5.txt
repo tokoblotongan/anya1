@@ -1,0 +1,1056 @@
+
+
+#### `src/levels/levelConfig.ts`
+```ts
+// Pusat konstanta TUNE (nilai yang belum diukur di perangkat nyata).
+// Hitbox pemain SELALU dari sini + LevelData.player, tidak pernah dari mesh/tulang anya.glb.
+import type { FrameKind } from "./LevelSchema";
+
+/** Penanda nilai yang masih perlu di-tune saat playtest. */
+const TUNE = <T>(v: T): T => v;
+
+export const PLAYER_TUNE = {
+  width: TUNE(0.44),
+  walkSpeed: TUNE(2.4),
+  runSpeed: TUNE(4.6),
+  crouchSpeed: TUNE(1.3),
+  crawlSpeed: TUNE(1.1),
+  pushSpeed: TUNE(1.15),
+  groundAccel: TUNE(22),
+  airAccel: TUNE(9),
+  gravity: TUNE(24),
+  jumpVelocity: TUNE(8.0), // tinggi lompat ≈ v²/2g ≈ 1.33 m
+  coyoteSec: TUNE(0.1),
+  jumpBufferSec: TUNE(0.12),
+  maxFallSpeed: TUNE(18),
+  ledgeReachAboveHead: TUNE(0.18), // seberapa tinggi tangan bisa meraih tepi
+  climbSec: TUNE(0.55),
+  interactRange: TUNE(1.3),
+  rescueSec: TUNE(1.2),
+  unlockSec: TUNE(1.0),
+};
+
+export const CRATE_TUNE = {
+  massFactor: TUNE(1.0), // pengali kecepatan dorong (1 = pushSpeed)
+};
+
+export const DOG_TUNE = {
+  followGap: TUNE(1.0),
+  maxSpeed: TUNE(5.2),
+  teleportIfFarM: TUNE(7),
+};
+
+export const DETECT_TUNE = {
+  litDecayRate: TUNE(2.0), // pengurangan meter "terlihat" per detik saat aman
+  sentryEyeHeight: TUNE(1.6),
+  sentryAlertWaitSec: TUNE(1.2),
+  gateOpenSec: TUNE(1.3),
+  gateCloseSec: TUNE(0.45),
+};
+
+export const CAMERA_TUNE = {
+  distance: TUNE(20),
+  heightAbovePlayer: TUNE(2.1),
+  lookAtAbovePlayer: TUNE(1.1),
+  followLerp: TUNE(3.2),
+  maxViewHeightM: TUNE(10.5), // batas tinggi pandang di layar portrait
+};
+
+export const RENDER_TUNE = {
+  maxPixelRatio: TUNE(1.75),
+  rainDrops: TUNE(1500),
+  rainSpeed: TUNE(17),
+  rainSlant: TUNE(0.22),
+  shadowMap: false,
+  groundDepthM: TUNE(140), // lantai membentang ke belakang; kabut menelan batas horison
+  groundWetGloss: TUNE(0.14), // kilau basah lemah di permukaan tanah
+};
+
+/** L0: bingkai depan. u = koordinat layar (-1 kiri, 0 tengah, +1 kanan). */
+export const FRAME_TUNE = {
+  blendM: TUNE(6), // lebar campuran antar segmen di sekitar x pemain (m)
+  fadeMin: TUNE(0.18), // alpha minimum di tengah layar / di depan Anya
+  edgeFrom: TUNE(0.70), // |u| mulai pulih agar siluet fokus di tepi ±12–15% layar
+  edgeTo: TUNE(0.86), // |u| tempat siluet penuh di tepi layar
+  anyaClearU: TUNE(0.12), // jarak layar dari Anya yang masih memakai fadeMin
+  anyaFullU: TUNE(0.42), // jarak layar dari Anya yang sudah alpha penuh
+  trunkWidthRange: TUNE<[number, number]>([0.14, 0.24]), // lebar batang L0 lebih ramping
+  forestBushes: TUNE(1), // jumlah semak hitam per batang hutan L0 dikurangi
+  zNear: TUNE(4), // cadangan bila JSON tak punya layer fg_silhouette
+  zSpan: TUNE(1.8), // variasi kedalaman potongan bingkai (L0 = zNear … zNear+zSpan)
+  tintFog: TUNE(0.08), // campuran siluet ke warna kabut (biru tipis)
+  cornerU: TUNE(0.95), // posisi layar semak sudut
+  cornerScale: TUNE<[number, number]>([0.9, 0.85]),
+  spacingM: TUNE<Record<FrameKind, [number, number]>>({
+    forest: [14, 20],
+    pipes: [12, 17],
+    industrial: [12, 17],
+    bunker: [12, 17],
+  }),
+};
+
+/** Papan tanda anjing (poster_post): terang & berkontras di kabut tanpa PointLight baru. */
+export const POSTER_TUNE = {
+  tintHex: TUNE("#CBEAF8"),
+  emissiveHex: TUNE("#2B4A60"),
+  widthM: TUNE(0.42),
+  heightM: TUNE(0.52),
+  posY: TUNE(1.78),
+  posZ: TUNE(-0.42),
+  haloHex: TUNE("rgba(203,234,248,0.28)"),
+  haloSize: TUNE<[number, number]>([1.05, 1.15]),
+};
+
+/** L1/L3/L5 + kabut antar lapisan. */
+export const DEPTH_TUNE = {
+  grassMinH: TUNE(0.18),
+  grassMaxH: TUNE(0.45), // ilalang depan-main ≤ 0,5 m
+  grassSpacing: TUNE(0.75),
+  grassNearAlpha: TUNE(0.2), // alpha ilalang tepat di depan Anya
+  grassClearM: TUNE(0.9),
+  grassFullM: TUNE(2.4),
+  fogMixL1: TUNE(0.1),
+  fogMixL3: TUNE(0.2),
+  fogMixL5: TUNE(0.4),
+  mistZ: TUNE([-0.9, -2.4, -6, -12, -22, -34]), // sheet kabut di antara lapisan
+};
+
+type ForestLayerTune = {
+  p: number; hex: string; trunks: number; widthM: [number, number];
+  branches: number; grass: number; seed: number; blur: number; fogMix: number;
+};
+
+/** Hutan 5 lapis: batang ramping 0,3–0,8 m (lebar DUNIA), makin jauh makin pucat dan buram. */
+export const FOREST_TUNE = {
+  tiltChance: TUNE(0.25), // peluang batang miring kuat
+  layers: TUNE<ForestLayerTune[]>([
+    { p: 0.85, hex: "#08121C", trunks: 15, widthM: [0.45, 0.8], branches: 3, grass: 22, seed: 3, blur: 1, fogMix: 0 },
+    { p: 0.7, hex: "#0D1B28", trunks: 20, widthM: [0.4, 0.75], branches: 3, grass: 26, seed: 7, blur: 1, fogMix: 0.08 },
+    { p: 0.55, hex: "#14263A", trunks: 26, widthM: [0.35, 0.7], branches: 2, grass: 18, seed: 11, blur: 1.4, fogMix: 0.2 },
+    { p: 0.42, hex: "#1E3448", trunks: 34, widthM: [0.3, 0.6], branches: 2, grass: 8, seed: 19, blur: 2, fogMix: 0.34 },
+    { p: 0.32, hex: "#2A4358", trunks: 44, widthM: [0.3, 0.55], branches: 1, grass: 0, seed: 23, blur: 2.6, fogMix: 0.5 },
+  ]),
+};
+
+/** Pagar perimeter musuh, penjaga jauh di kabut, dan kawanan 3 serigala pemburu (s2 -> s4). */
+export const FENCE_PATROL_TUNE = {
+  wireThicknessPx: TUNE(4.2),
+  postRadiusM: TUNE(0.085),
+  braceRadiusM: TUNE(0.05),
+  frontSidePostZ: TUNE(2.35),
+  backFenceZ: TUNE(-7.0),
+  backFenceLengthM: TUNE(42.0), // membentang dari x=22 sampai x=64 (berhenti sebelum area sorot s3)
+  patrolZ: TUNE(-12.2), // penjaga mundur lebih jauh ke kabut (z ≈ -12.2)
+  guards: TUNE([
+    { xMin: 26.5, xMax: 34.5, speed: 0.8, sweepCenterDeg: -165, sweepAmpDeg: 28, phase: 0.2 },
+    { xMin: 38.5, xMax: 47.0, speed: 0.75, sweepCenterDeg: -175, sweepAmpDeg: 32, phase: 2.1 },
+    { xMin: 51.0, xMax: 60.5, speed: 0.9, sweepCenterDeg: 170, sweepAmpDeg: 26, phase: 4.0 },
+  ]),
+  beamLengthM: TUNE(13.2), // menjorok jauh menyapu wilayah dekat jalur main Anya (z ≈ -1.5..+1.0)
+  beamRadiusM: TUNE(1.55),
+  beamStrength: TUNE(0.3),
+  pack: TUNE({
+    count: 3,
+    distantHomeX: 55.5,
+    distantZ: -11.8,
+    fenceStopZ: -7.36, // tertahan tepat di balik pagar kawat belakang (z = -7.0)
+    fenceEndX: 64.0,
+    fenceFadeOutEndX: 66.5, // batas fade-out suara di pagar saat Anya menjauh menuju lampu sorot
+    ditchTriggerX: 43.5, // pemicu saat Anya melompati parit (41..43.2) dan mendarat di x > 43.5
+    chargeSpeed: 6.4, // lari cepat dari kejauhan menuju pagar saat mendengar lompatan parit
+    distantBarkIntervalSec: 3.8,
+    distantBarkVol: 0.06,
+    distantBarkMuffleHz: 620,
+    fenceBarkIntervalSec: 1.35,
+    fenceBarkVol: 0.3,
+    fenceBarkMuffleHz: 1850,
+    warehouseTriggerX: 103.5, // setelah lolos sorot s3 & masuk area gudang (pagar sudah tak ada)
+    warehouseEntryX: 98.5,
+    warehouseChaseSpeed: 5.5,
+    crateOrbitRadiusM: 1.55,
+    annexRoofX: 115.5,
+    annexRoofY: 2.6,
+    annexWallX: 115.2,
+  }),
+  audio: TUNE({
+    farUrl: "/audio/anjing%20_masih_jauh.mp3",
+    fenceUrl: "/audio/anjing_dipagar.mp3",
+    chaseUrl: "/audio/anjing_mendekat.mp3",
+    farBaseVol: 0.28,
+    fenceBaseVol: 0.82,
+    chaseBaseVol: 0.88,
+    fadeSec: 0.45,
+    pulseIntervalSec: 1.45,
+  }),
+};
+
+/** Palet biru malam X-Files (fallback; sumber utama = LevelData.look.palette). */
+export const XFILES_PALETTE = {
+  fgSilhouetteHex: "#040910",
+  playGroundHex: "#0E1A26",
+  bgFogTopHex: "#233B52",
+  bgFogHorizonHex: "#5E819D",
+  keyLightColdHex: "#CBEAF8",
+  rimLightBlueHex: "#7FB4E0",
+  playerAccentHex: "#8C3632",
+  hazardAccentHex: "#B82925",
+} as const;
+
+/** Warna properti tambahan yang tidak ada di palet utama. */
+export const PROP_COLORS = {
+  skin: "#D9B39A",
+  hair: "#2A1D17",
+  pants: "#151A22",
+  boots: "#8A96A0",
+  dogWhite: "#E8EEF2",
+  dogPatch: "#3B2A20",
+  wood: "#2B2A26",
+  metal: "#24323F",
+  concrete: "#1A2836",
+  mud: "#141C22",
+  paper: "#C9D2D6",
+  fluorescent: "#9FE8FF",
+  alarmBlue: "#3AA0FF",
+} as const;
+
+export { LIGHT_TUNE, LIGHT_COLORS } from "./lightTune";
+export { TERRAIN_TUNE } from "./terrainTune";
+```
+
+#### `src/scenes/WolfAudioBank.ts`
+```ts
+// Pemutar 3 fase audio MP3 kawanan serigala (far, fence, chase) dengan fade halus & fallback aman.
+import { FENCE_PATROL_TUNE as FP } from "../levels/levelConfig";
+
+export type WolfAudioPhase = "silent" | "far" | "fence" | "chase";
+type ActiveKey = Exclude<WolfAudioPhase, "silent">;
+
+type TrackSlot = {
+  el: HTMLAudioElement;
+  vol: number;
+  failed: boolean;
+};
+
+export class WolfAudioBank {
+  private tracks: Record<ActiveKey, TrackSlot> | null = null;
+  private current: WolfAudioPhase = "silent";
+
+  /** Dipanggil dari interaksi pertama pengguna (AudioFX.start) untuk preload 3 MP3. */
+  init(): void {
+    if (this.tracks || typeof Audio === "undefined") return;
+    const cfg = FP.audio;
+    const mk = (url: string): TrackSlot => {
+      const el = new Audio(url);
+      el.preload = "auto";
+      el.loop = true;
+      el.volume = 0;
+      const slot: TrackSlot = { el, vol: 0, failed: false };
+      el.addEventListener("error", () => {
+        slot.failed = true;
+      });
+      return slot;
+    };
+    this.tracks = {
+      far: mk(cfg.farUrl),
+      fence: mk(cfg.fenceUrl),
+      chase: mk(cfg.chaseUrl),
+    };
+  }
+
+  /**
+   * Memperbarui fase & tingkat kedekatan (0..1).
+   * Mengembalikan true jika MP3 aktif berbunyi, atau false bila harus jatuh ke fallback WebAudio sintetis.
+   */
+  update(dt: number, phase: WolfAudioPhase, proximity: number): boolean {
+    if (!this.tracks) return false;
+    this.current = phase;
+    const cfg = FP.audio;
+    const baseVols: Record<ActiveKey, number> = {
+      far: cfg.farBaseVol,
+      fence: cfg.fenceBaseVol,
+      chase: cfg.chaseBaseVol,
+    };
+    const clampedProx = Math.max(0.15, Math.min(1, proximity));
+    const fadeStep = dt > 0 ? Math.min(1, dt / Math.max(0.05, cfg.fadeSec)) : 1;
+
+    let anyMp3Playing = false;
+    (["far", "fence", "chase"] as ActiveKey[]).forEach((key) => {
+      const slot = this.tracks![key];
+      const isTarget = phase === key && !slot.failed;
+      const targetVol = isTarget ? baseVols[key] * (key === "far" ? 1 : clampedProx) : 0;
+      slot.vol += (targetVol - slot.vol) * fadeStep;
+      if (slot.vol < 0.004) slot.vol = 0;
+      slot.el.volume = Math.max(0, Math.min(1, slot.vol));
+
+      if (isTarget && slot.el.paused) {
+        slot.el.play().catch(() => {
+          slot.failed = true;
+        });
+      } else if (!isTarget && slot.vol <= 0.004 && !slot.el.paused) {
+        slot.el.pause();
+        slot.el.currentTime = 0;
+      }
+
+      if (isTarget && !slot.failed && !slot.el.paused) {
+        anyMp3Playing = true;
+      }
+    });
+
+    if (phase === "silent") return true;
+    return anyMp3Playing;
+  }
+
+  stopAll(): void {
+    this.current = "silent";
+    if (!this.tracks) return;
+    (["far", "fence", "chase"] as ActiveKey[]).forEach((key) => {
+      const slot = this.tracks![key];
+      slot.vol = 0;
+      slot.el.volume = 0;
+      slot.el.pause();
+      slot.el.currentTime = 0;
+    });
+  }
+
+  dispose(): void {
+    this.stopAll();
+    if (!this.tracks) return;
+    (["far", "fence", "chase"] as ActiveKey[]).forEach((key) => {
+      const slot = this.tracks![key];
+      slot.el.removeAttribute("src");
+      slot.el.load();
+    });
+    this.tracks = null;
+  }
+}
+```
+
+#### `src/scenes/AudioFX.ts`
+```ts
+// Suara sintetis WebAudio (tanpa file) + integrasi 3 MP3 kawanan serigala dengan fallback otomatis.
+import { WolfAudioBank, type WolfAudioPhase } from "./WolfAudioBank";
+
+export class AudioFX {
+  private ctx: AudioContext | null = null;
+  private master!: GainNode;
+  private rainGain!: GainNode;
+  private alarmOsc: OscillatorNode | null = null;
+  private barkCooldown = 3;
+  private wolfBank = new WolfAudioBank();
+
+  /** Harus dipanggil dari gesture pengguna (kebijakan autoplay browser). */
+  start(): void {
+    this.wolfBank.init();
+    if (this.ctx) return;
+    const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return;
+    this.ctx = new Ctor();
+    this.master = this.ctx.createGain();
+    this.master.gain.value = 0.7;
+    this.master.connect(this.ctx.destination);
+    // hujan: noise cokelat → lowpass + highpass
+    const len = this.ctx.sampleRate * 2;
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < len; i++) {
+      const w = Math.random() * 2 - 1;
+      last = (last + 0.04 * w) / 1.04;
+      d[i] = last * 3 + w * 0.08;
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 2400;
+    this.rainGain = this.ctx.createGain();
+    this.rainGain.gain.value = 0.35;
+    src.connect(lp).connect(this.rainGain).connect(this.master);
+    src.start();
+  }
+
+  private tone(freq: number, dur: number, type: OscillatorType, vol: number, slideTo?: number, muffle = 20000): void {
+    const c = this.ctx;
+    if (!c) return;
+    const t = c.currentTime;
+    const o = c.createOscillator();
+    const g = c.createGain();
+    const f = c.createBiquadFilter();
+    f.type = "lowpass";
+    f.frequency.value = muffle;
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(f).connect(g).connect(this.master);
+    o.start(t);
+    o.stop(t + dur + 0.05);
+  }
+
+  /** Gonggong kecil anjing Anya; muffled = terdengar dari balik dinding besi. */
+  bark(muffled: boolean, vol = 0.25): void {
+    const m = muffled ? 700 : 4000;
+    this.tone(620, 0.12, "sawtooth", vol, 380, m);
+    setTimeout(() => this.tone(560, 0.1, "sawtooth", vol * 0.8, 340, m), 170);
+  }
+
+  /** Memperbarui MP3 kawanan serigala per fase; mengembalikan true jika MP3 berjalan, false jika perlu fallback. */
+  updateWolfAudio(dt: number, phase: WolfAudioPhase, proximity: number): boolean {
+    return this.wolfBank.update(dt, phase, proximity);
+  }
+
+  /** Fallback WebAudio sintetis bila file MP3 gagal dimuat atau belum tersedia. */
+  wolfPackBark(vol = 0.26, muffleHz = 1600, pitchShift = 1): void {
+    const f1 = 235 * pitchShift;
+    const f2 = 155 * pitchShift;
+    this.tone(f1, 0.16, "sawtooth", vol, f1 * 0.58, muffleHz);
+    this.tone(f2, 0.18, "triangle", vol * 0.8, f2 * 0.65, Math.min(muffleHz, 1100));
+    setTimeout(() => {
+      this.tone(f1 * 0.92, 0.14, "sawtooth", vol * 0.88, f1 * 0.54, muffleHz);
+    }, 185);
+  }
+
+  /** Derak & denting kawat pagar saat kawanan serigala mengoyak pagar. */
+  fenceRattle(vol = 0.12): void {
+    this.tone(115, 0.11, "square", vol, 72, 950);
+    setTimeout(() => this.tone(148, 0.09, "triangle", vol * 0.85, 84, 1100), 85);
+  }
+
+  /** Dipanggil tiap frame: gonggongan tertahan memandu pemain mendekati gudang. */
+  tickBarkHint(dt: number, distToDog: number, dogFree: boolean): void {
+    if (!this.ctx || dogFree || distToDog > 45) return;
+    this.barkCooldown -= dt;
+    if (this.barkCooldown > 0) return;
+    this.barkCooldown = 4 + Math.random() * 3;
+    this.bark(true, Math.max(0.03, 0.3 * (1 - distToDog / 45)));
+  }
+
+  setAlarm(on: boolean): void {
+    const c = this.ctx;
+    if (!c) return;
+    if (on && !this.alarmOsc) {
+      const o = c.createOscillator();
+      const lfo = c.createOscillator();
+      const lg = c.createGain();
+      const g = c.createGain();
+      o.type = "square";
+      o.frequency.value = 520;
+      lfo.frequency.value = 1.6;
+      lg.gain.value = 140;
+      lfo.connect(lg).connect(o.frequency);
+      g.gain.value = 0.035;
+      const f = c.createBiquadFilter();
+      f.type = "lowpass";
+      f.frequency.value = 1200;
+      o.connect(f).connect(g).connect(this.master);
+      o.start();
+      lfo.start();
+      this.alarmOsc = o;
+    } else if (!on && this.alarmOsc) {
+      this.alarmOsc.stop();
+      this.alarmOsc = null;
+    }
+  }
+
+  stopAll(): void {
+    this.wolfBank.stopAll();
+    this.setAlarm(false);
+  }
+
+  dispose(): void {
+    this.stopAll();
+    this.wolfBank.dispose();
+  }
+
+  step(soft: boolean): void { this.tone(soft ? 140 : 190, 0.06, "triangle", soft ? 0.03 : 0.06, 90, 900); }
+  caught(): void { this.stopAll(); this.tone(220, 0.9, "sawtooth", 0.18, 55, 900); }
+  splash(): void { this.stopAll(); this.tone(300, 0.5, "triangle", 0.2, 60, 1400); }
+  rescue(): void { this.bark(false, 0.3); setTimeout(() => this.tone(880, 0.5, "sine", 0.08, 1320), 300); }
+  gate(closing: boolean): void { this.tone(closing ? 70 : 110, closing ? 0.6 : 1.4, "sawtooth", 0.2, closing ? 40 : 60, 500); }
+  checkpoint(): void { this.tone(660, 0.25, "sine", 0.04, 990); }
+}
+```
+
+#### `src/scenes/PerimeterPatrolFX.ts`
+```ts
+// Penjaga jauh di kabut dengan senter ke arah wilayah Anya + kawanan 3 serigala pemburu (pagar s2 -> gudang/atap s4).
+import * as THREE from "three";
+import { FENCE_PATROL_TUNE as FP } from "../levels/levelConfig";
+import { LIGHT_COLORS as LC } from "../levels/lightTune";
+import type { AudioFX } from "./AudioFX";
+import { floorWash, halo } from "./GlowKit";
+import { coneGeometry, lightConeMaterial, toon } from "./ToonKit";
+import type { WolfAudioPhase } from "./WolfAudioBank";
+import { createWolfRig, type WolfRig } from "./WolfPackBuilder";
+
+type GuardRig = {
+  root: THREE.Group; arm: THREE.Group; spot: THREE.Mesh;
+  cfg: (typeof FP.guards)[number]; x: number; dir: 1 | -1;
+};
+
+export class PerimeterPatrolFX {
+  readonly group = new THREE.Group();
+  private guards: GuardRig[] = [];
+  private wolves: WolfRig[] = [];
+  private fenceDust: THREE.Mesh[] = [];
+  private fenceAlerted = false;
+  private warehouseMode = false;
+  private barkTimer = 1.2;
+  private visualPulseTimer = 0.6;
+  private rattleTimer = 0;
+
+  constructor(scene: THREE.Scene, rimHex: string) {
+    this.group.name = "perimeterPatrolFX";
+    const silMat = toon("#0A131C", 0.45, rimHex);
+    const beamMat = lightConeMaterial(LC.beamCyan, FP.beamStrength);
+    const coneGeo = coneGeometry(FP.beamRadiusM);
+
+    for (const cfg of FP.guards) {
+      const root = new THREE.Group();
+      const x0 = (cfg.xMin + cfg.xMax) * 0.5;
+      root.position.set(x0, 0, FP.patrolZ);
+
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.3, 1.3, 8), silMat);
+      body.position.y = 0.94;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.135, 10, 8), silMat);
+      head.position.y = 1.72;
+      const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.04, 10), silMat);
+      hat.position.y = 1.83;
+      const legs = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.42, 0.18), silMat);
+      legs.position.y = 0.21;
+
+      const arm = new THREE.Group();
+      arm.position.set(0.14, 1.35, 0.14);
+      const torch = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.18, 6), new THREE.MeshBasicMaterial({ color: "#CBEAF8" }));
+      torch.rotation.x = Math.PI / 2;
+      torch.position.z = 0.22;
+
+      const beam = new THREE.Mesh(coneGeo, beamMat);
+      beam.scale.set(1, FP.beamLengthM, 1);
+      beam.rotation.x = -Math.PI / 2 + 0.16;
+      beam.position.z = 0.28;
+
+      const gl = halo(LC.beamCyan, 0.65, 0.65, 0.85);
+      gl.position.z = 0.31;
+      arm.add(torch, beam, gl);
+      root.add(body, head, hat, legs, arm);
+
+      const spot = floorWash(LC.beamCyan, 3.0, 1.8, 0.22);
+      spot.position.set(x0, 0.02, -1.2);
+      this.group.add(root, spot);
+      this.guards.push({ root, arm, spot, cfg, x: x0, dir: 1 });
+    }
+
+    const p = FP.pack;
+    for (let i = 0; i < p.count; i++) {
+      const w = createWolfRig(rimHex, i, p.distantHomeX, p.distantZ);
+      this.wolves.push(w);
+      this.group.add(w.root);
+    }
+    for (let i = 0; i < 4; i++) {
+      const dust = new THREE.Mesh(
+        new THREE.SphereGeometry(0.08, 6, 6),
+        new THREE.MeshBasicMaterial({ color: "#8FA8BC", transparent: true, opacity: 0, depthWrite: false }),
+      );
+      this.fenceDust.push(dust);
+      this.group.add(dust);
+    }
+    scene.add(this.group);
+  }
+
+  update(dt: number, time: number, playerX: number, playerY: number, playerGrounded: boolean, crateX: number, audio: AudioFX): void {
+    this.updateGuards(dt, time);
+    this.updateWolves(dt, time, playerX, playerY, playerGrounded, crateX, audio);
+  }
+
+  private updateGuards(dt: number, time: number): void {
+    for (const g of this.guards) {
+      g.x += g.dir * g.cfg.speed * dt;
+      if (g.x >= g.cfg.xMax) { g.x = g.cfg.xMax; g.dir = -1; }
+      if (g.x <= g.cfg.xMin) { g.x = g.cfg.xMin; g.dir = 1; }
+      g.root.position.x = g.x;
+      g.root.position.y = Math.abs(Math.sin(time * 4.2 + g.cfg.phase)) * 0.025;
+      const sweepRad = THREE.MathUtils.degToRad(
+        g.cfg.sweepCenterDeg + Math.sin(time * 0.85 + g.cfg.phase) * g.cfg.sweepAmpDeg,
+      );
+      g.root.rotation.y = g.dir > 0 ? 0.25 : -0.25;
+      g.arm.rotation.y = sweepRad - g.root.rotation.y;
+      const reach = FP.beamLengthM * 0.88;
+      g.spot.position.x = g.x + Math.sin(sweepRad) * reach;
+      g.spot.position.z = FP.patrolZ - Math.cos(sweepRad) * reach;
+    }
+  }
+
+  private updateWolves(
+    dt: number, time: number, playerX: number, playerY: number, playerGrounded: boolean, crateX: number, audio: AudioFX,
+  ): void {
+    const p = FP.pack;
+    if (playerX >= p.ditchTriggerX && playerX < p.warehouseTriggerX && playerGrounded && !this.fenceAlerted) {
+      this.fenceAlerted = true;
+      this.barkTimer = 0.05;
+    }
+    if (playerX >= p.warehouseTriggerX && !this.warehouseMode) {
+      this.warehouseMode = true;
+      this.barkTimer = 0.1;
+      this.wolves.forEach((w, i) => {
+        w.x = p.warehouseEntryX - i * 1.1;
+        w.z = -0.55 + (i - 1) * 0.42;
+      });
+    }
+
+    const onAnnexRoof = this.warehouseMode && playerX >= p.annexRoofX && playerY >= p.annexRoofY;
+    let avgDistToAnya = 30;
+    let atFenceCount = 0;
+
+    this.wolves.forEach((w, i) => {
+      let tx = w.x, tz = w.z, spd = 1.0, moving = false;
+      if (!this.warehouseMode && !this.fenceAlerted) {
+        tx = p.distantHomeX + w.offsetX + Math.sin(time * 0.6 + w.phase) * 2.2;
+        tz = p.distantZ + w.offsetZ;
+        spd = 1.2;
+        moving = true;
+      } else if (!this.warehouseMode && this.fenceAlerted) {
+        const clampX = Math.max(43.2, Math.min(p.fenceEndX - 1.5, playerX));
+        tx = clampX + (i - 1) * 0.72;
+        tz = p.fenceStopZ - (i % 2) * 0.12;
+        spd = p.chargeSpeed;
+        moving = Math.hypot(tx - w.x, tz - w.z) > 0.18;
+        if (w.z >= p.fenceStopZ - 0.35 && playerX <= p.fenceEndX + 2) atFenceCount++;
+      } else if (onAnnexRoof) {
+        const footX = Math.min(p.annexWallX, crateX + 0.55);
+        tx = footX - 0.35 - i * 0.52;
+        tz = -0.35 + (i - 1) * 0.38;
+        spd = p.warehouseChaseSpeed;
+        moving = Math.hypot(tx - w.x, tz - w.z) > 0.2;
+      } else {
+        const ang = time * 2.35 + (i * Math.PI * 2) / p.count;
+        const center = Math.min(p.annexWallX - 1.2, Math.max(101.5, playerX - 0.6));
+        tx = center + Math.cos(ang) * p.crateOrbitRadiusM;
+        tz = -0.25 + Math.sin(ang) * 0.72;
+        spd = p.warehouseChaseSpeed;
+        moving = true;
+      }
+
+      const dx = tx - w.x;
+      const dz = tz - w.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.04) {
+        const step = Math.min(dist, spd * dt);
+        w.x += (dx / dist) * step;
+        w.z += (dz / dist) * step;
+      }
+      w.root.position.x = w.x;
+      w.root.position.z = w.z;
+      const lookX = onAnnexRoof ? Math.max(playerX, crateX) : moving && !this.fenceAlerted ? tx : playerX;
+      const lookZ = onAnnexRoof ? 0 : moving && !this.fenceAlerted ? tz : 0;
+      w.root.rotation.y = Math.atan2(-(lookZ - w.z), lookX - w.x);
+
+      if (w.barkPulse > 0) w.barkPulse = Math.max(0, w.barkPulse - dt);
+      const snap = w.barkPulse > 0 ? Math.sin((w.barkPulse / 0.4) * Math.PI) : 0;
+      const climbHop = onAnnexRoof && !moving ? Math.abs(Math.sin(time * 5.2 + w.phase)) * 0.48 : 0;
+      const fenceLunge = !this.warehouseMode && atFenceCount > 0 ? Math.max(0, Math.sin(time * 8.5 + w.phase)) * 0.24 : 0;
+      w.root.position.y = climbHop + fenceLunge * 0.45 + snap * 0.06;
+      w.root.rotation.z = climbHop > 0.05 ? 0.42 : fenceLunge > 0.05 ? 0.22 : 0;
+      w.head.rotation.z = snap * 0.24 + (onAnnexRoof ? 0.28 : 0);
+      w.jaw.rotation.z = -(0.12 + snap * 0.42);
+      w.tail.rotation.z = Math.sin(time * 10 + w.phase) * 0.25;
+
+      const stride = moving ? Math.sin(time * (spd * 2.4) + w.phase) * 0.48 : snap * 0.25;
+      w.legs.forEach((leg, li) => {
+        leg.rotation.z = (li < 2 ? 1 : -1) * stride;
+      });
+      w.ripples.forEach((ring, ri) => {
+        const t = w.barkPulse > 0 ? Math.max(0, 1 - w.barkPulse / 0.4 - ri * 0.25) : 0;
+        const mat = ring.material as THREE.MeshBasicMaterial;
+        mat.opacity = t > 0 && t < 1 ? (1 - t) * 0.72 : 0;
+        if (mat.opacity > 0) {
+          ring.scale.setScalar(0.8 + t * 2.2);
+          ring.position.x = 0.34 + t * 0.42;
+        }
+      });
+      avgDistToAnya = Math.min(avgDistToAnya, Math.hypot(playerX - w.x, 0 - w.z));
+    });
+
+    this.fenceDust.forEach((d, idx) => {
+      const mat = d.material as THREE.MeshBasicMaterial;
+      if (atFenceCount > 0 && !this.warehouseMode) {
+        const w = this.wolves[idx % this.wolves.length];
+        const cyc = (time * 2.4 + idx * 0.31) % 1;
+        d.position.set(w.x + Math.sin(time * 12 + idx) * 0.15, 0.55 + cyc * 0.85, FP.backFenceZ + 0.05);
+        d.scale.setScalar(0.6 + cyc * 1.4);
+        mat.opacity = (1 - cyc) * 0.45;
+      } else {
+        mat.opacity = 0;
+      }
+    });
+
+    // Penentuan fase audio MP3 & kedekatan ke Anya:
+    // - far: setelah pagar utama (x >= 22) sebelum melompati parit (x < 43.5)
+    // - fence: mendarat di seberang parit (x >= 43.5) hingga menjauh melewati ujung pagar (x <= 66.5)
+    // - silent: saat berada di area lampu sorot s3 (x = 66.5..103.5)
+    // - chase: masuk area gudang (x >= 103.5) mengejar di peti & memanjat atap annex
+    let audioPhase: WolfAudioPhase = "silent";
+    let proximity = 0.3;
+    if (this.warehouseMode) {
+      audioPhase = "chase";
+      proximity = Math.max(0.45, Math.min(1, 1 - (avgDistToAnya - 2) / 18));
+    } else if (this.fenceAlerted && playerX <= p.fenceFadeOutEndX) {
+      audioPhase = "fence";
+      const fenceFade = playerX > p.fenceEndX ? Math.max(0.15, 1 - (playerX - p.fenceEndX) / (p.fenceFadeOutEndX - p.fenceEndX)) : 1;
+      const distFactor = Math.max(0.35, Math.min(1, 1 - (avgDistToAnya - 7) / 14));
+      proximity = fenceFade * distFactor;
+    } else if (!this.fenceAlerted && playerX >= 22 && playerX < p.ditchTriggerX) {
+      audioPhase = "far";
+      proximity = 0.5 + 0.5 * ((playerX - 22) / (p.ditchTriggerX - 22));
+    }
+
+    const mp3Playing = audio.updateWolfAudio(dt, audioPhase, proximity);
+
+    // Sinkronkan animasi gonggongan visual mulut/taring & gelombang riak saat fase aktif
+    if (audioPhase !== "silent") {
+      this.visualPulseTimer -= dt;
+      if (this.visualPulseTimer <= 0) {
+        this.visualPulseTimer = audioPhase === "far" ? FP.audio.pulseIntervalSec * 1.6 : FP.audio.pulseIntervalSec;
+        const lead = this.wolves[Math.floor(time * 3) % this.wolves.length];
+        lead.barkPulse = 0.4;
+      }
+    }
+
+    // Fallback WebAudio sintetis bila file MP3 gagal dimuat / offline
+    if (audioPhase !== "silent" && !mp3Playing) {
+      this.barkTimer -= dt;
+      if (this.barkTimer <= 0) {
+        if (audioPhase === "far") {
+          this.barkTimer = p.distantBarkIntervalSec;
+          audio.wolfPackBark(p.distantBarkVol, p.distantBarkMuffleHz, 0.96);
+        } else {
+          this.barkTimer = p.fenceBarkIntervalSec;
+          audio.wolfPackBark(p.fenceBarkVol * proximity, p.fenceBarkMuffleHz, 0.92 + (playerX % 3) * 0.04);
+        }
+      }
+    }
+
+    if (atFenceCount > 0 && !this.warehouseMode) {
+      this.rattleTimer -= dt;
+      if (this.rattleTimer <= 0) {
+        this.rattleTimer = 1.65;
+        audio.fenceRattle(0.11);
+      }
+    }
+  }
+}
+```
+
+#### `src/scenes/Level1Scene.ts`
+```ts
+// Pengendali utama Level 1: renderer, kamera side-scrolling, sinkron logika → visual, event.
+import * as THREE from "three";
+import { CAMERA_TUNE, RENDER_TUNE, TERRAIN_TUNE } from "../levels/levelConfig";
+import { LIGHT_COLORS, LIGHT_TUNE } from "../levels/lightTune";
+import { type LoadedLevel, loadLevel } from "../levels/LevelLoader";
+import { AtmosphereFX } from "./AtmosphereFX";
+import type { AudioFX } from "./AudioFX";
+import { CameraFeel } from "./CameraFeel";
+import { ActorBlobs, resetContactShadows } from "./ContactShadows";
+import { searchlightSpotX, sentryEye } from "./Detection";
+import type { InputControls } from "./InputControls";
+import { Level1Logic } from "./Level1Logic";
+import { InsidePostFX, postFxWanted } from "./InsidePostFX";
+import { FlashlightRig, SearchlightRig } from "./LightRigs";
+import { ListenerBag } from "./ListenerBag";
+import { LookFX } from "./LookFX";
+import { PerimeterPatrolFX } from "./PerimeterPatrolFX";
+import { AnyaProxy, buildSentry, DogProxy } from "./ProxyActors";
+import { disposeScene } from "./SceneDispose";
+import type { ViewInfo } from "./SegmentLook";
+import { applyRendererShadows, setShadows } from "./ShadowKit";
+import { type SpotSpec, SpotPool } from "./SpotPool";
+import { ViewPolish } from "./ViewPolish";
+
+export type SceneHooks = {
+  setFade(v: number): void;
+  setLit(v: number): void;
+  onEnd(): void;
+};
+
+const STEP = 1 / 120;
+
+export class Level1Scene {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(30, 1, 0.5, 400);
+  readonly logic: Level1Logic;
+  private loaded: LoadedLevel;
+  private atmo: AtmosphereFX;
+  private look: LookFX;
+  private feel: CameraFeel;
+  private polish: ViewPolish;
+  private perimeter: PerimeterPatrolFX;
+  private anya: AnyaProxy;
+  private dog: DogProxy;
+  private sentryViews: THREE.Group[] = [];
+  private searchRigs: SearchlightRig[] = [];
+  private flashRigs: FlashlightRig[] = [];
+  private specs: SpotSpec[] = [];
+  private pool: SpotPool;
+  private blobs: ActorBlobs;
+  private camX: number;
+  private camY: number;
+  private acc = 0;
+  private last = 0;
+  private stepDist = 0;
+  private doorOpen = 0;
+  private running = false;
+  private endFade = -1;
+  private fx: InsidePostFX | null = null;
+  private view: ViewInfo = { camX: 0, camY: 0, playerX: 0, tanHalfW: 0.37, time: 0, bottomSlope: -0.286 };
+  private tmpV = new THREE.Vector3();
+  private listeners = new ListenerBag();
+  private disposed = false;
+
+  constructor(private host: HTMLElement, levelJson: unknown, private input: InputControls, private audio: AudioFX, private hooks: SceneHooks) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, RENDER_TUNE.maxPixelRatio));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
+    applyRendererShadows(this.renderer); // sebelum material pertama dikompilasi
+    host.appendChild(this.renderer.domElement);
+
+    console.info(`[ANYA] terrain=${TERRAIN_TUNE.enabled ? "on" : "off"}`);
+    this.loaded = loadLevel(levelJson);
+    const data = this.loaded.data;
+    const pal = data.look.palette;
+    this.logic = new Level1Logic(data);
+    this.scene.add(this.loaded.root);
+    this.atmo = new AtmosphereFX(this.scene, data);
+    this.look = new LookFX(this.scene, data, host);
+    this.feel = new CameraFeel(data.spawn.x, data.spawn.y);
+    this.polish = new ViewPolish(this.scene, data);
+    this.perimeter = new PerimeterPatrolFX(this.scene, pal.rimLightBlueHex);
+    this.pool = new SpotPool(this.scene, LIGHT_TUNE.maxSpotLights);
+    this.blobs = new ActorBlobs(this.scene, data.sentries.length, this.logic.terrain);
+
+    this.anya = new AnyaProxy(pal.playerAccentHex, pal.rimLightBlueHex);
+    this.dog = new DogProxy(pal.keyLightColdHex);
+    setShadows(this.anya.root, true, false);
+    setShadows(this.dog.root, true, false);
+    this.scene.add(this.anya.root, this.dog.root);
+    for (const l of data.searchlights) {
+      const rig = new SearchlightRig(l, this.loaded.lampHeads.get(l.id)!, LIGHT_COLORS.beamCyan);
+      this.searchRigs.push(rig);
+      this.specs.push(rig.spec);
+      this.scene.add(rig.group);
+    }
+    for (const s of data.sentries) {
+      const v = buildSentry(pal.rimLightBlueHex);
+      setShadows(v, true, false);
+      this.sentryViews.push(v);
+      const f = new FlashlightRig(s, pal.keyLightColdHex);
+      this.flashRigs.push(f);
+      this.specs.push(f.spec);
+      this.scene.add(v, f.group);
+    }
+    this.camX = data.spawn.x;
+    this.camY = data.spawn.y;
+    this.listeners.on(window, "resize", () => this.resize());
+    this.resize();
+    this.syncVisuals(0);
+    if (postFxWanted()) {
+      const w = this.host.clientWidth || innerWidth, h = this.host.clientHeight || innerHeight;
+      InsidePostFX.create(this.renderer, this.scene, this.camera, w, h).then((f) => {
+        if (this.disposed) f?.dispose();
+        else this.fx = f;
+      });
+    }
+  }
+
+  resize(): void {
+    const w = this.host.clientWidth || innerWidth;
+    const h = this.host.clientHeight || innerHeight;
+    this.renderer.setSize(w, h);
+    this.fx?.setSize(w, h);
+    const aspect = w / h;
+    const viewH = Math.min(this.loaded.data.look.cameraFollow.viewWidthM / aspect, CAMERA_TUNE.maxViewHeightM);
+    this.polish.resize(viewH * aspect, viewH);
+    this.camera.aspect = aspect;
+    this.camera.fov = (2 * Math.atan(viewH / 2 / CAMERA_TUNE.distance) * 180) / Math.PI;
+    this.camera.updateProjectionMatrix();
+  }
+
+  start(): void {
+    if (this.running) return;
+    this.running = true;
+    this.last = performance.now();
+    const loop = (t: number) => {
+      if (!this.running) return;
+      const dt = Math.min(0.05, (t - this.last) / 1000);
+      this.last = t;
+      this.frame(dt);
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+
+  /** Render satu frame statis (untuk layar judul). Kamera dihitung dulu agar lapisan depth memakai posisi yang benar. */
+  renderStill(): void {
+    this.updateCamera(1);
+    this.polish.update(0.016, 0, this.camX);
+    this.look.update(0.016, this.camera, 0, this.camX, {});
+    this.syncLights();
+    this.atmo.update(0.016, this.camX, this.camY + 2, performance.now() / 1000, false, this.updateView());
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Bulan mengikuti pemain; SpotLight nyata dibagi ke sorot/senter aktif terdekat. */
+  private syncLights(): void {
+    const p = this.logic.player;
+    this.atmo.follow(p.x, p.y);
+    this.pool.assign(this.specs, p.x);
+  }
+
+  /** Info pandang kamera untuk lapisan kedalaman (objek dipakai ulang, tanpa alokasi per frame). */
+  private updateView(): ViewInfo {
+    const c = this.camera, v = this.view;
+    c.updateMatrixWorld();
+    const th = Math.tan(THREE.MathUtils.degToRad(c.fov / 2));
+    this.tmpV.set(0, -1, 0.5).unproject(c).sub(c.position);
+    v.camX = c.position.x;
+    v.camY = c.position.y;
+    v.playerX = this.logic.player.x;
+    v.tanHalfW = th * c.aspect;
+    v.time = this.logic.time;
+    v.bottomSlope = this.tmpV.y / -this.tmpV.z;
+    return v;
+  }
+
+  private frame(dt: number): void {
+    let inp = this.input.read();
+    this.acc += dt;
+    while (this.acc >= STEP) {
+      this.logic.step(STEP, inp);
+      inp = { ...inp, jumpPressed: false, actionPressed: false };
+      this.acc -= STEP;
+    }
+    this.handleEvents(inp.run);
+    this.syncVisuals(dt);
+    this.updateCamera(dt);
+    this.syncLights();
+    this.atmo.update(dt, this.camX, this.camY + 2, this.logic.time, this.logic.alarm, this.updateView());
+    const L = this.logic;
+    const crateX = L.crates[0]?.x0 ?? 106;
+    this.perimeter.update(dt, L.time, L.player.x, L.player.y, L.player.grounded, crateX, this.audio);
+    this.look.update(dt, this.camera, L.time, this.camX, L.lightOn);
+    this.polish.update(dt, L.time, this.camX);
+    const cage = this.loaded.data.props.find((p) => p.interactable === "rescueDog")!;
+    this.audio.tickBarkHint(dt, Math.abs(L.player.x - cage.x), L.dog.free);
+    this.hooks.setLit(Math.min(1, L.lit));
+    if (this.endFade >= 0) {
+      this.endFade += dt / 2.5;
+      this.hooks.setFade(Math.min(1, this.endFade));
+      if (this.endFade >= 1.2) { this.running = false; this.hooks.onEnd(); }
+    } else this.hooks.setFade(L.fade);
+    if (this.fx) this.fx.render();
+    else this.renderer.render(this.scene, this.camera);
+  }
+
+  private handleEvents(run: boolean): void {
+    const L = this.logic;
+    const a = this.audio;
+    for (const e of L.events) {
+      if (e === "caught") a.caught();
+      else if (e === "drown") a.splash();
+      else if (e === "checkpoint") a.checkpoint();
+      else if (e === "rescueStart") { a.rescue(); this.anya.setLeashVisible(false); }
+      else if (e === "alarm") a.setAlarm(true);
+      else if (e === "gateUnlock") a.gate(false);
+      else if (e === "gateClosed") { a.gate(true); a.setAlarm(false); }
+      else if (e === "levelEnd") this.endFade = 0;
+      else if (e === "land") a.step(false);
+    }
+    L.events.length = 0;
+    const p = L.player;
+    if (p.grounded && !p.climb) {
+      this.stepDist += Math.abs(p.vx) / 60;
+      const stride = p.pose === "stand" ? (run ? 0.75 : 0.55) : 0.45;
+      if (this.stepDist > stride) { this.stepDist = 0; a.step(p.pose !== "stand"); }
+    }
+  }
+
+  private syncVisuals(dt: number): void {
+    const L = this.logic;
+    const p = L.player;
+    this.anya.update({
+      x: p.x, y: p.y, vx: p.vx, facing: p.facing, pose: p.pose, grounded: p.grounded,
+      sliding: p.sliding, pushing: p.pushing, climbing: !!p.climb, frozen: p.frozen > 0,
+      groundSlope: L.terrain.slopeAt(p.x),
+    }, dt);
+    this.blobs.anya(p.x, p.y, p.grounded, !!p.climb, p.pose === "crawl");
+    const d = L.dog;
+    const nearCage = !d.free && Math.abs(p.x - d.x) < 6;
+    this.dog.update({
+      x: d.x, y: d.y, vx: d.free ? d.vx : 0, facing: d.free ? d.facing : (p.x < d.x ? -1 : 1),
+      pose: d.crawl ? "crawl" : "stand", grounded: true, pushing: false, climbing: false,
+      frozen: nearCage || (p.frozen > 0 && d.free),
+    }, dt);
+    this.blobs.dog(d.x, d.y);
+    for (const c of L.crates) this.loaded.crates.get(c.id)?.position.set(c.x0, c.y0, 0);
+    const gate = this.loaded.gate;
+    if (gate) {
+      const g = this.loaded.data.props.find((x) => x.kind === "gate")!;
+      gate.userData.slab.position.y = L.gateOpen * (g.h - 0.2);
+      gate.userData.symbol.material.color.set(d.free ? "#7CFFB8" : "#6FE3FF");
+    }
+    if (this.loaded.cageDoor) {
+      this.doorOpen += ((d.free ? 1 : 0) - this.doorOpen) * Math.min(1, dt * 4);
+      this.loaded.cageDoor.rotation.y = -this.doorOpen * 1.7;
+    }
+    this.loaded.data.searchlights.forEach((l, i) => this.searchRigs[i].update(searchlightSpotX(l, L.time), L.lightOn[l.id], dt));
+    L.sentries.forEach((s, i) => {
+      const v = this.sentryViews[i];
+      const walking = s.wait <= 0;
+      v.position.set(s.x, s.def.walkwayY + (walking ? Math.abs(Math.sin(L.time * 5)) * 0.03 : 0), -0.4);
+      v.rotation.y += ((s.dir > 0 ? Math.PI / 2 : -Math.PI / 2) - v.rotation.y) * Math.min(1, dt * 6);
+      this.flashRigs[i].update(sentryEye(s), s.dir, Math.min(1, L.lit));
+      this.blobs.sentry(i, s.x, s.def.walkwayY);
+    });
+  }
+
+  private updateCamera(dt: number): void {
+    const p = this.logic.player;
+    const cf = this.loaded.data.look.cameraFollow;
+    this.feel.update(dt, p.x, p.y, p.vx, p.facing, cf.lookAheadM);
+    this.camX = this.feel.x;
+    this.camY = this.feel.y;
+    this.feel.breath(this.logic.time);
+    const { minX, maxX } = this.loaded.data.bounds;
+    const cx = Math.max(minX + 5, Math.min(maxX - 5, this.camX)) + this.feel.bx;
+    const lookY = this.camY + CAMERA_TUNE.lookAtAbovePlayer + this.feel.by;
+    const sh = this.polish.camShift(dt, lookY, cx, this.logic.sentries);
+    this.camera.position.set(cx, this.camY + CAMERA_TUNE.heightAbovePlayer + 0.4 + this.feel.by - sh, CAMERA_TUNE.distance);
+    this.camera.lookAt(cx, lookY - sh, 0);
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.running = false;
+    this.listeners.removeAll();
+    this.fx?.dispose();
+    this.fx = null;
+    this.look.dispose();
+    this.polish.dispose();
+    this.blobs.dispose();
+    this.audio.dispose();
+    disposeScene(this.scene);
+    resetContactShadows();
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+    this.renderer.domElement.remove();
+  }
+}
+```
+
