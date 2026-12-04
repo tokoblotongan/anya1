@@ -32,13 +32,13 @@ export class AnyaProxy implements ActorView {
   private kneeL: THREE.Group; private kneeR: THREE.Group;
   private armL: THREE.Group; private armR: THREE.Group;
   private leash: THREE.Mesh;
-  private phase = 0;
+  private phase = 0; private balancePhase = 0;
   private yaw = Math.PI / 2;
   private prevVx = 0;
   private prevGrounded = true;
   private dip = 0; // tekuk lutut sesaat saat mendarat
   private slopeTilt = 0;
-  private slideMix = 0;
+  private slideMix = 0; private crestMix = 0;
 
   constructor(accentHex: string, rimHex: string) {
     const jacket = A(accentHex, 0.9, rimHex, LC.jacketGlow); // titik fokus hangat
@@ -107,24 +107,32 @@ export class AnyaProxy implements ActorView {
 
   update(s: ActorPose, dt: number): void {
     this.root.position.set(s.x, s.y, 0);
-    const targetYaw = s.facing > 0 ? Math.PI / 2 - 0.3 : -Math.PI / 2 + 0.3; // sedikit menoleh ke kamera
+    const targetYaw = s.facing > 0 ? Math.PI / 2 - 0.3 : -Math.PI / 2 + 0.3;
     this.yaw = lerpAngle(this.yaw, targetYaw, dt * 10);
     this.root.rotation.y = this.yaw;
-
+    const sp = TERRAIN_TUNE.slidePose;
     const sliding = !!s.sliding && TERRAIN_TUNE.enabled;
-    const blendT = Math.max(0.02, TERRAIN_TUNE.slidePose.blendSec);
+    const blendT = Math.max(0.03, sp.blendSec);
     const mixK = dt > 0 ? Math.min(1, dt / blendT) : 1;
     this.slideMix += ((sliding ? 1 : 0) - this.slideMix) * mixK;
-
-    const slopeAngle = TERRAIN_TUNE.enabled && s.grounded && !s.climbing && s.groundSlope ? Math.atan(s.groundSlope) : 0;
+    // Fase refleks keseimbangan saat melangkah melewati puncak bukit menuju turunan (4°..15°)
+    const rawSlope = s.groundSlope ?? 0;
+    const downhillSigned = -rawSlope * s.facing; // > 0 saat lereng menurun searah hadap
+    const slopeDeg = Math.abs(Math.atan(rawSlope)) / DEG2RAD;
+    const wantCrest = TERRAIN_TUNE.enabled && s.grounded && !sliding && s.pose === "stand" && downhillSigned > 0.06
+      ? Math.min(1, Math.max(0, (slopeDeg - 3.5) / 11.5))
+      : 0;
+    this.crestMix += (wantCrest - this.crestMix) * (dt > 0 ? Math.min(1, dt * 8) : 1);
+    const slopeAngle = TERRAIN_TUNE.enabled && s.grounded && !s.climbing ? Math.atan(rawSlope) : 0;
     const tiltFactor = TERRAIN_TUNE.bodyTiltK + (1 - TERRAIN_TUNE.bodyTiltK) * this.slideMix;
-    const targetTilt = slopeAngle * tiltFactor;
-    this.slopeTilt += (targetTilt - this.slopeTilt) * Math.min(1, dt * 12);
+    this.slopeTilt += (slopeAngle * tiltFactor - this.slopeTilt) * Math.min(1, dt * 12);
     this.root.rotation.z = this.slopeTilt;
-
     const speed = Math.abs(s.vx);
     this.phase += dt * (s.pose === "crawl" ? 7 : 4 + speed * 2.6);
+    this.balancePhase += dt * (3.2 + speed * 1.45);
     const sw = Math.sin(this.phase);
+    const bal = Math.sin(this.balancePhase);
+    const bal2 = Math.cos(this.balancePhase * 1.35);
     const run = Math.min(1, Math.max(0, (speed - 2.6) / 2));
     const moving = speed > 0.15 && s.grounded && !sliding;
     let hipY = 0.62, pitch = 0, legAmp = moving ? 0.55 + run * 0.35 : 0, armAmp = legAmp * 0.9;
@@ -134,9 +142,9 @@ export class AnyaProxy implements ActorView {
     if (!s.grounded && !s.climbing) { legAmp = 0; kneeBend = 0.9; armLift = 0.6; }
     if (s.pushing) { pitch = 0.4; armLift = 1.3; }
     if (s.climbing) { armLift = 2.8; kneeBend = 1.0; pitch = 0.2; }
-    if (s.frozen) { pitch = 0.6; hipY = 0.4; kneeBend = 1.3; armLift = 1.0; } // berlutut memeluk / membuka kunci
+    if (s.frozen) { pitch = 0.6; hipY = 0.4; kneeBend = 1.3; armLift = 1.0; }
     pitch += run * 0.18;
-    if (dt > 0 && !sliding) { // condong ke arah percepatan; tekuk lutut saat mendarat
+    if (dt > 0 && !sliding) {
       const acc = ((s.vx - this.prevVx) / dt) * s.facing;
       pitch += Math.max(-0.12, Math.min(0.2, acc * 0.012)) * (s.grounded ? 1 : 0.3);
       if (!this.prevGrounded && s.grounded && !s.climbing) this.dip = 0.12;
@@ -146,30 +154,41 @@ export class AnyaProxy implements ActorView {
     this.prevGrounded = s.grounded;
     hipY -= this.dip;
     kneeBend += this.dip * 5;
-
-    // Pose terperosok saat meluncur: pinggul rendah, badan condong ke belakang, kaki terjulur ke depan, tangan terbuka
+    // Pengaruh halus puncak bukit: pinggul sedikit merendah, badan menahan ke belakang, tangan mulai terbuka
+    const cm = this.crestMix * (1 - this.slideMix);
+    hipY -= 0.07 * cm;
+    pitch -= 0.18 * cm;
+    kneeBend += 0.22 * cm;
+    armLift += 0.34 * cm;
+    // Pose terperosok dinamis saat meluncur: kaki menjejak asimetris + lengan mengayun menjaga keseimbangan
     const sm = this.slideMix;
-    const leanBack = -TERRAIN_TUNE.slidePose.leanBackDeg * DEG2RAD;
-    const legFwd = -TERRAIN_TUNE.slidePose.legForwardDeg * DEG2RAD;
-    hipY = hipY * (1 - sm) + 0.34 * sm;
+    const amp = sp.balanceWaveAmp;
+    const leanBack = -sp.leanBackDeg * DEG2RAD + bal2 * 0.07;
+    const leadLeg = -sp.legForwardDeg * DEG2RAD + bal * 0.08;
+    const trailLeg = -sp.trailLegDeg * DEG2RAD - bal * 0.09;
+    const spreadRad = sp.armSpreadDeg * DEG2RAD;
+    hipY = hipY * (1 - sm) + (0.37 + Math.abs(bal) * 0.025) * sm;
     pitch = pitch * (1 - sm) + leanBack * sm;
-    kneeBend = kneeBend * (1 - sm) + 0.28 * sm;
-    armLift = armLift * (1 - sm) + 0.55 * sm;
-
-    const k = Math.min(1, dt * 12);
+    kneeBend = kneeBend * (1 - sm) + (0.24 + Math.max(0, bal) * 0.12) * sm;
+    const k = Math.min(1, dt * 13);
     this.body.position.y += (hipY + (moving ? Math.abs(sw) * 0.03 : 0) - this.body.position.y) * k;
     this.torso.rotation.x += (pitch - this.torso.rotation.x) * k;
-
+    this.torso.rotation.z = bal * 0.08 * sm + bal * 0.03 * cm;
     const walkLegL = sw * legAmp - (s.pose === "crawl" && !sliding ? 0.1 : kneeBend * 0.5);
     const walkLegR = -sw * legAmp - (s.pose === "crawl" && !sliding ? 0.1 : kneeBend * 0.5);
-    this.legL.rotation.x = walkLegL * (1 - sm) + (legFwd - 0.08) * sm;
-    this.legR.rotation.x = walkLegR * (1 - sm) + (legFwd + 0.12) * sm;
-    this.kneeL.rotation.x = kneeBend + Math.max(0, -sw) * legAmp * 0.8 * (1 - sm);
-    this.kneeR.rotation.x = kneeBend + Math.max(0, sw) * legAmp * 0.8 * (1 - sm) + 0.15 * sm;
-    this.armL.rotation.x = (-sw * armAmp * (1 - sm)) - armLift;
-    this.armR.rotation.x = (sw * armAmp * (1 - sm)) - armLift;
-    this.armL.rotation.z = 0.42 * sm;
-    this.armR.rotation.z = -0.42 * sm;
+    this.legL.rotation.x = walkLegL * (1 - sm) + leadLeg * sm;
+    this.legR.rotation.x = walkLegR * (1 - sm) + trailLeg * sm;
+    this.kneeL.rotation.x = kneeBend * (1 - sm) + (0.22 + Math.max(0, -bal) * 0.14) * sm + Math.max(0, -sw) * legAmp * 0.8 * (1 - sm);
+    this.kneeR.rotation.x = kneeBend * (1 - sm) + (0.68 + Math.max(0, bal) * 0.18) * sm + Math.max(0, sw) * legAmp * 0.8 * (1 - sm);
+    // Lengan kiri mengimbangi ke belakang-atas, lengan kanan menggapai ke depan-bawah dengan ayunan halus
+    const baseArmL = (-sw * armAmp) - armLift;
+    const baseArmR = (sw * armAmp) - armLift;
+    const slideArmL = 0.36 + bal * amp; // mengayun ke belakang menjaga titik berat
+    const slideArmR = -0.68 - bal2 * amp; // menggapai ke depan menahan keseimbangan
+    this.armL.rotation.x = baseArmL * (1 - sm) + slideArmL * sm;
+    this.armR.rotation.x = baseArmR * (1 - sm) + slideArmR * sm;
+    this.armL.rotation.z = (spreadRad + bal2 * 0.14) * sm + 0.24 * cm;
+    this.armR.rotation.z = (-spreadRad * 0.85 + bal * 0.14) * sm - 0.24 * cm;
   }
 }
 

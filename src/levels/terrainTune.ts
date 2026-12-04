@@ -29,9 +29,12 @@ export const TERRAIN_TUNE = {
   flatPaddingM: TUNE(1.6),
   segmentBlendM: TUNE(3.0),
   slidePose: {
-    leanBackDeg: TUNE(26),
-    legForwardDeg: TUNE(42),
-    blendSec: TUNE(0.15),
+    leanBackDeg: TUNE(24),
+    legForwardDeg: TUNE(44),
+    trailLegDeg: TUNE(14),
+    armSpreadDeg: TUNE(34),
+    balanceWaveAmp: TUNE(0.22),
+    blendSec: TUNE(0.18),
   },
   // Konstanta tampilan Prompt 6B & 6C
   meshStepM: TUNE(0.25),
