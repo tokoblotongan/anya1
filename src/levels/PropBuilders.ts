@@ -2,12 +2,12 @@
 // Semua koordinat lokal: origin = sudut kiri-bawah prop (prop.x, prop.y), z=0 bidang main.
 import * as THREE from "three";
 import type { LevelProp } from "./LevelSchema";
-import { POSTER_TUNE as PT, PROP_COLORS as C } from "./levelConfig";
+import { FENCE_PATROL_TUNE as FP, POSTER_TUNE as PT, PROP_COLORS as C } from "./levelConfig";
 import { LIGHT_COLORS } from "./lightTune";
 import type { TerrainSampler } from "./Terrain";
 import { TERRAIN_TUNE } from "./terrainTune";
 import { floorWash, halo } from "../scenes/GlowKit";
-import { chainLinkTexture, posterTexture, radialTexture, toon } from "../scenes/ToonKit";
+import { chainLinkTexture, posterTexture, radialTexture, toon, warningSignTexture } from "../scenes/ToonKit";
 
 export type BuildCtx = { palette: { hazardAccentHex: string; rimLightBlueHex: string; playGroundHex: string } };
 
@@ -44,72 +44,87 @@ export function buildPosterPost(p: LevelProp): THREE.Object3D {
   const totalH = p.h + skirt;
   const post = cyl(0.11, totalH, toon(C.wood, 0.4), 0.15, p.h - totalH / 2, -0.6, 7);
   post.rotation.z = 0.03;
-  g.add(post);
-  const posterHalo = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: radialTexture(PT.haloHex, "rgba(203,234,248,0)"),
-      blending: THREE.AdditiveBlending,
-      transparent: true,
-      depthWrite: false,
-      fog: false,
-    }),
-  );
+  const posterHalo = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: radialTexture(PT.haloHex, "rgba(203,234,248,0)"),
+    blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false,
+  }));
   posterHalo.scale.set(PT.haloSize[0], PT.haloSize[1], 1);
   posterHalo.position.set(0.15, PT.posY, PT.posZ - 0.05);
-  g.add(posterHalo);
   const paper = new THREE.Mesh(
     new THREE.PlaneGeometry(PT.widthM, PT.heightM),
-    new THREE.MeshToonMaterial({
-      map: posterTexture(),
-      color: PT.tintHex,
-      emissive: PT.emissiveHex,
-      emissiveIntensity: 0.55,
-      side: THREE.DoubleSide,
-      fog: false,
-    }),
+    new THREE.MeshToonMaterial({ map: posterTexture(), color: PT.tintHex, emissive: PT.emissiveHex, emissiveIntensity: 0.55, side: THREE.DoubleSide, fog: false }),
   );
   paper.position.set(0.15, PT.posY, PT.posZ);
   paper.rotation.z = -0.05;
   paper.renderOrder = 4;
-  g.add(paper);
+  g.add(post, posterHalo, paper);
   return g;
 }
 
 export function buildFenceGap(p: LevelProp): THREE.Object3D {
   const g = new THREE.Group();
-  const clear = p.crawlUnderClearance ?? 0.6;
-  const metal = toon("#3A4652", 0.5);
+  const clear = p.crawlUnderClearance ?? 0.62;
+  const metal = toon("#3B4B59", 0.65, "#7FB4E0");
+  const postDark = toon("#26333E", 0.55, "#7FB4E0");
   const tex = chainLinkTexture();
+  const zFront = FP.frontSidePostZ;
+  const zBack = FP.backFenceZ;
+
+  // Jaring kawat tebal pada garis pagar utama (x = 0.15)
   const panel = (z0: number, z1: number, y0: number) => {
     const t = tex.clone();
     t.needsUpdate = true;
-    t.repeat.set((z1 - z0) / 0.18, (p.h - y0) / 0.18);
-    const m = new THREE.Mesh(
-      new THREE.PlaneGeometry(z1 - z0, p.h - y0),
-      new THREE.MeshBasicMaterial({ map: t, transparent: true, side: THREE.DoubleSide, depthWrite: false }),
-    );
+    t.repeat.set((z1 - z0) / 0.22, (p.h - y0) / 0.22);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(z1 - z0, p.h - y0), new THREE.MeshBasicMaterial({ map: t, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
     m.rotation.y = Math.PI / 2;
     m.position.set(0.15, y0 + (p.h - y0) / 2, (z0 + z1) / 2);
     g.add(m);
   };
-  panel(-7, -0.7, 0); // menembus ke dalam layar
-  panel(-0.7, 0.7, clear); // celah galian di bawah pagar
-  panel(0.7, 2.2, 0);
-  for (const z of [-7, -3.8, -0.7, 0.7, 2.2]) g.add(cyl(0.05, p.h + 0.25, metal, 0.15, (p.h + 0.25) / 2, z, 6));
-  // kawat berduri di atas
+  panel(zBack, -0.7, 0);
+  panel(-0.7, 0.7, clear); // celah galian di bawah pagar tetap terbuka penuh (0.62 m)
+  panel(0.7, zFront, 0);
+
+  // Tiang vertikal tebal + topi tiang logam + palang atas & ambang + penyangga miring sisi depan
+  for (const z of [zBack, -4.6, -2.5, -0.7, 0.7, zFront]) {
+    const r = Math.abs(z) < 0.8 || z === zFront ? FP.postRadiusM : FP.postRadiusM * 0.82;
+    g.add(cyl(r, p.h + 0.35, postDark, 0.15, (p.h + 0.35) / 2, z, 8), cyl(r * 1.25, 0.07, metal, 0.15, p.h + 0.37, z, 8));
+  }
+  g.add(box(0.11, 0.09, zFront - zBack, metal, 0.15, p.h - 0.03, (zFront + zBack) / 2), box(0.12, 0.07, 1.44, metal, 0.15, clear + 0.03, 0));
+  for (const z of [-0.7, 0.7, zFront]) {
+    const brace = cyl(FP.braceRadiusM, 1.65, postDark, -0.38, 0.68, z, 7);
+    brace.rotation.z = -0.62;
+    g.add(brace);
+  }
+  // Kawat berduri 3 lapis di puncak pagar
   const wire: number[] = [];
-  for (let k = 0; k < 3; k++) wire.push(0.15, p.h + 0.05 + k * 0.12, -7, 0.15, p.h + 0.05 + k * 0.12, 2.2);
+  for (let k = 0; k < 3; k++) wire.push(0.15 - k * 0.06, p.h + 0.08 + k * 0.13, zBack, 0.15 - k * 0.06, p.h + 0.08 + k * 0.13, zFront);
   const wg = new THREE.BufferGeometry();
   wg.setAttribute("position", new THREE.Float32BufferAttribute(wire, 3));
-  g.add(new THREE.LineSegments(wg, new THREE.LineBasicMaterial({ color: "#5B6C7B" })));
-  // pagar sejajar di belakang: batas kawasan industri
+  g.add(new THREE.LineSegments(wg, new THREE.LineBasicMaterial({ color: "#8FA8BC" })));
+
+  // Papan simbol bahaya/karantina menghadap pemain (tanpa teks) di tiang depan & sebelah celah
+  const signMat = new THREE.MeshBasicMaterial({ map: warningSignTexture(), side: THREE.DoubleSide });
+  const signNear = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.4), signMat);
+  signNear.rotation.y = -Math.PI / 2 + 0.25;
+  signNear.position.set(0.06, 1.38, 0.72);
+  const signFront = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.48), signMat);
+  signFront.rotation.y = -Math.PI / 2 + 0.35;
+  signFront.position.set(0.04, 1.55, zFront - 0.12);
+  const shade = floorWash("#03070C", 1.5, zFront - zBack, 0.42);
+  shade.position.set(0.15, 0.015, (zFront + zBack) / 2);
+  g.add(signNear, signFront, shade);
+
+  // Pagar kawat sejajar di belakang (z = -7) dengan tiang & kawat tebal memanjang ke area musuh
+  const backLen = FP.backFenceLengthM;
   const back = tex.clone();
   back.needsUpdate = true;
-  back.repeat.set(40 / 0.2, p.h / 0.2);
-  const bm = new THREE.Mesh(new THREE.PlaneGeometry(40, p.h), new THREE.MeshBasicMaterial({ map: back, transparent: true, opacity: 0.6, depthWrite: false }));
-  bm.position.set(20.15, p.h / 2, -7);
-  g.add(bm);
-  // sejumput bulu putih tersangkut di celah
+  back.repeat.set(backLen / 0.24, p.h / 0.24);
+  const bm = new THREE.Mesh(new THREE.PlaneGeometry(backLen, p.h), new THREE.MeshBasicMaterial({ map: back, transparent: true, opacity: 0.78, depthWrite: false }));
+  bm.position.set(0.15 + backLen / 2, p.h / 2, zBack);
+  g.add(bm, box(backLen, 0.08, 0.09, postDark, 0.15 + backLen / 2, p.h, zBack));
+  for (let bx = 3.5; bx <= backLen; bx += 3.5) g.add(cyl(FP.postRadiusM * 0.85, p.h + 0.3, postDark, 0.15 + bx, (p.h + 0.3) / 2, zBack, 7));
+
+  // Sejumput bulu putih tersangkut di celah merangkak
   const fur = new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 4), toon(C.dogWhite, 1.2, "#CBEAF8", "#3A4A55"));
   fur.scale.set(1.6, 0.6, 1);
   fur.position.set(0.25, clear - 0.02, 0.35);

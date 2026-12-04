@@ -1,6 +1,6 @@
 // Material cel-shading + rim light biru, dan tekstur kanvas prosedural (tanpa file aset).
 import * as THREE from "three";
-import { LIGHT_TUNE } from "../levels/lightTune";
+import { FENCE_PATROL_TUNE, LIGHT_TUNE } from "../levels/levelConfig";
 
 let gradient: THREE.DataTexture | null = null;
 
@@ -80,16 +80,53 @@ function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContex
   return [c, c.getContext("2d")!];
 }
 
-/** Kawat jaring (chain-link) dengan alpha. */
+/** Kawat jaring (chain-link) tebal & kontras agar terbaca jelas dari kamera. */
 export function chainLinkTexture(): THREE.CanvasTexture {
   const [c, g] = canvas(64, 64);
-  g.strokeStyle = "rgba(150,175,195,0.85)";
-  g.lineWidth = 2.2;
+  g.lineCap = "round";
+  // bayangan gelap tipis di sisi kawat untuk kontras siluet
+  g.strokeStyle = "rgba(8,14,20,0.9)";
+  g.lineWidth = FENCE_PATROL_TUNE.wireThicknessPx + 1.6;
+  g.beginPath();
+  g.moveTo(0, 32); g.lineTo(32, 0); g.lineTo(64, 32); g.lineTo(32, 64); g.closePath();
+  g.moveTo(0, 0); g.lineTo(64, 64); g.moveTo(64, 0); g.lineTo(0, 64);
+  g.stroke();
+  // kawat logam terang
+  g.strokeStyle = "rgba(182,208,228,0.96)";
+  g.lineWidth = FENCE_PATROL_TUNE.wireThicknessPx;
   g.beginPath();
   g.moveTo(0, 32); g.lineTo(32, 0); g.lineTo(64, 32); g.lineTo(32, 64); g.closePath();
   g.stroke();
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Ikon peringatan karantina / anjing penjaga di pagar (tanpa teks). */
+export function warningSignTexture(accentHex = "#B82925"): THREE.CanvasTexture {
+  const [c, g] = canvas(96, 112);
+  g.fillStyle = "#16222E";
+  g.fillRect(0, 0, 96, 112);
+  g.strokeStyle = "#8BA6BC";
+  g.lineWidth = 4;
+  g.strokeRect(4, 4, 88, 104);
+  // segitiga bahaya redup
+  g.strokeStyle = accentHex;
+  g.lineWidth = 5;
+  g.beginPath();
+  g.moveTo(48, 14); g.lineTo(82, 72); g.lineTo(14, 72); g.closePath();
+  g.stroke();
+  // siluet kepala anjing galak / tengkorak sederhana di tengah segitiga
+  g.fillStyle = "#CBEAF8";
+  g.beginPath(); g.arc(48, 49, 10, 0, Math.PI * 2); g.fill();
+  g.fillRect(41, 55, 14, 10);
+  g.fillStyle = "#16222E";
+  g.fillRect(43, 46, 3, 4); g.fillRect(50, 46, 3, 4);
+  // garis strip bahaya di bawah
+  g.fillStyle = accentHex;
+  for (let x = 12; x < 80; x += 18) g.fillRect(x, 84, 10, 12);
+  const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }

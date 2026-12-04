@@ -14,6 +14,7 @@ import { InsidePostFX, postFxWanted } from "./InsidePostFX";
 import { FlashlightRig, SearchlightRig } from "./LightRigs";
 import { ListenerBag } from "./ListenerBag";
 import { LookFX } from "./LookFX";
+import { PerimeterPatrolFX } from "./PerimeterPatrolFX";
 import { AnyaProxy, buildSentry, DogProxy } from "./ProxyActors";
 import { disposeScene } from "./SceneDispose";
 import type { ViewInfo } from "./SegmentLook";
@@ -21,11 +22,7 @@ import { applyRendererShadows, setShadows } from "./ShadowKit";
 import { type SpotSpec, SpotPool } from "./SpotPool";
 import { ViewPolish } from "./ViewPolish";
 
-export type SceneHooks = {
-  setFade(v: number): void;
-  setLit(v: number): void;
-  onEnd(): void;
-};
+export type SceneHooks = { setFade(v: number): void; setLit(v: number): void; onEnd(): void };
 
 const STEP = 1 / 120;
 
@@ -39,6 +36,7 @@ export class Level1Scene {
   private look: LookFX;
   private feel: CameraFeel;
   private polish: ViewPolish;
+  private perimeter: PerimeterPatrolFX;
   private anya: AnyaProxy;
   private dog: DogProxy;
   private sentryViews: THREE.Group[] = [];
@@ -47,12 +45,8 @@ export class Level1Scene {
   private specs: SpotSpec[] = [];
   private pool: SpotPool;
   private blobs: ActorBlobs;
-  private camX: number;
-  private camY: number;
-  private acc = 0;
-  private last = 0;
-  private stepDist = 0;
-  private doorOpen = 0;
+  private camX: number; private camY: number;
+  private acc = 0; private last = 0; private stepDist = 0; private doorOpen = 0;
   private running = false;
   private endFade = -1;
   private fx: InsidePostFX | null = null;
@@ -80,6 +74,7 @@ export class Level1Scene {
     this.look = new LookFX(this.scene, data, host);
     this.feel = new CameraFeel(data.spawn.x, data.spawn.y);
     this.polish = new ViewPolish(this.scene, data);
+    this.perimeter = new PerimeterPatrolFX(this.scene, pal.rimLightBlueHex);
     this.pool = new SpotPool(this.scene, LIGHT_TUNE.maxSpotLights);
     this.blobs = new ActorBlobs(this.scene, data.sentries.length, this.logic.terrain);
 
@@ -187,6 +182,7 @@ export class Level1Scene {
     this.syncLights();
     this.atmo.update(dt, this.camX, this.camY + 2, this.logic.time, this.logic.alarm, this.updateView());
     const L = this.logic;
+    this.perimeter.update(dt, L.time, L.player.x, L.player.grounded, this.audio);
     this.look.update(dt, this.camera, L.time, this.camX, L.lightOn);
     this.polish.update(dt, L.time, this.camX, L.player.x);
     const cage = this.loaded.data.props.find((p) => p.interactable === "rescueDog")!;

@@ -1,4 +1,4 @@
-// Suara sintetis WebAudio (tanpa file): hujan, gonggongan tertahan, alarm, langkah, gerbang.
+// Suara sintetis WebAudio (tanpa file): hujan, gonggongan tertahan, anjing penjaga jauh, alarm, langkah, gerbang.
 export class AudioFX {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
@@ -62,6 +62,15 @@ export class AudioFX {
     const m = muffled ? 700 : 4000;
     this.tone(620, 0.12, "sawtooth", vol, 380, m);
     setTimeout(() => this.tone(560, 0.1, "sawtooth", vol * 0.8, 340, m), 170);
+  }
+
+  /** Gonggongan berat anjing penjaga besar di balik pagar perimeter (nada lebih rendah & agresif). */
+  guardDogBark(vol = 0.26): void {
+    this.tone(240, 0.15, "sawtooth", vol, 145, 1300);
+    this.tone(160, 0.16, "triangle", vol * 0.75, 110, 900);
+    setTimeout(() => {
+      this.tone(220, 0.14, "sawtooth", vol * 0.9, 135, 1300);
+    }, 190);
   }
 
   /** Dipanggil tiap frame: gonggongan tertahan memandu pemain mendekati gudang. */

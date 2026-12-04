@@ -128,6 +128,35 @@ export const FOREST_TUNE = {
   ]),
 };
 
+/** Pagar perimeter musuh, patroli penjaga latar (x > 22), dan anjing penjaga di balik pagar belakang. */
+export const FENCE_PATROL_TUNE = {
+  wireThicknessPx: TUNE(4.2), // ketebalan garis kawat jaring di tekstur kanvas 64x64
+  postRadiusM: TUNE(0.085), // jari-jari tiang utama pagar (lebih tebal & berdimensi)
+  braceRadiusM: TUNE(0.05), // jari-jari palang atas & penyangga miring menghadap pemain
+  frontSidePostZ: TUNE(2.35), // tiang tepi depan (z > 0) yang menghadap pemain
+  backFenceZ: TUNE(-7.0), // pagar pembatas belakang
+  backFenceLengthM: TUNE(42.0), // membentang dari x=22 sampai melewati parit (x=64)
+  patrolZ: TUNE(-7.45), // jalur patroli penjaga jauh di balik pagar belakang
+  guards: TUNE([
+    { xMin: 27.5, xMax: 34.5, speed: 0.85, sweepCenterDeg: -145, sweepAmpDeg: 26, phase: 0.2 },
+    { xMin: 38.0, xMax: 44.5, speed: 0.75, sweepCenterDeg: -135, sweepAmpDeg: 30, phase: 2.1 },
+    { xMin: 49.5, xMax: 57.5, speed: 0.95, sweepCenterDeg: -150, sweepAmpDeg: 24, phase: 4.0 },
+  ]),
+  beamLengthM: TUNE(7.2),
+  beamRadiusM: TUNE(1.15),
+  beamStrength: TUNE(0.32),
+  hound: TUNE({
+    homeX: 45.2,
+    patrolSpanM: 2.6,
+    z: -7.6,
+    fenceStopZ: -7.32, // tertahan tepat di balik pagar kawat belakang (z = -7.0)
+    triggerAfterDitchX: 43.5, // aktif begitu Anya melompati parit (ditch x=41..43.2)
+    activeMaxX: 60.0,
+    barkIntervalSec: 2.1,
+    barkVol: 0.26,
+  }),
+};
+
 /** Palet biru malam X-Files (fallback; sumber utama = LevelData.look.palette). */
 export const XFILES_PALETTE = {
   fgSilhouetteHex: "#040910",

@@ -1,0 +1,1546 @@
+
+#### `src/levels/levelConfig.ts`
+```ts
+// Pusat konstanta TUNE (nilai yang belum diukur di perangkat nyata).
+// Hitbox pemain SELALU dari sini + LevelData.player, tidak pernah dari mesh/tulang anya.glb.
+import type { FrameKind } from "./LevelSchema";
+
+/** Penanda nilai yang masih perlu di-tune saat playtest. */
+const TUNE = <T>(v: T): T => v;
+
+export const PLAYER_TUNE = {
+  width: TUNE(0.44),
+  walkSpeed: TUNE(2.4),
+  runSpeed: TUNE(4.6),
+  crouchSpeed: TUNE(1.3),
+  crawlSpeed: TUNE(1.1),
+  pushSpeed: TUNE(1.15),
+  groundAccel: TUNE(22),
+  airAccel: TUNE(9),
+  gravity: TUNE(24),
+  jumpVelocity: TUNE(8.0), // tinggi lompat ≈ v²/2g ≈ 1.33 m
+  coyoteSec: TUNE(0.1),
+  jumpBufferSec: TUNE(0.12),
+  maxFallSpeed: TUNE(18),
+  ledgeReachAboveHead: TUNE(0.18), // seberapa tinggi tangan bisa meraih tepi
+  climbSec: TUNE(0.55),
+  interactRange: TUNE(1.3),
+  rescueSec: TUNE(1.2),
+  unlockSec: TUNE(1.0),
+};
+
+export const CRATE_TUNE = {
+  massFactor: TUNE(1.0), // pengali kecepatan dorong (1 = pushSpeed)
+};
+
+export const DOG_TUNE = {
+  followGap: TUNE(1.0),
+  maxSpeed: TUNE(5.2),
+  teleportIfFarM: TUNE(7),
+};
+
+export const DETECT_TUNE = {
+  litDecayRate: TUNE(2.0), // pengurangan meter "terlihat" per detik saat aman
+  sentryEyeHeight: TUNE(1.6),
+  sentryAlertWaitSec: TUNE(1.2),
+  gateOpenSec: TUNE(1.3),
+  gateCloseSec: TUNE(0.45),
+};
+
+export const CAMERA_TUNE = {
+  distance: TUNE(20),
+  heightAbovePlayer: TUNE(2.1),
+  lookAtAbovePlayer: TUNE(1.1),
+  followLerp: TUNE(3.2),
+  maxViewHeightM: TUNE(10.5), // batas tinggi pandang di layar portrait
+};
+
+export const RENDER_TUNE = {
+  maxPixelRatio: TUNE(1.75),
+  rainDrops: TUNE(1500),
+  rainSpeed: TUNE(17),
+  rainSlant: TUNE(0.22),
+  shadowMap: false,
+  groundDepthM: TUNE(140), // lantai membentang ke belakang; kabut menelan batas horison
+  groundWetGloss: TUNE(0.14), // kilau basah lemah di permukaan tanah
+};
+
+/** L0: bingkai depan. u = koordinat layar (-1 kiri, 0 tengah, +1 kanan). */
+export const FRAME_TUNE = {
+  blendM: TUNE(6), // lebar campuran antar segmen di sekitar x pemain (m)
+  fadeMin: TUNE(0.18), // alpha minimum di tengah layar / di depan Anya
+  edgeFrom: TUNE(0.70), // |u| mulai pulih agar siluet fokus di tepi ±12–15% layar
+  edgeTo: TUNE(0.86), // |u| tempat siluet penuh di tepi layar
+  anyaClearU: TUNE(0.12), // jarak layar dari Anya yang masih memakai fadeMin
+  anyaFullU: TUNE(0.42), // jarak layar dari Anya yang sudah alpha penuh
+  trunkWidthRange: TUNE<[number, number]>([0.14, 0.24]), // lebar batang L0 lebih ramping
+  forestBushes: TUNE(1), // jumlah semak hitam per batang hutan L0 dikurangi
+  zNear: TUNE(4), // cadangan bila JSON tak punya layer fg_silhouette
+  zSpan: TUNE(1.8), // variasi kedalaman potongan bingkai (L0 = zNear … zNear+zSpan)
+  tintFog: TUNE(0.08), // campuran siluet ke warna kabut (biru tipis)
+  cornerU: TUNE(0.95), // posisi layar semak sudut
+  cornerScale: TUNE<[number, number]>([0.9, 0.85]),
+  spacingM: TUNE<Record<FrameKind, [number, number]>>({
+    forest: [14, 20],
+    pipes: [12, 17],
+    industrial: [12, 17],
+    bunker: [12, 17],
+  }),
+};
+
+/** Papan tanda anjing (poster_post): terang & berkontras di kabut tanpa PointLight baru. */
+export const POSTER_TUNE = {
+  tintHex: TUNE("#CBEAF8"),
+  emissiveHex: TUNE("#2B4A60"),
+  widthM: TUNE(0.42),
+  heightM: TUNE(0.52),
+  posY: TUNE(1.78),
+  posZ: TUNE(-0.42),
+  haloHex: TUNE("rgba(203,234,248,0.28)"),
+  haloSize: TUNE<[number, number]>([1.05, 1.15]),
+};
+
+/** L1/L3/L5 + kabut antar lapisan. */
+export const DEPTH_TUNE = {
+  grassMinH: TUNE(0.18),
+  grassMaxH: TUNE(0.45), // ilalang depan-main ≤ 0,5 m
+  grassSpacing: TUNE(0.75),
+  grassNearAlpha: TUNE(0.2), // alpha ilalang tepat di depan Anya
+  grassClearM: TUNE(0.9),
+  grassFullM: TUNE(2.4),
+  fogMixL1: TUNE(0.1),
+  fogMixL3: TUNE(0.2),
+  fogMixL5: TUNE(0.4),
+  mistZ: TUNE([-0.9, -2.4, -6, -12, -22, -34]), // sheet kabut di antara lapisan
+};
+
+type ForestLayerTune = {
+  p: number; hex: string; trunks: number; widthM: [number, number];
+  branches: number; grass: number; seed: number; blur: number; fogMix: number;
+};
+
+/** Hutan 5 lapis: batang ramping 0,3–0,8 m (lebar DUNIA), makin jauh makin pucat dan buram. */
+export const FOREST_TUNE = {
+  tiltChance: TUNE(0.25), // peluang batang miring kuat
+  layers: TUNE<ForestLayerTune[]>([
+    { p: 0.85, hex: "#08121C", trunks: 15, widthM: [0.45, 0.8], branches: 3, grass: 22, seed: 3, blur: 1, fogMix: 0 },
+    { p: 0.7, hex: "#0D1B28", trunks: 20, widthM: [0.4, 0.75], branches: 3, grass: 26, seed: 7, blur: 1, fogMix: 0.08 },
+    { p: 0.55, hex: "#14263A", trunks: 26, widthM: [0.35, 0.7], branches: 2, grass: 18, seed: 11, blur: 1.4, fogMix: 0.2 },
+    { p: 0.42, hex: "#1E3448", trunks: 34, widthM: [0.3, 0.6], branches: 2, grass: 8, seed: 19, blur: 2, fogMix: 0.34 },
+    { p: 0.32, hex: "#2A4358", trunks: 44, widthM: [0.3, 0.55], branches: 1, grass: 0, seed: 23, blur: 2.6, fogMix: 0.5 },
+  ]),
+};
+
+/** Pagar perimeter musuh, patroli penjaga latar (x > 22), dan anjing penjaga di balik pagar belakang. */
+export const FENCE_PATROL_TUNE = {
+  wireThicknessPx: TUNE(4.2), // ketebalan garis kawat jaring di tekstur kanvas 64x64
+  postRadiusM: TUNE(0.085), // jari-jari tiang utama pagar (lebih tebal & berdimensi)
+  braceRadiusM: TUNE(0.05), // jari-jari palang atas & penyangga miring menghadap pemain
+  frontSidePostZ: TUNE(2.35), // tiang tepi depan (z > 0) yang menghadap pemain
+  backFenceZ: TUNE(-7.0), // pagar pembatas belakang
+  backFenceLengthM: TUNE(42.0), // membentang dari x=22 sampai melewati parit (x=64)
+  patrolZ: TUNE(-7.45), // jalur patroli penjaga jauh di balik pagar belakang
+  guards: TUNE([
+    { xMin: 27.5, xMax: 34.5, speed: 0.85, sweepCenterDeg: -145, sweepAmpDeg: 26, phase: 0.2 },
+    { xMin: 38.0, xMax: 44.5, speed: 0.75, sweepCenterDeg: -135, sweepAmpDeg: 30, phase: 2.1 },
+    { xMin: 49.5, xMax: 57.5, speed: 0.95, sweepCenterDeg: -150, sweepAmpDeg: 24, phase: 4.0 },
+  ]),
+  beamLengthM: TUNE(7.2),
+  beamRadiusM: TUNE(1.15),
+  beamStrength: TUNE(0.32),
+  hound: TUNE({
+    homeX: 45.2,
+    patrolSpanM: 2.6,
+    z: -7.6,
+    fenceStopZ: -7.32, // tertahan tepat di balik pagar kawat belakang (z = -7.0)
+    triggerAfterDitchX: 43.5, // aktif begitu Anya melompati parit (ditch x=41..43.2)
+    activeMaxX: 60.0,
+    barkIntervalSec: 2.1,
+    barkVol: 0.26,
+  }),
+};
+
+/** Palet biru malam X-Files (fallback; sumber utama = LevelData.look.palette). */
+export const XFILES_PALETTE = {
+  fgSilhouetteHex: "#040910",
+  playGroundHex: "#0E1A26",
+  bgFogTopHex: "#233B52",
+  bgFogHorizonHex: "#5E819D",
+  keyLightColdHex: "#CBEAF8",
+  rimLightBlueHex: "#7FB4E0",
+  playerAccentHex: "#8C3632",
+  hazardAccentHex: "#B82925",
+} as const;
+
+/** Warna properti tambahan yang tidak ada di palet utama. */
+export const PROP_COLORS = {
+  skin: "#D9B39A",
+  hair: "#2A1D17",
+  pants: "#151A22",
+  boots: "#8A96A0",
+  dogWhite: "#E8EEF2",
+  dogPatch: "#3B2A20",
+  wood: "#2B2A26",
+  metal: "#24323F",
+  concrete: "#1A2836",
+  mud: "#141C22",
+  paper: "#C9D2D6",
+  fluorescent: "#9FE8FF",
+  alarmBlue: "#3AA0FF",
+} as const;
+
+export { LIGHT_TUNE, LIGHT_COLORS } from "./lightTune";
+export { TERRAIN_TUNE } from "./terrainTune";
+```
+
+#### `src/scenes/ToonKit.ts`
+```ts
+// Material cel-shading + rim light biru, dan tekstur kanvas prosedural (tanpa file aset).
+import * as THREE from "three";
+import { FENCE_PATROL_TUNE, LIGHT_TUNE } from "../levels/levelConfig";
+
+let gradient: THREE.DataTexture | null = null;
+
+/** Gradien 4 tingkat untuk MeshToonMaterial (bayangan bertahap, lebih mirip lukisan). */
+export function toonGradient(): THREE.DataTexture {
+  if (gradient) return gradient;
+  const steps = LIGHT_TUNE.toonSteps;
+  const data = new Uint8Array(steps.length * 4);
+  steps.forEach((v, i) => data.set([v, v, v, 255], i * 4));
+  gradient = new THREE.DataTexture(data, steps.length, 1, THREE.RGBAFormat);
+  gradient.minFilter = THREE.NearestFilter;
+  gradient.magFilter = THREE.NearestFilter;
+  gradient.needsUpdate = true;
+  return gradient;
+}
+
+const cache = new Map<string, THREE.Material>();
+
+const FOG_PATCH = `
+  #ifdef USE_FOG
+    #ifdef FOG_EXP2
+      float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
+    #else
+      float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+    #endif
+    gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor * uFogK );
+  #endif
+`;
+
+/**
+ * Toon + rim fresnel. rim=0: tanpa rim (properti latar).
+ * fogK < 1 mengurangi pengaruh kabut pada material ini (dipakai aktor agar lebih terbaca).
+ */
+export function toon(hex: string, rim = 0.0, rimHex = "#7FB4E0", emissive = "#000000", fogK = 1): THREE.MeshToonMaterial {
+  const key = `${hex}|${rim}|${rimHex}|${emissive}|${fogK}`;
+  const hit = cache.get(key);
+  if (hit) return hit as THREE.MeshToonMaterial;
+  const m = new THREE.MeshToonMaterial({ color: hex, gradientMap: toonGradient(), emissive });
+  if (rim > 0 || fogK < 1) {
+    const rimColor = new THREE.Color(rimHex);
+    m.onBeforeCompile = (sh) => {
+      sh.uniforms.uRim = { value: rimColor };
+      sh.uniforms.uRimK = { value: rim };
+      sh.uniforms.uFogK = { value: fogK };
+      sh.fragmentShader = "uniform vec3 uRim; uniform float uRimK; uniform float uFogK;\n" + sh.fragmentShader;
+      if (rim > 0) {
+        const inject = `
+          float rimF = 1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
+          outgoingLight += uRim * pow(rimF, 2.6) * uRimK;
+        `;
+        sh.fragmentShader = sh.fragmentShader
+          .replace("#include <opaque_fragment>", inject + "\n#include <opaque_fragment>")
+          .replace("#include <output_fragment>", inject + "\n#include <output_fragment>");
+      }
+      if (fogK < 1) sh.fragmentShader = sh.fragmentShader.replace("#include <fog_fragment>", FOG_PATCH);
+    };
+    m.customProgramCacheKey = () => key;
+  }
+  cache.set(key, m);
+  return m;
+}
+
+/** Siluet murni (tidak terpengaruh kabut/cahaya) untuk lapisan depan. */
+export function silhouette(hex: string): THREE.MeshBasicMaterial {
+  const key = `sil|${hex}`;
+  const hit = cache.get(key);
+  if (hit) return hit as THREE.MeshBasicMaterial;
+  const m = new THREE.MeshBasicMaterial({ color: hex, fog: false });
+  cache.set(key, m);
+  return m;
+}
+
+function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  return [c, c.getContext("2d")!];
+}
+
+/** Kawat jaring (chain-link) tebal & kontras agar terbaca jelas dari kamera. */
+export function chainLinkTexture(): THREE.CanvasTexture {
+  const [c, g] = canvas(64, 64);
+  g.lineCap = "round";
+  // bayangan gelap tipis di sisi kawat untuk kontras siluet
+  g.strokeStyle = "rgba(8,14,20,0.9)";
+  g.lineWidth = FENCE_PATROL_TUNE.wireThicknessPx + 1.6;
+  g.beginPath();
+  g.moveTo(0, 32); g.lineTo(32, 0); g.lineTo(64, 32); g.lineTo(32, 64); g.closePath();
+  g.moveTo(0, 0); g.lineTo(64, 64); g.moveTo(64, 0); g.lineTo(0, 64);
+  g.stroke();
+  // kawat logam terang
+  g.strokeStyle = "rgba(182,208,228,0.96)";
+  g.lineWidth = FENCE_PATROL_TUNE.wireThicknessPx;
+  g.beginPath();
+  g.moveTo(0, 32); g.lineTo(32, 0); g.lineTo(64, 32); g.lineTo(32, 64); g.closePath();
+  g.stroke();
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Ikon peringatan karantina / anjing penjaga di pagar (tanpa teks). */
+export function warningSignTexture(accentHex = "#B82925"): THREE.CanvasTexture {
+  const [c, g] = canvas(96, 112);
+  g.fillStyle = "#16222E";
+  g.fillRect(0, 0, 96, 112);
+  g.strokeStyle = "#8BA6BC";
+  g.lineWidth = 4;
+  g.strokeRect(4, 4, 88, 104);
+  // segitiga bahaya redup
+  g.strokeStyle = accentHex;
+  g.lineWidth = 5;
+  g.beginPath();
+  g.moveTo(48, 14); g.lineTo(82, 72); g.lineTo(14, 72); g.closePath();
+  g.stroke();
+  // siluet kepala anjing galak / tengkorak sederhana di tengah segitiga
+  g.fillStyle = "#CBEAF8";
+  g.beginPath(); g.arc(48, 49, 10, 0, Math.PI * 2); g.fill();
+  g.fillRect(41, 55, 14, 10);
+  g.fillStyle = "#16222E";
+  g.fillRect(43, 46, 3, 4); g.fillRect(50, 46, 3, 4);
+  // garis strip bahaya di bawah
+  g.fillStyle = accentHex;
+  for (let x = 12; x < 80; x += 18) g.fillRect(x, 84, 10, 12);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Selebaran basah bergambar siluet anjing (tanpa tulisan). */
+export function posterTexture(): THREE.CanvasTexture {
+  const [c, g] = canvas(128, 160);
+  g.fillStyle = "#E8F4FA";
+  g.fillRect(0, 0, 128, 160);
+  g.fillStyle = "rgba(94,129,157,0.22)";
+  for (let i = 0; i < 7; i++) g.fillRect(10 + i * 16, 0, 3, 160);
+  g.fillStyle = "#182430";
+  g.beginPath(); g.ellipse(62, 82, 30, 15, 0, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.ellipse(94, 62, 13, 12, 0, 0, Math.PI * 2); g.fill();
+  g.fillRect(100, 60, 18, 9);
+  g.beginPath(); g.moveTo(86, 54); g.lineTo(90, 40); g.lineTo(96, 52); g.fill();
+  g.beginPath(); g.moveTo(34, 76); g.lineTo(26, 50); g.lineTo(38, 72); g.fill();
+  for (const lx of [40, 52, 74, 86]) g.fillRect(lx, 90, 6, 26);
+  g.fillRect(14, 128, 100, 5); g.fillRect(14, 139, 70, 5);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Bercak radial lembut (genangan cahaya sorot di tanah, lampu, glow). */
+export function radialTexture(inner = "rgba(255,255,255,1)", outer = "rgba(255,255,255,0)"): THREE.CanvasTexture {
+  const [c, g] = canvas(128, 128);
+  const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, inner);
+  gr.addColorStop(0.45, inner.replace(/[\d.]+\)$/, "0.45)"));
+  gr.addColorStop(1, outer);
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Tanah lumpur basah dengan gradien dari bidang main (#0E1A26) ke depan kamera (#040910) + kilau basah lemah. */
+export function groundTexture(baseHex: string, frontHex = "#040910", glossK = 0.14): THREE.CanvasTexture {
+  const [c, g] = canvas(256, 256);
+  const grad = g.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, baseHex);
+  grad.addColorStop(0.68, baseHex);
+  grad.addColorStop(1, frontHex);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1800; i++) {
+    const y = Math.random() * 256;
+    const x = Math.random() * 256;
+    const a = Math.random() * 0.12;
+    g.fillStyle = Math.random() < 0.5 ? `rgba(0,0,0,${a})` : `rgba(120,160,190,${a * 0.5})`;
+    g.fillRect(x, y, 1 + Math.random() * 4, 1 + Math.random() * 2);
+  }
+  const sheen = g.createLinearGradient(0, 16, 0, 220);
+  sheen.addColorStop(0, `rgba(127,180,224,${glossK * 0.35})`);
+  sheen.addColorStop(0.55, `rgba(94,129,157,${glossK * 0.55})`);
+  sheen.addColorStop(1, "rgba(4,9,16,0)");
+  g.fillStyle = sheen;
+  g.fillRect(0, 0, 256, 256);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Kerucut cahaya volumetrik palsu (additive, fade di tepi & ujung). */
+export function lightConeMaterial(hex: string, strength = 0.55): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color(hex) }, uK: { value: strength } },
+    vertexShader: `
+      varying float vT; varying vec3 vN; varying vec3 vV;
+      void main(){
+        vT = -position.y;
+        vec4 mv = modelViewMatrix * vec4(position,1.0);
+        vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      uniform vec3 uColor; uniform float uK;
+      varying float vT; varying vec3 vN; varying vec3 vV;
+      void main(){
+        float edge = pow(abs(dot(normalize(vN), normalize(vV))), 1.6);
+        float along = mix(1.0, 0.35, vT) * smoothstep(0.0, 0.06, vT);
+        gl_FragColor = vec4(uColor * edge * along * uK, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    fog: false,
+  });
+}
+
+/** Kerucut terbuka dengan apex di origin, mengarah ke -Y sepanjang 1 m (skala Y = panjang). */
+export function coneGeometry(radius: number): THREE.BufferGeometry {
+  const g = new THREE.ConeGeometry(radius, 1, 28, 1, true);
+  g.translate(0, -0.5, 0);
+  return g;
+}
+
+/** Sinar kabut: memudar halus di kiri-kanan (gradasi horizontal) dan atas-bawah, tanpa tepi kotak. */
+export function softRayTexture(): THREE.CanvasTexture {
+  const [c, g] = canvas(256, 256);
+  const h = g.createLinearGradient(0, 0, 256, 0);
+  h.addColorStop(0, "rgba(160,210,240,0)");
+  h.addColorStop(0.5, "rgba(160,210,240,0.16)");
+  h.addColorStop(1, "rgba(160,210,240,0)");
+  g.fillStyle = h;
+  g.fillRect(0, 0, 256, 256);
+  g.globalCompositeOperation = "destination-in";
+  const v = g.createLinearGradient(0, 0, 0, 256);
+  v.addColorStop(0, "rgba(255,255,255,0.9)");
+  v.addColorStop(0.5, "rgba(255,255,255,0.6)");
+  v.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = v;
+  g.fillRect(0, 0, 256, 256);
+  return new THREE.CanvasTexture(c);
+}
+```
+
+#### `src/scenes/AudioFX.ts`
+```ts
+// Suara sintetis WebAudio (tanpa file): hujan, gonggongan tertahan, anjing penjaga jauh, alarm, langkah, gerbang.
+export class AudioFX {
+  private ctx: AudioContext | null = null;
+  private master!: GainNode;
+  private rainGain!: GainNode;
+  private alarmOsc: OscillatorNode | null = null;
+  private barkCooldown = 3;
+
+  /** Harus dipanggil dari gesture pengguna (kebijakan autoplay browser). */
+  start(): void {
+    if (this.ctx) return;
+    const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return;
+    this.ctx = new Ctor();
+    this.master = this.ctx.createGain();
+    this.master.gain.value = 0.7;
+    this.master.connect(this.ctx.destination);
+    // hujan: noise cokelat → lowpass + highpass
+    const len = this.ctx.sampleRate * 2;
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < len; i++) {
+      const w = Math.random() * 2 - 1;
+      last = (last + 0.04 * w) / 1.04;
+      d[i] = last * 3 + w * 0.08;
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 2400;
+    this.rainGain = this.ctx.createGain();
+    this.rainGain.gain.value = 0.35;
+    src.connect(lp).connect(this.rainGain).connect(this.master);
+    src.start();
+  }
+
+  private tone(freq: number, dur: number, type: OscillatorType, vol: number, slideTo?: number, muffle = 20000): void {
+    const c = this.ctx;
+    if (!c) return;
+    const t = c.currentTime;
+    const o = c.createOscillator();
+    const g = c.createGain();
+    const f = c.createBiquadFilter();
+    f.type = "lowpass";
+    f.frequency.value = muffle;
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(f).connect(g).connect(this.master);
+    o.start(t);
+    o.stop(t + dur + 0.05);
+  }
+
+  /** Gonggong kecil; muffled = terdengar dari balik dinding besi. */
+  bark(muffled: boolean, vol = 0.25): void {
+    const m = muffled ? 700 : 4000;
+    this.tone(620, 0.12, "sawtooth", vol, 380, m);
+    setTimeout(() => this.tone(560, 0.1, "sawtooth", vol * 0.8, 340, m), 170);
+  }
+
+  /** Gonggongan berat anjing penjaga besar di balik pagar perimeter (nada lebih rendah & agresif). */
+  guardDogBark(vol = 0.26): void {
+    this.tone(240, 0.15, "sawtooth", vol, 145, 1300);
+    this.tone(160, 0.16, "triangle", vol * 0.75, 110, 900);
+    setTimeout(() => {
+      this.tone(220, 0.14, "sawtooth", vol * 0.9, 135, 1300);
+    }, 190);
+  }
+
+  /** Dipanggil tiap frame: gonggongan tertahan memandu pemain mendekati gudang. */
+  tickBarkHint(dt: number, distToDog: number, dogFree: boolean): void {
+    if (!this.ctx || dogFree || distToDog > 45) return;
+    this.barkCooldown -= dt;
+    if (this.barkCooldown > 0) return;
+    this.barkCooldown = 4 + Math.random() * 3;
+    this.bark(true, Math.max(0.03, 0.3 * (1 - distToDog / 45)));
+  }
+
+  setAlarm(on: boolean): void {
+    const c = this.ctx;
+    if (!c) return;
+    if (on && !this.alarmOsc) {
+      const o = c.createOscillator();
+      const lfo = c.createOscillator();
+      const lg = c.createGain();
+      const g = c.createGain();
+      o.type = "square";
+      o.frequency.value = 520;
+      lfo.frequency.value = 1.6;
+      lg.gain.value = 140;
+      lfo.connect(lg).connect(o.frequency);
+      g.gain.value = 0.035;
+      const f = c.createBiquadFilter();
+      f.type = "lowpass";
+      f.frequency.value = 1200;
+      o.connect(f).connect(g).connect(this.master);
+      o.start();
+      lfo.start();
+      this.alarmOsc = o;
+    } else if (!on && this.alarmOsc) {
+      this.alarmOsc.stop();
+      this.alarmOsc = null;
+    }
+  }
+
+  step(soft: boolean): void { this.tone(soft ? 140 : 190, 0.06, "triangle", soft ? 0.03 : 0.06, 90, 900); }
+  caught(): void { this.tone(220, 0.9, "sawtooth", 0.18, 55, 900); }
+  splash(): void { this.tone(300, 0.5, "triangle", 0.2, 60, 1400); }
+  rescue(): void { this.bark(false, 0.3); setTimeout(() => this.tone(880, 0.5, "sine", 0.08, 1320), 300); }
+  gate(closing: boolean): void { this.tone(closing ? 70 : 110, closing ? 0.6 : 1.4, "sawtooth", 0.2, closing ? 40 : 60, 500); }
+  checkpoint(): void { this.tone(660, 0.25, "sine", 0.04, 990); }
+}
+```
+
+#### `src/levels/PropBuilders.ts`
+```ts
+// Pembuat mesh greybox+ untuk prop luar ruang Level 1 (hutan, pagar, parit, area truk).
+// Semua koordinat lokal: origin = sudut kiri-bawah prop (prop.x, prop.y), z=0 bidang main.
+import * as THREE from "three";
+import type { LevelProp } from "./LevelSchema";
+import { FENCE_PATROL_TUNE as FP, POSTER_TUNE as PT, PROP_COLORS as C } from "./levelConfig";
+import { LIGHT_COLORS } from "./lightTune";
+import type { TerrainSampler } from "./Terrain";
+import { TERRAIN_TUNE } from "./terrainTune";
+import { floorWash, halo } from "../scenes/GlowKit";
+import { chainLinkTexture, posterTexture, radialTexture, toon, warningSignTexture } from "../scenes/ToonKit";
+
+export type BuildCtx = { palette: { hazardAccentHex: string; rimLightBlueHex: string; playGroundHex: string } };
+
+export const box = (w: number, h: number, d: number, mat: THREE.Material, x = 0, y = 0, z = 0): THREE.Mesh => {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z);
+  return m;
+};
+export const cyl = (r: number, h: number, mat: THREE.Material, x = 0, y = 0, z = 0, seg = 10): THREE.Mesh => {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, seg), mat);
+  m.position.set(x, y, z);
+  return m;
+};
+
+/** Kandang kawat: rangka + jeruji vertikal sebagai LineSegments (murah). */
+export function wireCage(w: number, h: number, d: number, hex = "#6F8597"): THREE.LineSegments {
+  const pts: number[] = [];
+  const edge = new THREE.EdgesGeometry(new THREE.BoxGeometry(w, h, d));
+  const e = edge.attributes.position.array as ArrayLike<number>;
+  for (let i = 0; i < e.length; i++) pts.push(e[i]);
+  const bars = Math.max(3, Math.round(w / 0.12));
+  for (let i = 1; i < bars; i++) {
+    const x = -w / 2 + (w * i) / bars;
+    pts.push(x, -h / 2, d / 2, x, h / 2, d / 2, x, -h / 2, -d / 2, x, h / 2, -d / 2);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+  return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: hex, transparent: true, opacity: 0.8 }));
+}
+
+export function buildPosterPost(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const skirt = TERRAIN_TUNE.enabled ? TERRAIN_TUNE.propSkirtDepthM : 0;
+  const totalH = p.h + skirt;
+  const post = cyl(0.11, totalH, toon(C.wood, 0.4), 0.15, p.h - totalH / 2, -0.6, 7);
+  post.rotation.z = 0.03;
+  g.add(post);
+  const posterHalo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: radialTexture(PT.haloHex, "rgba(203,234,248,0)"),
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  posterHalo.scale.set(PT.haloSize[0], PT.haloSize[1], 1);
+  posterHalo.position.set(0.15, PT.posY, PT.posZ - 0.05);
+  g.add(posterHalo);
+  const paper = new THREE.Mesh(
+    new THREE.PlaneGeometry(PT.widthM, PT.heightM),
+    new THREE.MeshToonMaterial({
+      map: posterTexture(),
+      color: PT.tintHex,
+      emissive: PT.emissiveHex,
+      emissiveIntensity: 0.55,
+      side: THREE.DoubleSide,
+      fog: false,
+    }),
+  );
+  paper.position.set(0.15, PT.posY, PT.posZ);
+  paper.rotation.z = -0.05;
+  paper.renderOrder = 4;
+  g.add(paper);
+  return g;
+}
+
+export function buildFenceGap(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const clear = p.crawlUnderClearance ?? 0.62;
+  const metal = toon("#3B4B59", 0.65, "#7FB4E0");
+  const postDark = toon("#26333E", 0.55, "#7FB4E0");
+  const tex = chainLinkTexture();
+  const zFront = FP.frontSidePostZ;
+  const zBack = FP.backFenceZ;
+
+  // Jaring kawat tebal pada garis pagar utama (x = 0.15)
+  const panel = (z0: number, z1: number, y0: number) => {
+    const t = tex.clone();
+    t.needsUpdate = true;
+    t.repeat.set((z1 - z0) / 0.22, (p.h - y0) / 0.22);
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(z1 - z0, p.h - y0),
+      new THREE.MeshBasicMaterial({ map: t, transparent: true, side: THREE.DoubleSide, depthWrite: false }),
+    );
+    m.rotation.y = Math.PI / 2;
+    m.position.set(0.15, y0 + (p.h - y0) / 2, (z0 + z1) / 2);
+    g.add(m);
+  };
+  panel(zBack, -0.7, 0);
+  panel(-0.7, 0.7, clear); // celah galian di bawah pagar tetap terbuka penuh (0.62 m)
+  panel(0.7, zFront, 0);
+
+  // Tiang vertikal tebal + palang atas horizontal + tiang penyangga miring menghadap pemain (sisi hutan)
+  const postZs = [zBack, -4.6, -2.5, -0.7, 0.7, zFront];
+  for (const z of postZs) {
+    const isPortal = Math.abs(z) < 0.8 || z === zFront;
+    const r = isPortal ? FP.postRadiusM : FP.postRadiusM * 0.82;
+    g.add(cyl(r, p.h + 0.35, postDark, 0.15, (p.h + 0.35) / 2, z, 8));
+    // topi tiang logam
+    g.add(cyl(r * 1.25, 0.07, metal, 0.15, p.h + 0.37, z, 8));
+  }
+  // Palang atas & palang ambang celah merangkak
+  g.add(box(0.11, 0.09, zFront - zBack, metal, 0.15, p.h - 0.03, (zFront + zBack) / 2));
+  g.add(box(0.12, 0.07, 1.44, metal, 0.15, clear + 0.03, 0));
+  // Penyangga miring (diagonal brace) di sisi depan & portal menghadap pemain (x < 0.15)
+  for (const z of [-0.7, 0.7, zFront]) {
+    const brace = cyl(FP.braceRadiusM, 1.65, postDark, -0.38, 0.68, z, 7);
+    brace.rotation.z = -0.62;
+    g.add(brace);
+  }
+
+  // Kawat berduri 3 lapis + lengan penyangga miring di puncak pagar
+  const wire: number[] = [];
+  for (let k = 0; k < 3; k++) {
+    const wy = p.h + 0.08 + k * 0.13;
+    const wx = 0.15 - k * 0.06;
+    wire.push(wx, wy, zBack, wx, wy, zFront);
+  }
+  const wg = new THREE.BufferGeometry();
+  wg.setAttribute("position", new THREE.Float32BufferAttribute(wire, 3));
+  g.add(new THREE.LineSegments(wg, new THREE.LineBasicMaterial({ color: "#8FA8BC" })));
+
+  // Papan simbol bahaya/karantina menghadap pemain (tanpa teks) di tiang depan & sebelah celah
+  const signTex = warningSignTexture();
+  const signMat = new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide });
+  const signNear = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.4), signMat);
+  signNear.rotation.y = -Math.PI / 2 + 0.25;
+  signNear.position.set(0.06, 1.38, 0.72);
+  const signFront = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.48), signMat);
+  signFront.rotation.y = -Math.PI / 2 + 0.35;
+  signFront.position.set(0.04, 1.55, zFront - 0.12);
+  g.add(signNear, signFront);
+
+  // Bayangan batas pagar di tanah & sinar dingin dari area musuh di balik pagar
+  const shade = floorWash("#03070C", 1.5, zFront - zBack, 0.42);
+  shade.position.set(0.15, 0.015, (zFront + zBack) / 2);
+  g.add(shade);
+
+  // Pagar kawat sejajar di belakang (z = -7) dengan tiang & kawat tebal memanjang ke area musuh
+  const backLen = FP.backFenceLengthM;
+  const back = tex.clone();
+  back.needsUpdate = true;
+  back.repeat.set(backLen / 0.24, p.h / 0.24);
+  const bm = new THREE.Mesh(
+    new THREE.PlaneGeometry(backLen, p.h),
+    new THREE.MeshBasicMaterial({ map: back, transparent: true, opacity: 0.78, depthWrite: false }),
+  );
+  bm.position.set(0.15 + backLen / 2, p.h / 2, zBack);
+  g.add(bm);
+  g.add(box(backLen, 0.08, 0.09, postDark, 0.15 + backLen / 2, p.h, zBack));
+  for (let bx = 3.5; bx <= backLen; bx += 3.5) {
+    g.add(cyl(FP.postRadiusM * 0.85, p.h + 0.3, postDark, 0.15 + bx, (p.h + 0.3) / 2, zBack, 7));
+  }
+
+  // Sejumput bulu putih tersangkut di celah merangkak
+  const fur = new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 4), toon(C.dogWhite, 1.2, "#CBEAF8", "#3A4A55"));
+  fur.scale.set(1.6, 0.6, 1);
+  fur.position.set(0.25, clear - 0.02, 0.35);
+  g.add(fur);
+  return g;
+}
+
+/** Jejak tapak kaki anjing kecil di lumpur: kompas alami tanpa UI. */
+export function buildFootprints(p: LevelProp, skip: [number, number][], terrain?: TerrainSampler): THREE.Object3D {
+  const geo = new THREE.CircleGeometry(0.045, 6);
+  geo.rotateX(-Math.PI / 2);
+  const mat = new THREE.MeshBasicMaterial({ color: "#05090D", transparent: true, opacity: 0.55, depthWrite: false });
+  const count = Math.floor(p.w / 0.28);
+  const inst = new THREE.InstancedMesh(geo, mat, count);
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const v = new THREE.Vector3();
+  const sc = new THREE.Vector3(1, 1, 1.4);
+  const baseGy = TERRAIN_TUNE.enabled && terrain ? terrain.groundY(p.x) : 0;
+  let n = 0;
+  for (let i = 0; i < count; i++) {
+    const gx = p.x + i * 0.28;
+    if (skip.some(([a, b]) => gx > a && gx < b)) continue;
+    const z = 0.35 + (i % 2 ? 0.07 : -0.07);
+    const gy = TERRAIN_TUNE.enabled && terrain ? terrain.groundY(gx) - baseGy : 0;
+    const slope = TERRAIN_TUNE.enabled && terrain ? Math.atan(terrain.slopeAt(gx)) : 0;
+    e.set(0, 0, slope);
+    m.compose(v.set(i * 0.28, gy + 0.012, z), q.setFromEuler(e), sc);
+    inst.setMatrixAt(n++, m);
+  }
+  inst.count = n;
+  return inst;
+}
+
+export function buildCages(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const spots = [[0.4, 0, 0.5, 0], [1.8, 0, -0.9, 0.3], [3.2, 0, 0.9, -0.2], [4.6, 0, -0.4, 1.57], [6.5, 0, 0.3, 0.6]];
+  spots.forEach(([x, , z, rot], i) => {
+    const s = 0.45 + (i % 3) * 0.12;
+    const c = wireCage(s * 1.2, s, s * 0.9);
+    c.position.set(x, s / 2, z);
+    c.rotation.set(i === 3 ? 1.57 : 0, rot, 0);
+    if (i === 3) c.position.y = (s * 0.9) / 2;
+    g.add(c);
+  });
+  g.add(box(1.4, 0.06, 0.9, toon(C.metal), 2.6, 0.03, -0.2)); // pintu kandang copot
+  return g;
+}
+
+export function buildBarrels(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const mat = toon("#26343F", 0.5);
+  const n = Math.max(1, Math.round(p.w / 0.72));
+  for (let i = 0; i < n; i++) {
+    const b = cyl(0.33, p.h, mat, 0.36 + i * 0.7, p.h / 2, 0.75, 14);
+    g.add(b, cyl(0.335, 0.05, toon("#3A4A57"), b.position.x, p.h * 0.3, 0.75, 14), cyl(0.335, 0.05, toon("#3A4A57"), b.position.x, p.h * 0.75, 0.75, 14));
+  }
+  g.add(cyl(0.33, p.h, mat, p.w * 0.5, 0.33, -0.4, 14).rotateZ(Math.PI / 2));
+  return g;
+}
+
+export function buildSackPile(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const mat = toon("#2C3743", 0.4);
+  const geo = new THREE.SphereGeometry(0.42, 10, 7);
+  const spots = [[0.35, 0.22], [0.95, 0.22], [p.w - 0.3, 0.22], [0.65, 0.58], [1.15, 0.6]];
+  for (const [x, y] of spots) {
+    const s = new THREE.Mesh(geo, mat);
+    s.scale.set(0.95, 0.55, 0.8);
+    s.position.set(Math.min(x, p.w - 0.2), y, 0.75);
+    g.add(s);
+  }
+  return g;
+}
+
+export function buildCrateStack(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const wood = toon("#2E2B25", 0.45);
+  const trim = toon("#1C1A16");
+  const add = (w: number, h: number, x: number, y: number, z: number, r = 0) => {
+    const c = box(w, h, w * 0.9, wood, x, y, z);
+    c.rotation.y = r;
+    c.add(box(w * 1.01, 0.06, w * 0.91, trim, 0, h / 2 - 0.05, 0), box(w * 1.01, 0.06, w * 0.91, trim, 0, -h / 2 + 0.05, 0));
+    g.add(c);
+  };
+  add(p.w * 0.6, p.h * 0.62, p.w * 0.32, p.h * 0.31, 0.8);
+  add(p.w * 0.5, p.h * 0.5, p.w * 0.78, p.h * 0.25, 0.6, 0.2);
+  add(p.w * 0.45, p.h * 0.38, p.w * 0.4, p.h * 0.62 + p.h * 0.19, 0.75, -0.15);
+  return g;
+}
+
+/** Peti kayu yang bisa didorong (posisi diperbarui tiap frame oleh scene). */
+export function buildPushCrate(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const c = box(p.w, p.h, 1.1, toon("#3A3328", 0.8), p.w / 2, p.h / 2, 0);
+  g.add(c);
+  const trim = toon("#211D17");
+  c.add(box(p.w + 0.02, 0.08, 1.12, trim, 0, p.h / 2 - 0.06, 0), box(p.w + 0.02, 0.08, 1.12, trim, 0, -p.h / 2 + 0.06, 0));
+  const diag = box(Math.hypot(p.w, p.h) * 0.9, 0.08, 0.02, trim, 0, 0, 0.56);
+  diag.rotation.z = Math.atan2(p.h, p.w);
+  c.add(diag);
+  return g;
+}
+
+export function buildTruck(p: LevelProp, ctx: BuildCtx): THREE.Object3D {
+  const g = new THREE.Group();
+  const clear = p.crawlUnderClearance ?? 0.75;
+  const body = toon("#1B2733", 0.6);
+  const cargoW = p.w - 1.9;
+  g.add(box(cargoW, p.h - clear - 0.2, 2.4, body, cargoW / 2, clear + 0.2 + (p.h - clear - 0.2) / 2, -0.25));
+  for (let i = 1; i < 8; i++) g.add(box(0.04, p.h - clear - 0.4, 0.02, toon("#141E28"), (cargoW * i) / 8, (p.h + clear) / 2 + 0.1, 0.96));
+  g.add(box(1.2, 0.08, 0.02, toon("#0A1016"), cargoW * 0.62, p.h - 0.55, 0.97));
+  g.add(box(p.w - 0.2, 0.18, 1.6, toon("#0E151C"), p.w / 2, clear + 0.1, -0.25));
+  const cab = box(1.8, 2.3, 2.3, body, p.w - 0.9, clear + 1.15, -0.25);
+  cab.add(box(0.05, 0.7, 1.9, new THREE.MeshBasicMaterial({ color: "#2A4055" }), 0.88, 0.45, 0));
+  g.add(cab);
+  const wheel = new THREE.CylinderGeometry(0.42, 0.42, 0.35, 14).rotateX(Math.PI / 2);
+  const wm = toon("#07090C");
+  for (const x of [0.9, 2.0, cargoW - 0.6, p.w - 0.9]) for (const z of [-1.35, 0.85]) {
+    const w = new THREE.Mesh(wheel, wm);
+    w.position.set(x, 0.42, z);
+    g.add(w);
+  }
+  const red = new THREE.MeshBasicMaterial({ color: ctx.palette.hazardAccentHex });
+  for (const z of [-1.2, 0.7]) {
+    g.add(box(0.05, 0.18, 0.28, red, -0.02, clear + 0.45, z));
+    const h = halo(LIGHT_COLORS.tailRed, 1.1, 1.1, 0.95);
+    h.position.set(-0.12, clear + 0.45, z);
+    g.add(h);
+  }
+  const fogHalo = halo(LIGHT_COLORS.tailRed, 5.2, 3.2, 0.38);
+  fogHalo.position.set(-0.7, clear + 0.55, -0.25);
+  g.add(fogHalo);
+  const wash = floorWash(LIGHT_COLORS.tailRed, 3.4, 3.6, 0.4);
+  wash.position.set(-1.7, 0.03, -0.25);
+  g.add(wash);
+  return g;
+}
+
+export function buildTower(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const steel = toon("#18232E", 0.35);
+  const z0 = -2.2, z1 = -3.6;
+  for (const x of [0.1, p.w - 0.1]) for (const z of [z0, z1]) g.add(cyl(0.07, p.h, steel, x, p.h / 2, z, 6));
+  for (let y = 1; y < p.h - 0.5; y += 1.6) {
+    for (const z of [z0, z1]) {
+      const br = box(Math.hypot(p.w, 1.6), 0.06, 0.06, steel, p.w / 2, y + 0.8, z);
+      br.rotation.z = (y / 1.6) % 2 < 1 ? 0.67 : -0.67;
+      g.add(br, box(p.w, 0.06, 0.06, steel, p.w / 2, y, z));
+    }
+  }
+  g.add(box(p.w + 0.6, 1.2, 1.9, toon("#1F2C38", 0.4), p.w / 2, p.h + 0.5, (z0 + z1) / 2));
+  g.add(box(p.w + 1.0, 0.12, 2.3, steel, p.w / 2, p.h + 1.15, (z0 + z1) / 2));
+  return g;
+}
+```
+
+#### `src/scenes/PerimeterPatrolFX.ts`
+```ts
+// Penjaga patroli latar dengan senter volumetrik (tanpa SpotLight) & siluet anjing penjaga di balik pagar kawat belakang.
+import * as THREE from "three";
+import { FENCE_PATROL_TUNE as FP } from "../levels/levelConfig";
+import { LIGHT_COLORS as LC } from "../levels/lightTune";
+import type { AudioFX } from "./AudioFX";
+import { floorWash, halo } from "./GlowKit";
+import { coneGeometry, lightConeMaterial, toon } from "./ToonKit";
+
+type GuardRig = {
+  root: THREE.Group;
+  arm: THREE.Group;
+  beam: THREE.Mesh;
+  spot: THREE.Mesh;
+  cfg: (typeof FP.guards)[number];
+  x: number;
+  dir: 1 | -1;
+};
+
+export class PerimeterPatrolFX {
+  readonly group = new THREE.Group();
+  private guards: GuardRig[] = [];
+  private houndRoot = new THREE.Group();
+  private houndHead = new THREE.Group();
+  private houndLegs: THREE.Mesh[] = [];
+  private rippleRings: THREE.Mesh[] = [];
+  private houndX = FP.hound.homeX;
+  private houndDir: 1 | -1 = -1;
+  private alerted = false;
+  private barkTimer = 0;
+  private barkPulse = 0;
+
+  constructor(scene: THREE.Scene, rimHex: string) {
+    this.group.name = "perimeterPatrolFX";
+    const silMat = toon("#081018", 0.55, rimHex);
+    const beamMat = lightConeMaterial(LC.beamCyan, FP.beamStrength);
+    const coneGeo = coneGeometry(FP.beamRadiusM);
+
+    for (const cfg of FP.guards) {
+      const root = new THREE.Group();
+      const x0 = (cfg.xMin + cfg.xMax) * 0.5;
+      root.position.set(x0, 0, FP.patrolZ);
+
+      // Siluet penjaga bertopi & bermantel di balik pagar kawat
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.28, 1.25, 8), silMat);
+      body.position.y = 0.92;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), silMat);
+      head.position.y = 1.68;
+      const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.04, 10), silMat);
+      hat.position.y = 1.79;
+      const legs = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.42, 0.18), silMat);
+      legs.position.y = 0.21;
+
+      const arm = new THREE.Group();
+      arm.position.set(0.14, 1.32, 0.14);
+      const torch = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.18, 6), new THREE.MeshBasicMaterial({ color: "#CBEAF8" }));
+      torch.rotation.x = Math.PI / 2;
+      torch.position.z = 0.22;
+
+      const beam = new THREE.Mesh(coneGeo, beamMat);
+      beam.scale.set(1, FP.beamLengthM, 1);
+      beam.rotation.x = -Math.PI / 2 + 0.34;
+      beam.position.z = 0.28;
+
+      const gl = halo(LC.beamCyan, 0.65, 0.65, 0.85);
+      gl.position.z = 0.31;
+      arm.add(torch, beam, gl);
+      root.add(body, head, hat, legs, arm);
+
+      const spot = floorWash(LC.beamCyan, 2.3, 1.4, 0.24);
+      spot.position.set(x0, 0.02, FP.patrolZ + 3.2);
+
+      this.group.add(root, spot);
+      this.guards.push({ root, arm, beam, spot, cfg, x: x0, dir: 1 });
+    }
+
+    this.buildHound(silMat);
+    scene.add(this.group);
+  }
+
+  private buildHound(silMat: THREE.Material): void {
+    const h = FP.hound;
+    this.houndRoot.position.set(h.homeX, 0, h.z);
+
+    // Tubuh anjing penjaga besar (hound tegap, telinga tegak runcing)
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.46, 4, 8), silMat);
+    torso.rotation.z = Math.PI / 2;
+    torso.position.y = 0.54;
+    const chest = new THREE.Mesh(new THREE.SphereGeometry(0.21, 10, 8), silMat);
+    chest.position.set(0.22, 0.56, 0);
+    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.04, 0.32, 6), silMat);
+    tail.position.set(-0.38, 0.66, 0);
+    tail.rotation.z = 0.55;
+
+    this.houndHead.position.set(0.36, 0.72, 0);
+    const skull = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.19, 0.18), silMat);
+    const snout = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.11, 0.12), silMat);
+    snout.position.set(0.17, -0.02, 0);
+    for (const sz of [-0.055, 0.055]) {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.14, 4), silMat);
+      ear.position.set(-0.02, 0.14, sz);
+      this.houndHead.add(ear);
+    }
+    this.houndHead.add(skull, snout);
+
+    const legGeo = new THREE.BoxGeometry(0.075, 0.42, 0.075);
+    for (const [lx, lz] of [[0.22, 0.09], [0.22, -0.09], [-0.22, 0.09], [-0.22, -0.09]]) {
+      const leg = new THREE.Mesh(legGeo, silMat);
+      leg.position.set(lx, 0.21, lz);
+      this.houndLegs.push(leg);
+      this.houndRoot.add(leg);
+    }
+
+    // Gelombang riak suara visual di depan moncong saat menyalak (tanpa teks)
+    for (let i = 0; i < 2; i++) {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.14, 0.19, 20, 1, -0.7, 1.4),
+        new THREE.MeshBasicMaterial({ color: "#CBEAF8", transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }),
+      );
+      ring.position.set(0.32, 0.02, 0);
+      this.houndHead.add(ring);
+      this.rippleRings.push(ring);
+    }
+
+    this.houndRoot.add(torso, chest, tail, this.houndHead);
+    this.group.add(this.houndRoot);
+  }
+
+  update(dt: number, time: number, playerX: number, playerGrounded: boolean, audio: AudioFX): void {
+    // 1. Patroli penjaga latar + sapuan senter ke arah dalam pagar
+    for (const g of this.guards) {
+      g.x += g.dir * g.cfg.speed * dt;
+      if (g.x >= g.cfg.xMax) { g.x = g.cfg.xMax; g.dir = -1; }
+      if (g.x <= g.cfg.xMin) { g.x = g.cfg.xMin; g.dir = 1; }
+      g.root.position.x = g.x;
+      g.root.position.y = Math.abs(Math.sin(time * 4.5 + g.cfg.phase)) * 0.025;
+      const sweepRad = THREE.MathUtils.degToRad(
+        g.cfg.sweepCenterDeg + Math.sin(time * 0.9 + g.cfg.phase) * g.cfg.sweepAmpDeg,
+      );
+      g.root.rotation.y = g.dir > 0 ? 0.35 : -0.35;
+      g.arm.rotation.y = sweepRad - g.root.rotation.y;
+      g.spot.position.x = g.x + Math.sin(sweepRad) * 3.8;
+      g.spot.position.z = FP.patrolZ + Math.max(1.2, Math.cos(sweepRad) * 3.8);
+    }
+
+    // 2. Anjing penjaga di balik pagar belakang: sadar begitu Anya melewati pagar & melompati parit (x > 43.5)
+    const h = FP.hound;
+    const inSector = playerX >= h.triggerAfterDitchX && playerX <= h.activeMaxX;
+    if (inSector && playerGrounded && !this.alerted) {
+      this.alerted = true;
+      this.barkTimer = 0; // langsung menyalak saat menyadari penyusup
+    }
+
+    if (this.alerted && playerX <= h.activeMaxX + 4) {
+      // Menerjang menuju x Anya di sepanjang pagar, namun tertahan di z <= fenceStopZ (balik pagar kawat)
+      const targetX = Math.max(43.5, Math.min(54.0, playerX));
+      const dx = targetX - this.houndX;
+      if (Math.abs(dx) > 0.25) {
+        this.houndDir = dx > 0 ? 1 : -1;
+        this.houndX += this.houndDir * Math.min(Math.abs(dx), 3.6 * dt);
+      }
+      this.houndRoot.position.x = this.houndX;
+      // Mendekat ke pagar belakang lalu tertahan oleh kawat pagar
+      const targetZ = inSector ? h.fenceStopZ : h.z;
+      this.houndRoot.position.z += (targetZ - this.houndRoot.position.z) * Math.min(1, dt * 6);
+      const yawToAnya = Math.atan2(0 - this.houndRoot.position.z, playerX - this.houndX);
+      this.houndRoot.rotation.y = yawToAnya;
+
+      this.barkTimer -= dt;
+      if (inSector && this.barkTimer <= 0) {
+        this.barkTimer = h.barkIntervalSec;
+        this.barkPulse = 0.42;
+        audio.guardDogBark(h.barkVol);
+      }
+    } else {
+      // Berjaga mondar-mandir pelan di dekat penjaga sebelum Anya melompati parit
+      this.houndX += this.houndDir * 0.7 * dt;
+      if (this.houndX > h.homeX + h.patrolSpanM) this.houndDir = -1;
+      if (this.houndX < h.homeX - h.patrolSpanM) this.houndDir = 1;
+      this.houndRoot.position.x = this.houndX;
+      this.houndRoot.position.z += (h.z - this.houndRoot.position.z) * Math.min(1, dt * 4);
+      this.houndRoot.rotation.y = this.houndDir > 0 ? 0 : Math.PI;
+    }
+
+    // Animasi kuda-kuda menyalak & riak gelombang suara visual
+    if (this.barkPulse > 0) this.barkPulse = Math.max(0, this.barkPulse - dt);
+    const snap = this.barkPulse > 0 ? Math.sin((this.barkPulse / 0.42) * Math.PI) : 0;
+    this.houndHead.rotation.z = snap * 0.28;
+    this.houndRoot.position.y = snap * 0.08;
+    this.houndLegs.forEach((leg, i) => {
+      const stride = this.alerted ? snap * 0.22 : Math.sin(time * 5) * 0.14;
+      leg.rotation.z = (i < 2 ? 1 : -1) * stride;
+    });
+    this.rippleRings.forEach((ring, idx) => {
+      const t = this.barkPulse > 0 ? Math.max(0, 1 - this.barkPulse / 0.42 - idx * 0.25) : 0;
+      const mat = ring.material as THREE.MeshBasicMaterial;
+      if (t > 0 && t < 1) {
+        mat.opacity = (1 - t) * 0.75;
+        ring.scale.setScalar(0.8 + t * 2.4);
+        ring.position.x = 0.3 + t * 0.45;
+      } else {
+        mat.opacity = 0;
+      }
+    });
+  }
+}
+```
+
+#### `src/scenes/Level1Scene.ts`
+```ts
+// Pengendali utama Level 1: renderer, kamera side-scrolling, sinkron logika → visual, event.
+import * as THREE from "three";
+import { CAMERA_TUNE, RENDER_TUNE, TERRAIN_TUNE } from "../levels/levelConfig";
+import { LIGHT_COLORS, LIGHT_TUNE } from "../levels/lightTune";
+import { type LoadedLevel, loadLevel } from "../levels/LevelLoader";
+import { AtmosphereFX } from "./AtmosphereFX";
+import type { AudioFX } from "./AudioFX";
+import { CameraFeel } from "./CameraFeel";
+import { ActorBlobs, resetContactShadows } from "./ContactShadows";
+import { searchlightSpotX, sentryEye } from "./Detection";
+import type { InputControls } from "./InputControls";
+import { Level1Logic } from "./Level1Logic";
+import { InsidePostFX, postFxWanted } from "./InsidePostFX";
+import { FlashlightRig, SearchlightRig } from "./LightRigs";
+import { ListenerBag } from "./ListenerBag";
+import { LookFX } from "./LookFX";
+import { PerimeterPatrolFX } from "./PerimeterPatrolFX";
+import { AnyaProxy, buildSentry, DogProxy } from "./ProxyActors";
+import { disposeScene } from "./SceneDispose";
+import type { ViewInfo } from "./SegmentLook";
+import { applyRendererShadows, setShadows } from "./ShadowKit";
+import { type SpotSpec, SpotPool } from "./SpotPool";
+import { ViewPolish } from "./ViewPolish";
+
+export type SceneHooks = {
+  setFade(v: number): void;
+  setLit(v: number): void;
+  onEnd(): void;
+};
+
+const STEP = 1 / 120;
+
+export class Level1Scene {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(30, 1, 0.5, 400);
+  readonly logic: Level1Logic;
+  private loaded: LoadedLevel;
+  private atmo: AtmosphereFX;
+  private look: LookFX;
+  private feel: CameraFeel;
+  private polish: ViewPolish;
+  private perimeter: PerimeterPatrolFX;
+  private anya: AnyaProxy;
+  private dog: DogProxy;
+  private sentryViews: THREE.Group[] = [];
+  private searchRigs: SearchlightRig[] = [];
+  private flashRigs: FlashlightRig[] = [];
+  private specs: SpotSpec[] = [];
+  private pool: SpotPool;
+  private blobs: ActorBlobs;
+  private camX: number;
+  private camY: number;
+  private acc = 0;
+  private last = 0;
+  private stepDist = 0;
+  private doorOpen = 0;
+  private running = false;
+  private endFade = -1;
+  private fx: InsidePostFX | null = null;
+  private view: ViewInfo = { camX: 0, camY: 0, playerX: 0, tanHalfW: 0.37, time: 0, bottomSlope: -0.286 };
+  private tmpV = new THREE.Vector3();
+  private listeners = new ListenerBag();
+  private disposed = false;
+
+  constructor(private host: HTMLElement, levelJson: unknown, private input: InputControls, private audio: AudioFX, private hooks: SceneHooks) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, RENDER_TUNE.maxPixelRatio));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
+    applyRendererShadows(this.renderer); // sebelum material pertama dikompilasi
+    host.appendChild(this.renderer.domElement);
+
+    console.info(`[ANYA] terrain=${TERRAIN_TUNE.enabled ? "on" : "off"}`);
+    this.loaded = loadLevel(levelJson);
+    const data = this.loaded.data;
+    const pal = data.look.palette;
+    this.logic = new Level1Logic(data);
+    this.scene.add(this.loaded.root);
+    this.atmo = new AtmosphereFX(this.scene, data);
+    this.look = new LookFX(this.scene, data, host);
+    this.feel = new CameraFeel(data.spawn.x, data.spawn.y);
+    this.polish = new ViewPolish(this.scene, data);
+    this.perimeter = new PerimeterPatrolFX(this.scene, pal.rimLightBlueHex);
+    this.pool = new SpotPool(this.scene, LIGHT_TUNE.maxSpotLights);
+    this.blobs = new ActorBlobs(this.scene, data.sentries.length, this.logic.terrain);
+
+    this.anya = new AnyaProxy(pal.playerAccentHex, pal.rimLightBlueHex);
+    this.dog = new DogProxy(pal.keyLightColdHex);
+    setShadows(this.anya.root, true, false);
+    setShadows(this.dog.root, true, false);
+    this.scene.add(this.anya.root, this.dog.root);
+    for (const l of data.searchlights) {
+      const rig = new SearchlightRig(l, this.loaded.lampHeads.get(l.id)!, LIGHT_COLORS.beamCyan);
+      this.searchRigs.push(rig);
+      this.specs.push(rig.spec);
+      this.scene.add(rig.group);
+    }
+    for (const s of data.sentries) {
+      const v = buildSentry(pal.rimLightBlueHex);
+      setShadows(v, true, false);
+      this.sentryViews.push(v);
+      const f = new FlashlightRig(s, pal.keyLightColdHex);
+      this.flashRigs.push(f);
+      this.specs.push(f.spec);
+      this.scene.add(v, f.group);
+    }
+    this.camX = data.spawn.x;
+    this.camY = data.spawn.y;
+    this.listeners.on(window, "resize", () => this.resize());
+    this.resize();
+    this.syncVisuals(0);
+    if (postFxWanted()) {
+      const w = this.host.clientWidth || innerWidth, h = this.host.clientHeight || innerHeight;
+      InsidePostFX.create(this.renderer, this.scene, this.camera, w, h).then((f) => {
+        if (this.disposed) f?.dispose();
+        else this.fx = f;
+      });
+    }
+  }
+
+  resize(): void {
+    const w = this.host.clientWidth || innerWidth;
+    const h = this.host.clientHeight || innerHeight;
+    this.renderer.setSize(w, h);
+    this.fx?.setSize(w, h);
+    const aspect = w / h;
+    const viewH = Math.min(this.loaded.data.look.cameraFollow.viewWidthM / aspect, CAMERA_TUNE.maxViewHeightM);
+    this.polish.resize(viewH * aspect, viewH);
+    this.camera.aspect = aspect;
+    this.camera.fov = (2 * Math.atan(viewH / 2 / CAMERA_TUNE.distance) * 180) / Math.PI;
+    this.camera.updateProjectionMatrix();
+  }
+
+  start(): void {
+    if (this.running) return;
+    this.running = true;
+    this.last = performance.now();
+    const loop = (t: number) => {
+      if (!this.running) return;
+      const dt = Math.min(0.05, (t - this.last) / 1000);
+      this.last = t;
+      this.frame(dt);
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+
+  /** Render satu frame statis (untuk layar judul). Kamera dihitung dulu agar lapisan depth memakai posisi yang benar. */
+  renderStill(): void {
+    this.updateCamera(1);
+    this.polish.update(0.016, 0, this.camX);
+    this.look.update(0.016, this.camera, 0, this.camX, {});
+    this.syncLights();
+    this.atmo.update(0.016, this.camX, this.camY + 2, performance.now() / 1000, false, this.updateView());
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Bulan mengikuti pemain; SpotLight nyata dibagi ke sorot/senter aktif terdekat. */
+  private syncLights(): void {
+    const p = this.logic.player;
+    this.atmo.follow(p.x, p.y);
+    this.pool.assign(this.specs, p.x);
+  }
+
+  /** Info pandang kamera untuk lapisan kedalaman (objek dipakai ulang, tanpa alokasi per frame). */
+  private updateView(): ViewInfo {
+    const c = this.camera, v = this.view;
+    c.updateMatrixWorld();
+    const th = Math.tan(THREE.MathUtils.degToRad(c.fov / 2));
+    this.tmpV.set(0, -1, 0.5).unproject(c).sub(c.position);
+    v.camX = c.position.x;
+    v.camY = c.position.y;
+    v.playerX = this.logic.player.x;
+    v.tanHalfW = th * c.aspect;
+    v.time = this.logic.time;
+    v.bottomSlope = this.tmpV.y / -this.tmpV.z;
+    return v;
+  }
+
+  private frame(dt: number): void {
+    let inp = this.input.read();
+    this.acc += dt;
+    while (this.acc >= STEP) {
+      this.logic.step(STEP, inp);
+      inp = { ...inp, jumpPressed: false, actionPressed: false };
+      this.acc -= STEP;
+    }
+    this.handleEvents(inp.run);
+    this.syncVisuals(dt);
+    this.updateCamera(dt);
+    this.syncLights();
+    this.atmo.update(dt, this.camX, this.camY + 2, this.logic.time, this.logic.alarm, this.updateView());
+    const L = this.logic;
+    this.perimeter.update(dt, L.time, L.player.x, L.player.grounded, this.audio);
+    this.look.update(dt, this.camera, L.time, this.camX, L.lightOn);
+    this.polish.update(dt, L.time, this.camX);
+    const cage = this.loaded.data.props.find((p) => p.interactable === "rescueDog")!;
+    this.audio.tickBarkHint(dt, Math.abs(L.player.x - cage.x), L.dog.free);
+    this.hooks.setLit(Math.min(1, L.lit));
+    if (this.endFade >= 0) {
+      this.endFade += dt / 2.5;
+      this.hooks.setFade(Math.min(1, this.endFade));
+      if (this.endFade >= 1.2) { this.running = false; this.hooks.onEnd(); }
+    } else this.hooks.setFade(L.fade);
+    if (this.fx) this.fx.render();
+    else this.renderer.render(this.scene, this.camera);
+  }
+
+  private handleEvents(run: boolean): void {
+    const L = this.logic;
+    const a = this.audio;
+    for (const e of L.events) {
+      if (e === "caught") a.caught();
+      else if (e === "drown") a.splash();
+      else if (e === "checkpoint") a.checkpoint();
+      else if (e === "rescueStart") { a.rescue(); this.anya.setLeashVisible(false); }
+      else if (e === "alarm") a.setAlarm(true);
+      else if (e === "gateUnlock") a.gate(false);
+      else if (e === "gateClosed") { a.gate(true); a.setAlarm(false); }
+      else if (e === "levelEnd") this.endFade = 0;
+      else if (e === "land") a.step(false);
+    }
+    L.events.length = 0;
+    const p = L.player;
+    if (p.grounded && !p.climb) {
+      this.stepDist += Math.abs(p.vx) / 60;
+      const stride = p.pose === "stand" ? (run ? 0.75 : 0.55) : 0.45;
+      if (this.stepDist > stride) { this.stepDist = 0; a.step(p.pose !== "stand"); }
+    }
+  }
+
+  private syncVisuals(dt: number): void {
+    const L = this.logic;
+    const p = L.player;
+    this.anya.update({
+      x: p.x, y: p.y, vx: p.vx, facing: p.facing, pose: p.pose, grounded: p.grounded,
+      sliding: p.sliding, pushing: p.pushing, climbing: !!p.climb, frozen: p.frozen > 0,
+      groundSlope: L.terrain.slopeAt(p.x),
+    }, dt);
+    this.blobs.anya(p.x, p.y, p.grounded, !!p.climb, p.pose === "crawl");
+    const d = L.dog;
+    const nearCage = !d.free && Math.abs(p.x - d.x) < 6;
+    this.dog.update({
+      x: d.x, y: d.y, vx: d.free ? d.vx : 0, facing: d.free ? d.facing : (p.x < d.x ? -1 : 1),
+      pose: d.crawl ? "crawl" : "stand", grounded: true, pushing: false, climbing: false,
+      frozen: nearCage || (p.frozen > 0 && d.free),
+    }, dt);
+    this.blobs.dog(d.x, d.y);
+    for (const c of L.crates) this.loaded.crates.get(c.id)?.position.set(c.x0, c.y0, 0);
+    const gate = this.loaded.gate;
+    if (gate) {
+      const g = this.loaded.data.props.find((x) => x.kind === "gate")!;
+      gate.userData.slab.position.y = L.gateOpen * (g.h - 0.2);
+      gate.userData.symbol.material.color.set(d.free ? "#7CFFB8" : "#6FE3FF");
+    }
+    if (this.loaded.cageDoor) {
+      this.doorOpen += ((d.free ? 1 : 0) - this.doorOpen) * Math.min(1, dt * 4);
+      this.loaded.cageDoor.rotation.y = -this.doorOpen * 1.7;
+    }
+    this.loaded.data.searchlights.forEach((l, i) => this.searchRigs[i].update(searchlightSpotX(l, L.time), L.lightOn[l.id], dt));
+    L.sentries.forEach((s, i) => {
+      const v = this.sentryViews[i];
+      const walking = s.wait <= 0;
+      v.position.set(s.x, s.def.walkwayY + (walking ? Math.abs(Math.sin(L.time * 5)) * 0.03 : 0), -0.4);
+      v.rotation.y += ((s.dir > 0 ? Math.PI / 2 : -Math.PI / 2) - v.rotation.y) * Math.min(1, dt * 6);
+      this.flashRigs[i].update(sentryEye(s), s.dir, Math.min(1, L.lit));
+      this.blobs.sentry(i, s.x, s.def.walkwayY);
+    });
+  }
+
+  private updateCamera(dt: number): void {
+    const p = this.logic.player;
+    const cf = this.loaded.data.look.cameraFollow;
+    this.feel.update(dt, p.x, p.y, p.vx, p.facing, cf.lookAheadM);
+    this.camX = this.feel.x;
+    this.camY = this.feel.y;
+    this.feel.breath(this.logic.time);
+    const { minX, maxX } = this.loaded.data.bounds;
+    const cx = Math.max(minX + 5, Math.min(maxX - 5, this.camX)) + this.feel.bx;
+    const lookY = this.camY + CAMERA_TUNE.lookAtAbovePlayer + this.feel.by;
+    const sh = this.polish.camShift(dt, lookY, cx, this.logic.sentries);
+    this.camera.position.set(cx, this.camY + CAMERA_TUNE.heightAbovePlayer + 0.4 + this.feel.by - sh, CAMERA_TUNE.distance);
+    this.camera.lookAt(cx, lookY - sh, 0);
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.running = false;
+    this.listeners.removeAll();
+    this.fx?.dispose();
+    this.fx = null;
+    this.look.dispose();
+    this.polish.dispose();
+    this.blobs.dispose();
+    disposeScene(this.scene);
+    resetContactShadows();
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+    this.renderer.domElement.remove();
+  }
+}
+```
+
+#### `src/levels/terrainSelfTest.ts`
+```ts
+// Pengujian mandiri medan, tanjakan, meluncur, & celah pagar (murni, tanpa Three.js).
+import type { LevelData } from "./LevelSchema";
+import { FENCE_PATROL_TUNE } from "./levelConfig";
+import { TERRAIN_TUNE } from "./terrainTune";
+import { createTerrainSampler } from "./Terrain";
+import { Level1Logic } from "../scenes/Level1Logic";
+import type { PlayerInput } from "../scenes/PlayerController";
+
+export type TerrainTestResult = { name: string; pass: boolean; detail: string };
+
+const I = (o: Partial<PlayerInput>): PlayerInput => ({
+  move: 0, run: false, crouch: false, jumpPressed: false, actionPressed: false, ...o,
+});
+
+export function runTerrainSelfTests(level: LevelData): TerrainTestResult[] {
+  const out: TerrainTestResult[] = [];
+  const DT = 1 / 120;
+  const prev = TERRAIN_TUNE.enabled;
+
+  try {
+    // (a) groundY deterministik dan kontinu
+    const t1 = createTerrainSampler(level, true);
+    const t2 = createTerrainSampler(level, true);
+    let maxJump = 0;
+    let det = true;
+    for (let x = 0; x <= 30; x += 0.05) {
+      const y1 = t1.groundY(x);
+      if (y1 !== t2.groundY(x)) det = false;
+      maxJump = Math.max(maxJump, Math.abs(t1.groundY(x + 0.05) - y1));
+    }
+    out.push({ name: "a: deterministik & kontinu", pass: det && maxJump < 0.03, detail: `maxJump=${maxJump.toFixed(4)}` });
+
+    // (b) kemiringan tidak melewati batas
+    let maxDeg = 0;
+    for (let x = 0; x <= 30; x += 0.1) maxDeg = Math.max(maxDeg, t1.slopeDegAt(x).deg);
+    out.push({ name: "b: kemiringan <= maxSlopeDeg", pass: maxDeg <= TERRAIN_TUNE.maxSlopeDeg + 0.5, detail: `maxDeg=${maxDeg.toFixed(1)}°` });
+
+    // (c) zona rata tepat rata
+    let flatErr = 0;
+    for (const z of t1.flatZones) {
+      for (let x = z.x0; x <= z.x1; x += 0.1) flatErr = Math.max(flatErr, Math.abs(t1.groundY(x)));
+    }
+    out.push({ name: "c: zona rata tepat y=0", pass: flatErr < 1e-6, detail: `err=${flatErr}` });
+
+    // Uji 1: Bot berjalan berdiri dari x=3 ke x=16 (enabled=true) — tidak pernah sliding di tanjakan & selalu pose stand
+    TERRAIN_TUNE.enabled = true;
+    const gWalk = new Level1Logic(level);
+    gWalk.player.x = 3.0;
+    gWalk.player.y = t1.groundY(3.0);
+    let badUphillSlide = false;
+    let badNonStand = false;
+    for (let i = 0; i < 12 / DT; i++) {
+      const sBefore = t1.slopeDegAt(gWalk.player.x);
+      gWalk.step(DT, I({ move: 1 }));
+      if (sBefore.downhillDir === -1 && gWalk.player.sliding) badUphillSlide = true;
+      if (gWalk.player.pose !== "stand") badNonStand = true;
+      if (gWalk.player.x >= 16.0) break;
+    }
+    out.push({
+      name: "1: jalan naik stand x=3..16",
+      pass: gWalk.player.x >= 16.0 && !badUphillSlide && !badNonStand,
+      detail: `x=${gWalk.player.x.toFixed(2)}, uphillSlide=${badUphillSlide}, nonStand=${badNonStand}`,
+    });
+
+    // Uji 2: Bot masuk lereng turun >15° -> sliding mulai, lalu berhenti setelah histeresis di lembah
+    let firstSteepX: number | null = null;
+    for (let x = 0; x <= 30; x += 0.01) {
+      const s = t1.slopeDegAt(x);
+      if (s.downhillDir === 1 && s.deg > TERRAIN_TUNE.slideStartDeg + 1.5) {
+        firstSteepX = x;
+        break;
+      }
+    }
+    const startX = firstSteepX !== null ? Math.max(0.5, firstSteepX - 0.35) : 7.5;
+    const gSlide = new Level1Logic(level);
+    gSlide.player.x = startX;
+    gSlide.player.y = t1.groundY(startX);
+    let slid = false;
+    let stopped = false;
+    let safeDitch = true;
+    for (let i = 0; i < 6 / DT; i++) {
+      gSlide.step(DT, I({}));
+      if (gSlide.player.sliding) slid = true;
+      if (slid && !gSlide.player.sliding) stopped = true;
+      if (gSlide.player.x >= 40.8) safeDitch = false;
+    }
+    out.push({
+      name: "2: turun >15° slide & berhenti",
+      pass: firstSteepX !== null && slid && stopped && safeDitch,
+      detail: `startX=${startX.toFixed(2)}, slid=${slid}, stopped=${stopped}, safeDitch=${safeDitch}`,
+    });
+
+    // Uji 3 & 4: Merangkak di bawah pagar x=18..27 dengan enabled=true vs enabled=false + patroli perimeter non-lethal
+    const runFence = (enabled: boolean) => {
+      TERRAIN_TUNE.enabled = enabled;
+      const g = new Level1Logic(level);
+      g.player.x = 18.0;
+      g.player.y = enabled ? t1.groundY(18.0) : 0;
+      const trace: number[] = [];
+      for (let i = 0; i < 12 / DT; i++) {
+        g.step(DT, I({ move: 1, crouch: true }));
+        if (i % 60 === 0) trace.push(Number(g.player.x.toFixed(3)));
+        if (g.player.x >= 27.0) break;
+      }
+      return { x: g.player.x, y: g.player.y, lit: g.lit, trace };
+    };
+    const rOn = runFence(true);
+    const rOff = runFence(false);
+    const maxTraceDiff = rOn.trace.reduce((acc, v, idx) => Math.max(acc, Math.abs(v - (rOff.trace[idx] ?? v))), 0);
+    const houndBehindFence = FENCE_PATROL_TUNE.hound.fenceStopZ < FENCE_PATROL_TUNE.backFenceZ;
+    out.push({
+      name: "3: merangkak pagar x=18..27 (on & off)",
+      pass: rOn.x >= 27.0 && rOff.x >= 27.0 && rOn.lit === 0 && houndBehindFence,
+      detail: `xOn=${rOn.x.toFixed(2)}, xOff=${rOff.x.toFixed(2)}, lit=${rOn.lit}, houndZ=${FENCE_PATROL_TUNE.hound.fenceStopZ}`,
+    });
+    out.push({
+      name: "4: jejak off vs on di zona pagar",
+      pass: rOff.x >= 27.0 && Math.abs(rOff.y) < 1e-6 && maxTraceDiff < 0.05,
+      detail: `maxTraceDiff=${maxTraceDiff.toFixed(4)}`,
+    });
+  } finally {
+    TERRAIN_TUNE.enabled = prev;
+  }
+
+  return out;
+}
+```
+
+---
+
