@@ -38,7 +38,11 @@ export function deriveFlatZones(level: LevelData, pad = TERRAIN_TUNE.flatPadding
       pr.pushable ||
       pr.interactable !== undefined ||
       pr.crawlUnderClearance !== undefined;
-    if (important) add(pr.x, pr.x + pr.w, `prop:${pr.id}`);
+    if (important) {
+      // Celah merangkak & pagar diberi padding ekstra minimal 1,5 m + panjang tubuh merangkak di kedua sisi
+      const extraPad = pr.kind === "fence_gap" || pr.crawlUnderClearance !== undefined ? Math.max(pad, 2.2) : pad;
+      raw.push({ x0: pr.x - extraPad, x1: pr.x + pr.w + extraPad, reason: `prop:${pr.id}` });
+    }
   }
   for (const fz of level.terrain?.flatZones ?? []) {
     raw.push({ x0: fz.x0, x1: fz.x1, reason: fz.reason ?? "explicit" });
@@ -157,13 +161,15 @@ export class TerrainSampler {
 
   groundY(x: number): number {
     if (!this.active || x <= this.segX0 || x >= this.segX1) return 0;
-    return this.rawCurveY(x) * this.flatWeight(x);
+    const y = this.rawCurveY(x) * this.flatWeight(x);
+    return Math.abs(y) < 1e-6 ? 0 : y;
   }
 
   slopeAt(x: number): number {
     if (!this.active || x <= this.segX0 || x >= this.segX1) return 0;
     const h = 0.02;
-    return (this.groundY(x + h) - this.groundY(x - h)) / (2 * h);
+    const m = (this.groundY(x + h) - this.groundY(x - h)) / (2 * h);
+    return Math.abs(m) < 1e-5 ? 0 : m;
   }
 
   /** Sudut kemiringan absolut (derajat) dan tanda arah turun (+1 turun ke kanan, -1 turun ke kiri). */

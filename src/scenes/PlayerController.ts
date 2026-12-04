@@ -69,13 +69,17 @@ export class PlayerController {
     const all: Box[] = solids.concat(pushables);
     const useTerrain = TERRAIN_TUNE.enabled && !!this.terrain;
 
-    // --- cek meluncur (slide) di turunan curam
+    // --- cek meluncur (slide): hanya terpicu di turunan (searah gerak turun atau diam di lereng turun)
     const slope = useTerrain && p.grounded && this.overGround(p.x, solids) ? this.terrain!.slopeDegAt(p.x) : { deg: 0, downhillDir: 0 as const };
+    const moveDir = Math.abs(inp.move) > 0.1 ? Math.sign(inp.move) : 0;
+    const movingDownhill = slope.downhillDir !== 0 && (moveDir === 0 || moveDir === slope.downhillDir);
     if (!p.grounded) p.sliding = false;
-    else if (!p.sliding && slope.deg > TERRAIN_TUNE.slideStartDeg && slope.downhillDir !== 0) p.sliding = true;
-    else if (p.sliding && slope.deg < TERRAIN_TUNE.slideEndDeg && Math.abs(p.vx) < T.walkSpeed * 0.7) p.sliding = false;
+    else if (!p.sliding && slope.deg > TERRAIN_TUNE.slideStartDeg && movingDownhill) p.sliding = true;
+    else if (p.sliding && ((slope.deg < TERRAIN_TUNE.slideEndDeg && Math.abs(p.vx) < T.walkSpeed * 0.7) || (slope.downhillDir !== 0 && moveDir === -slope.downhillDir && Math.abs(p.vx) < T.walkSpeed))) {
+      p.sliding = false;
+    }
 
-    // --- pose: jongkok diam, merangkak saat bergerak; tetap rendah bila ada plafon
+    // --- pose: jongkok/merangkak hanya dari input pemain atau plafon; saat sliding hitbox = crouch
     let want: Pose = p.sliding ? "crouch" : inp.crouch ? (Math.abs(inp.move) > 0.1 ? "crawl" : "crouch") : "stand";
     if (want === "crouch" && p.pose === "crawl" && !this.fits(p, "crouch", all)) want = "crawl";
     if (want !== "crawl" && !this.fits(p, want, all)) {
@@ -88,7 +92,8 @@ export class PlayerController {
       const m = this.terrain!.slopeAt(p.x);
       const sinA = Math.abs(m) / Math.hypot(1, m);
       const dir = slope.downhillDir || (Math.sign(p.vx) as -1 | 0 | 1);
-      if (dir !== 0) p.facing = dir;
+      if (Math.abs(p.vx) > 0.2) p.facing = p.vx > 0 ? 1 : -1;
+      else if (dir !== 0) p.facing = dir;
       p.vx += dir * T.gravity * sinA * TERRAIN_TUNE.slideAccelK * dt;
       p.vx += inp.move * T.groundAccel * TERRAIN_TUNE.steerK * dt;
       const flatBoost = this.terrain!.isFlat(p.x) ? 4.5 : 1.0;
@@ -98,6 +103,10 @@ export class PlayerController {
     } else {
       if (Math.abs(inp.move) > 0.1) p.facing = inp.move > 0 ? 1 : -1;
       let speed = p.pose === "crawl" ? T.crawlSpeed : p.pose === "crouch" ? T.crouchSpeed : inp.run ? T.runSpeed : T.walkSpeed;
+      if (useTerrain && p.grounded && slope.downhillDir !== 0 && moveDir === -slope.downhillDir) {
+        if (slope.deg > TERRAIN_TUNE.climbMaxDeg) speed = 0;
+        else speed *= Math.max(0.45, 1 - (slope.deg / 25) * TERRAIN_TUNE.climbSpeedK);
+      }
       if (p.pushing) speed = Math.min(speed, T.pushSpeed * CRATE_TUNE.massFactor);
       const target = inp.move * speed;
       const acc = p.grounded ? T.groundAccel : T.airAccel;
@@ -174,14 +183,15 @@ export class PlayerController {
     p.y = ny;
   }
 
-  /** Apakah pose muat di posisi sekarang (cek plafon). */
+  /** Apakah pose muat di posisi sekarang (cek plafon/dinding, bukan kotak dasar tanah). */
   fits(p: PlayerState, pose: Pose, solids: Box[]): boolean {
     const b = this.box(p, p.x, p.y + 0.01, pose);
-    return !solids.some((s) => overlap(b, s));
+    return !solids.some((s) => !s.isGround && overlap(b, s));
   }
 
   private firstHitX(p: PlayerState, nx: number, solids: Box[]): Box | null {
-    const stepUp = TERRAIN_TUNE.enabled ? 0.35 : 0.01;
+    // Jangan menaikkan kotak cek ke atas saat merangkak/jongkok agar celah rendah seperti pagar tetap bisa dilewati
+    const stepUp = TERRAIN_TUNE.enabled && p.pose === "stand" && !p.sliding ? 0.08 : 0.01;
     const b = this.box(p, nx, p.y + stepUp);
     let best: Box | null = null;
     for (const s of solids) {

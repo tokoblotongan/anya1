@@ -1,0 +1,1218 @@
+
+
+
+
+
+--
+
+### Berkas Lengkap
+
+#### `src/levels/terrainTune.ts`
+
+```ts
+// Konstanta fisika & tampilan medan (terrain) — di browser default aktif (bisa dimatikan via ?terrain=off); di Node default mati.
+const TUNE = <T>(v: T): T => v;
+
+function readInitialTerrainFlag(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const q = new URLSearchParams(window.location.search).get("terrain");
+    if (q === "off" || q === "0" || q === "false") return false;
+    if (q === "on" || q === "1" || q === "true") return true;
+  } catch {
+    // abaikan jika location tidak tersedia
+  }
+  return TUNE(true);
+}
+
+export const TERRAIN_TUNE = {
+  enabled: readInitialTerrainFlag(),
+  maxHeightM: TUNE(0.95),
+  maxSlopeDeg: TUNE(25),
+  climbMaxDeg: TUNE(28),
+  climbSpeedK: TUNE(0.35), // pengurangan kecepatan naik pada 25° (~35%)
+  slideStartDeg: TUNE(15),
+  slideEndDeg: TUNE(9),
+  slideAccelK: TUNE(1.15),
+  slideFriction: TUNE(1.4),
+  steerK: TUNE(0.35),
+  maxSlideSpeed: TUNE(7.5),
+  snapDownM: TUNE(0.18),
+  flatPaddingM: TUNE(1.6),
+  segmentBlendM: TUNE(3.0),
+  slidePose: {
+    leanBackDeg: TUNE(26),
+    legForwardDeg: TUNE(42),
+    blendSec: TUNE(0.15),
+  },
+  // Konstanta tampilan Prompt 6B & 6C
+  meshStepM: TUNE(0.25),
+  puddleMaxSlopeDeg: TUNE(4.0),
+  blobTiltK: TUNE(1.0),
+  camTerrainFollowK: TUNE(0.45),
+  bodyTiltK: TUNE(0.5),
+  mistFollowSmoothSec: TUNE(0.6),
+  propFollowK: TUNE(0.5),
+  propSkirtDepthM: TUNE(1.2),
+  bushFrontDensity: TUNE(0.15),
+};
+
+```
+
+#### `src/levels/Terrain.ts`
+
+```ts
+// Kurva ketinggian tanah deterministik (murni, tanpa Three.js).
+import type { LevelData } from "./LevelSchema";
+import { TERRAIN_TUNE } from "./terrainTune";
+
+export type TerrainControlPoint = { x: number; y: number };
+export type FlatZone = { x0: number; x1: number; reason?: string };
+export type TerrainDef = {
+  segmentId?: string;
+  points: TerrainControlPoint[];
+  flatZones?: FlatZone[];
+};
+
+const DEG = 180 / Math.PI;
+const smooth01 = (t: number) => {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+};
+
+/** Turunkan zona rata otomatis dari entitas level agar celah pagar, tepi parit, dll. aman. */
+export function deriveFlatZones(level: LevelData, pad = TERRAIN_TUNE.flatPaddingM): FlatZone[] {
+  const raw: FlatZone[] = [];
+  const add = (x0: number, x1: number, reason: string) => raw.push({ x0: x0 - pad, x1: x1 + pad, reason });
+
+  for (const h of level.hazards) add(h.x, h.x + h.w, `hazard:${h.id}`);
+  for (const c of level.checkpoints) add(c.x - 0.5, c.x + 0.5, `cp:${c.id}`);
+  for (const s of level.sentries) {
+    if (s.enabled) add(s.patrol.xMin, s.patrol.xMax, `sentry:${s.id}`);
+  }
+  for (const pl of level.platforms) {
+    if (pl.kind !== "ground") add(pl.x, pl.x + pl.w, `plat:${pl.id}`);
+  }
+  for (const pr of level.props) {
+    if (pr.kind === "footprints") continue;
+    const important =
+      pr.kind === "fence_gap" ||
+      pr.kind === "gate" ||
+      pr.kind === "quarantine_cage" ||
+      pr.pushable ||
+      pr.interactable !== undefined ||
+      pr.crawlUnderClearance !== undefined;
+    if (important) {
+      // Celah merangkak & pagar diberi padding ekstra minimal 1,5 m + panjang tubuh merangkak di kedua sisi
+      const extraPad = pr.kind === "fence_gap" || pr.crawlUnderClearance !== undefined ? Math.max(pad, 2.2) : pad;
+      raw.push({ x0: pr.x - extraPad, x1: pr.x + pr.w + extraPad, reason: `prop:${pr.id}` });
+    }
+  }
+  for (const fz of level.terrain?.flatZones ?? []) {
+    raw.push({ x0: fz.x0, x1: fz.x1, reason: fz.reason ?? "explicit" });
+  }
+
+  raw.sort((a, b) => a.x0 - b.x0);
+  const merged: FlatZone[] = [];
+  for (const z of raw) {
+    const last = merged[merged.length - 1];
+    if (last && z.x0 <= last.x1) {
+      last.x1 = Math.max(last.x1, z.x1);
+      last.reason = `${last.reason}+${z.reason}`;
+    } else {
+      merged.push({ ...z });
+    }
+  }
+  return merged;
+}
+
+/** Hitung tangen Fritsch-Carlson untuk interpolasi kubik monoton. */
+function monotoneTangents(pts: TerrainControlPoint[]): number[] {
+  const n = pts.length;
+  const m = new Array<number>(n).fill(0);
+  if (n < 2) return m;
+  const d: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    const dx = Math.max(1e-6, pts[i + 1].x - pts[i].x);
+    d.push((pts[i + 1].y - pts[i].y) / dx);
+  }
+  m[0] = d[0];
+  m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) * 0.5;
+  }
+  for (let i = 0; i < n - 1; i++) {
+    if (Math.abs(d[i]) < 1e-9) {
+      m[i] = 0;
+      m[i + 1] = 0;
+      continue;
+    }
+    const a = m[i] / d[i];
+    const b = m[i + 1] / d[i];
+    const s = a * a + b * b;
+    if (s > 9) {
+      const tau = 3 / Math.sqrt(s);
+      m[i] = tau * a * d[i];
+      m[i + 1] = tau * b * d[i];
+    }
+  }
+  return m;
+}
+
+export class TerrainSampler {
+  readonly flatZones: FlatZone[];
+  private readonly pts: TerrainControlPoint[];
+  private readonly tangents: number[];
+  private readonly segX0: number;
+  private readonly segX1: number;
+  private readonly active: boolean;
+
+  constructor(level: LevelData, forceEnable?: boolean) {
+    const def = level.terrain;
+    const segId = def?.segmentId ?? "s1";
+    const seg = level.segments.find((s) => s.id === segId) ?? level.segments[0];
+    this.segX0 = seg?.x0 ?? 0;
+    this.segX1 = seg?.x1 ?? 30;
+    this.flatZones = deriveFlatZones(level);
+
+    const rawPts = (def?.points ?? []).slice().sort((a, b) => a.x - b.x);
+    if (rawPts.length >= 2) {
+      const first = rawPts[0].x > this.segX0 ? [{ x: this.segX0, y: 0 }] : [];
+      const last = rawPts[rawPts.length - 1].x < this.segX1 ? [{ x: this.segX1, y: 0 }] : [];
+      this.pts = [...first, ...rawPts, ...last];
+    } else {
+      this.pts = [];
+    }
+    this.tangents = monotoneTangents(this.pts);
+    this.active = (forceEnable ?? TERRAIN_TUNE.enabled) && this.pts.length >= 2;
+  }
+
+  isFlat(x: number): boolean {
+    if (!this.active) return true;
+    for (const z of this.flatZones) if (x >= z.x0 && x <= z.x1) return true;
+    return false;
+  }
+
+  private flatWeight(x: number): number {
+    const blend = Math.max(0.05, TERRAIN_TUNE.segmentBlendM);
+    let w = smooth01((x - this.segX0) / blend) * smooth01((this.segX1 - x) / blend);
+    for (const z of this.flatZones) {
+      if (x >= z.x0 && x <= z.x1) return 0;
+      const dist = x < z.x0 ? z.x0 - x : x - z.x1;
+      if (dist < blend) w = Math.min(w, smooth01(dist / blend));
+    }
+    return w;
+  }
+
+  private rawCurveY(x: number): number {
+    const n = this.pts.length;
+    if (x <= this.pts[0].x) return this.pts[0].y;
+    if (x >= this.pts[n - 1].x) return this.pts[n - 1].y;
+    let i = 0;
+    while (i < n - 2 && x > this.pts[i + 1].x) i++;
+    const p0 = this.pts[i];
+    const p1 = this.pts[i + 1];
+    const dx = Math.max(1e-6, p1.x - p0.x);
+    const t = (x - p0.x) / dx;
+    const t2 = t * t;
+    const t3 = t2 * t;
+    const h00 = 2 * t3 - 3 * t2 + 1;
+    const h10 = t3 - 2 * t2 + t;
+    const h01 = -2 * t3 + 3 * t2;
+    const h11 = t3 - t2;
+    return h00 * p0.y + h10 * dx * this.tangents[i] + h01 * p1.y + h11 * dx * this.tangents[i + 1];
+  }
+
+  groundY(x: number): number {
+    if (!this.active || x <= this.segX0 || x >= this.segX1) return 0;
+    const y = this.rawCurveY(x) * this.flatWeight(x);
+    return Math.abs(y) < 1e-6 ? 0 : y;
+  }
+
+  slopeAt(x: number): number {
+    if (!this.active || x <= this.segX0 || x >= this.segX1) return 0;
+    const h = 0.02;
+    const m = (this.groundY(x + h) - this.groundY(x - h)) / (2 * h);
+    return Math.abs(m) < 1e-5 ? 0 : m;
+  }
+
+  /** Sudut kemiringan absolut (derajat) dan tanda arah turun (+1 turun ke kanan, -1 turun ke kiri). */
+  slopeDegAt(x: number): { deg: number; downhillDir: -1 | 0 | 1 } {
+    const m = this.slopeAt(x);
+    if (Math.abs(m) < 1e-4) return { deg: 0, downhillDir: 0 };
+    return { deg: Math.atan(Math.abs(m)) * DEG, downhillDir: m < 0 ? 1 : -1 };
+  }
+}
+
+export function createTerrainSampler(level: LevelData, forceEnable?: boolean): TerrainSampler {
+  return new TerrainSampler(level, forceEnable);
+}
+
+```
+
+#### `src/scenes/PlayerController.ts`
+
+```ts
+// Fisika kinematik Anya (murni, tanpa Three.js) — AABB vs kotak solid + tinggi tanah groundY(x).
+// Hitbox = PLAYER_TUNE.width × tinggi pose dari LevelData.player.
+import { PLAYER_TUNE as T, CRATE_TUNE, TERRAIN_TUNE } from "../levels/levelConfig";
+import type { PlayerDimensions } from "../levels/LevelSchema";
+import type { TerrainSampler } from "../levels/Terrain";
+
+export type Box = { id: string; x0: number; y0: number; x1: number; y1: number; hangLeft?: boolean; isGround?: boolean };
+export type Pushable = Box & { w: number; h: number };
+export type Pose = "stand" | "crouch" | "crawl";
+
+export type PlayerInput = {
+  move: number; // -1..1
+  run: boolean;
+  crouch: boolean;
+  jumpPressed: boolean;
+  actionPressed: boolean;
+};
+
+export type PlayerState = {
+  x: number; // tengah bawah (kaki)
+  y: number;
+  vx: number;
+  vy: number;
+  pose: Pose;
+  grounded: boolean;
+  sliding: boolean;
+  facing: 1 | -1;
+  pushing: boolean;
+  climb: null | { t: number; fx: number; fy: number; tx: number; ty: number };
+  coyote: number;
+  jumpBuffer: number;
+  frozen: number; // detik animasi interaksi (tak bisa bergerak)
+};
+
+export function createPlayer(x: number, y: number): PlayerState {
+  return {
+    x, y, vx: 0, vy: 0, pose: "stand", grounded: true, sliding: false, facing: 1, pushing: false,
+    climb: null, coyote: 0, jumpBuffer: 0, frozen: 0,
+  };
+}
+
+export class PlayerController {
+  constructor(private dims: PlayerDimensions, private terrain?: TerrainSampler) {}
+
+  height(pose: Pose): number {
+    return pose === "stand" ? this.dims.standH : pose === "crouch" ? this.dims.crouchH : this.dims.crawlH;
+  }
+
+  box(p: PlayerState, x = p.x, y = p.y, pose = p.pose): Box {
+    const hw = T.width / 2;
+    return { id: "player", x0: x - hw, y0: y, x1: x + hw, y1: y + this.height(pose) };
+  }
+
+  private groundAt(x: number): number {
+    return TERRAIN_TUNE.enabled && this.terrain ? this.terrain.groundY(x) : 0;
+  }
+
+  private overGround(x: number, solids: Box[]): boolean {
+    const hw = T.width / 2;
+    return solids.some((s) => s.isGround && x + hw > s.x0 && x - hw < s.x1);
+  }
+
+  step(p: PlayerState, inp: PlayerInput, dt: number, solids: Box[], pushables: Pushable[], bounds: { minX: number; maxX: number }): void {
+    if (p.climb) return this.stepClimb(p, dt);
+    if (p.frozen > 0) {
+      p.frozen -= dt;
+      inp = { move: 0, run: false, crouch: false, jumpPressed: false, actionPressed: false };
+    }
+    const all: Box[] = solids.concat(pushables);
+    const useTerrain = TERRAIN_TUNE.enabled && !!this.terrain;
+
+    // --- cek meluncur (slide): hanya terpicu di turunan (searah gerak turun atau diam di lereng turun)
+    const slope = useTerrain && p.grounded && this.overGround(p.x, solids) ? this.terrain!.slopeDegAt(p.x) : { deg: 0, downhillDir: 0 as const };
+    const moveDir = Math.abs(inp.move) > 0.1 ? Math.sign(inp.move) : 0;
+    const movingDownhill = slope.downhillDir !== 0 && (moveDir === 0 || moveDir === slope.downhillDir);
+    if (!p.grounded) p.sliding = false;
+    else if (!p.sliding && slope.deg > TERRAIN_TUNE.slideStartDeg && movingDownhill) p.sliding = true;
+    else if (p.sliding && slope.deg < TERRAIN_TUNE.slideEndDeg && Math.abs(p.vx) < T.walkSpeed * 0.7) p.sliding = false;
+
+    // --- pose: jongkok/merangkak hanya dari input pemain atau plafon; saat sliding hitbox = crouch
+    let want: Pose = p.sliding ? "crouch" : inp.crouch ? (Math.abs(inp.move) > 0.1 ? "crawl" : "crouch") : "stand";
+    if (want === "crouch" && p.pose === "crawl" && !this.fits(p, "crouch", all)) want = "crawl";
+    if (want !== "crawl" && !this.fits(p, want, all)) {
+      want = this.fits(p, "crouch", all) ? "crouch" : "crawl";
+    }
+    p.pose = want;
+
+    // --- horizontal
+    if (p.sliding) {
+      const m = this.terrain!.slopeAt(p.x);
+      const sinA = Math.abs(m) / Math.hypot(1, m);
+      const dir = slope.downhillDir || (Math.sign(p.vx) as -1 | 0 | 1);
+      if (dir !== 0) p.facing = dir;
+      p.vx += dir * T.gravity * sinA * TERRAIN_TUNE.slideAccelK * dt;
+      p.vx += inp.move * T.groundAccel * TERRAIN_TUNE.steerK * dt;
+      const flatBoost = this.terrain!.isFlat(p.x) ? 4.5 : 1.0;
+      const fric = Math.max(0, 1 - TERRAIN_TUNE.slideFriction * flatBoost * dt);
+      p.vx *= fric;
+      p.vx = Math.max(-TERRAIN_TUNE.maxSlideSpeed, Math.min(TERRAIN_TUNE.maxSlideSpeed, p.vx));
+    } else {
+      if (Math.abs(inp.move) > 0.1) p.facing = inp.move > 0 ? 1 : -1;
+      let speed = p.pose === "crawl" ? T.crawlSpeed : p.pose === "crouch" ? T.crouchSpeed : inp.run ? T.runSpeed : T.walkSpeed;
+      if (useTerrain && p.grounded && slope.downhillDir !== 0 && moveDir === -slope.downhillDir) {
+        if (slope.deg > TERRAIN_TUNE.climbMaxDeg) speed = 0;
+        else speed *= Math.max(0.45, 1 - (slope.deg / 25) * TERRAIN_TUNE.climbSpeedK);
+      }
+      if (p.pushing) speed = Math.min(speed, T.pushSpeed * CRATE_TUNE.massFactor);
+      const target = inp.move * speed;
+      const acc = p.grounded ? T.groundAccel : T.airAccel;
+      p.vx += Math.max(-acc * dt, Math.min(acc * dt, target - p.vx));
+    }
+
+    // --- lompat (dengan coyote time + jump buffer)
+    p.coyote = p.grounded ? T.coyoteSec : p.coyote - dt;
+    p.jumpBuffer = inp.jumpPressed ? T.jumpBufferSec : p.jumpBuffer - dt;
+    if (p.jumpBuffer > 0 && p.coyote > 0 && this.fits(p, "stand", all)) {
+      p.pose = "stand";
+      p.vy = T.jumpVelocity;
+      p.grounded = false;
+      p.sliding = false;
+      p.coyote = 0;
+      p.jumpBuffer = 0;
+    }
+    p.vy = Math.max(-T.maxFallSpeed, p.vy - T.gravity * dt);
+
+    // --- gerak X (dengan dorong peti)
+    p.pushing = false;
+    const prevX = p.x;
+    const prevGy = this.groundAt(prevX);
+    const dx = p.vx * dt;
+    if (dx !== 0) {
+      let nx = p.x + dx;
+      const crate = p.grounded && p.pose === "stand" && !p.sliding ? this.hitPushable(p, nx, pushables) : null;
+      if (crate) {
+        this.pushCrate(crate, dx, solids.concat(pushables.filter((c) => c !== crate)));
+        p.pushing = true;
+      }
+      const hit = this.firstHitX(p, nx, all);
+      if (hit) {
+        nx = dx > 0 ? hit.x0 - T.width / 2 - 1e-4 : hit.x1 + T.width / 2 + 1e-4;
+        if (!p.grounded && hit.hangLeft && dx > 0 && inp.move > 0) this.tryLedge(p, hit);
+        p.vx = 0;
+      }
+      if (!p.climb) p.x = Math.max(bounds.minX, Math.min(bounds.maxX, nx));
+    }
+    if (p.climb) return;
+
+    // --- gerak Y (mempertimbangkan tinggi tanah groundY(x))
+    const gy = this.groundAt(p.x);
+    const onGround = this.overGround(p.x, solids);
+    if (useTerrain && p.grounded && onGround && p.vy <= 0 && Math.abs(p.y - prevGy) < 0.06) {
+      const dyG = gy - prevGy;
+      if (dyG >= -TERRAIN_TUNE.snapDownM && dyG <= 0.35) {
+        p.y = gy;
+        p.vy = 0;
+        p.grounded = true;
+        return;
+      }
+    }
+
+    const ny = p.y + p.vy * dt;
+    const b = this.box(p, p.x, ny);
+    p.grounded = false;
+    for (const s of all) {
+      const top = s.isGround && useTerrain ? gy : s.y1;
+      const checkBox = s.isGround && useTerrain ? { ...s, y1: top } : s;
+      if (!overlap(b, checkBox)) continue;
+      if (p.vy <= 0 && p.y >= top - 0.05) {
+        p.y = top;
+        p.vy = 0;
+        p.grounded = true;
+        return;
+      }
+      if (p.vy > 0) {
+        p.y = s.y0 - this.height(p.pose) - 1e-4;
+        p.vy = 0;
+        return;
+      }
+    }
+    p.y = ny;
+  }
+
+  /** Apakah pose muat di posisi sekarang (cek plafon). */
+  fits(p: PlayerState, pose: Pose, solids: Box[]): boolean {
+    const b = this.box(p, p.x, p.y + 0.01, pose);
+    return !solids.some((s) => overlap(b, s));
+  }
+
+  private firstHitX(p: PlayerState, nx: number, solids: Box[]): Box | null {
+    // Jangan menaikkan kotak cek ke atas saat merangkak/jongkok agar celah rendah seperti pagar tetap bisa dilewati
+    const stepUp = TERRAIN_TUNE.enabled && p.pose === "stand" && !p.sliding ? 0.08 : 0.01;
+    const b = this.box(p, nx, p.y + stepUp);
+    let best: Box | null = null;
+    for (const s of solids) {
+      if (s.isGround) continue;
+      if (!overlap(b, s)) continue;
+      if (!best || (nx > p.x ? s.x0 < best.x0 : s.x1 > best.x1)) best = s;
+    }
+    return best;
+  }
+
+  private hitPushable(p: PlayerState, nx: number, crates: Pushable[]): Pushable | null {
+    const b = this.box(p, nx, p.y + 0.01);
+    return crates.find((c) => overlap(b, c) && Math.abs(c.y0 - p.y) < 0.1) ?? null;
+  }
+
+  private pushCrate(c: Pushable, dx: number, blockers: Box[]): void {
+    let nx0 = c.x0 + dx;
+    const moved: Box = { id: c.id, x0: nx0, y0: c.y0 + 0.01, x1: nx0 + c.w, y1: c.y1 };
+    for (const s of blockers) {
+      if (!overlap(moved, s)) continue;
+      nx0 = dx > 0 ? Math.min(nx0, s.x0 - c.w) : Math.max(nx0, s.x1);
+    }
+    c.x0 = nx0;
+    c.x1 = nx0 + c.w;
+  }
+
+  private tryLedge(p: PlayerState, wall: Box): void {
+    const reachTop = p.y + this.dims.standH + T.ledgeReachAboveHead;
+    if (wall.y1 > reachTop || wall.y1 <= p.y + 0.2) return;
+    p.climb = { t: 0, fx: p.x, fy: p.y, tx: wall.x0 + T.width, ty: wall.y1 };
+    p.vx = 0;
+    p.vy = 0;
+  }
+
+  private stepClimb(p: PlayerState, dt: number): void {
+    const c = p.climb!;
+    c.t = Math.min(1, c.t + dt / T.climbSec);
+    const up = Math.min(1, c.t / 0.7); // naik dulu, lalu geser ke atas tepi
+    const over = Math.max(0, (c.t - 0.6) / 0.4);
+    p.y = c.fy + (c.ty - c.fy) * easeOut(up);
+    p.x = c.fx + (c.tx - c.fx) * easeOut(over);
+    p.pose = "stand";
+    if (c.t >= 1) {
+      p.climb = null;
+      p.grounded = true;
+      p.y = c.ty;
+    }
+  }
+}
+
+export function overlap(a: Box, b: Box): boolean {
+  return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+}
+
+const easeOut = (t: number) => 1 - (1 - t) * (1 - t);
+
+```
+
+#### `src/scenes/ProxyActors.ts`
+
+```ts
+// Proksi visual Anya, anjing Wire Fox Terrier, dan penjaga: primitif + animasi prosedural.
+// Hanya visual: posisi/pose dibaca dari Level1Logic. anya.glb (src/character3d/) bisa
+// menggantikan AnyaProxy kapan saja selama mengikuti antarmuka ActorView yang sama.
+import * as THREE from "three";
+import { LIGHT_COLORS as LC, LIGHT_TUNE as LT } from "../levels/lightTune";
+import { PROP_COLORS as C, TERRAIN_TUNE } from "../levels/levelConfig";
+import { toon } from "./ToonKit";
+import type { Pose } from "./PlayerController";
+
+export type ActorPose = {
+  x: number; y: number; vx: number; facing: 1 | -1; pose: Pose;
+  grounded: boolean; sliding?: boolean; pushing: boolean; climbing: boolean; frozen: boolean;
+  groundSlope?: number;
+};
+export interface ActorView { root: THREE.Object3D; update(s: ActorPose, dt: number): void }
+
+/** Material aktor: rim biru lebih kuat dan kabut dikurangi, supaya terbaca di depan latar. */
+const A = (hex: string, rim: number, rimHex: string, emissive = "#000000") =>
+  toon(hex, rim * LT.actorRimBoost, rimHex, emissive, LT.actorFogK);
+
+const caps = (r: number, len: number, mat: THREE.Material) => new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 4, 10), mat);
+const sph = (r: number, mat: THREE.Material) => new THREE.Mesh(new THREE.SphereGeometry(r, 14, 10), mat);
+const limb = (mesh: THREE.Mesh, y: number) => { const g = new THREE.Group(); mesh.position.y = -y; g.add(mesh); return g; };
+const lerpAngle = (a: number, b: number, k: number) => a + (b - a) * Math.min(1, k);
+const DEG2RAD = Math.PI / 180;
+
+export class AnyaProxy implements ActorView {
+  root = new THREE.Group();
+  private body = new THREE.Group(); // pivot pinggul
+  private torso = new THREE.Group();
+  private legL: THREE.Group; private legR: THREE.Group;
+  private kneeL: THREE.Group; private kneeR: THREE.Group;
+  private armL: THREE.Group; private armR: THREE.Group;
+  private leash: THREE.Mesh;
+  private phase = 0;
+  private yaw = Math.PI / 2;
+  private prevVx = 0;
+  private prevGrounded = true;
+  private dip = 0; // tekuk lutut sesaat saat mendarat
+  private slopeTilt = 0;
+  private slideMix = 0;
+
+  constructor(accentHex: string, rimHex: string) {
+    const jacket = A(accentHex, 0.9, rimHex, LC.jacketGlow); // titik fokus hangat
+    const skin = A(C.skin, 0.6, rimHex);
+    const hair = A(C.hair, 0.8, rimHex);
+    const pants = A(C.pants, 0.7, rimHex);
+    const boots = A(C.boots, 0.6, rimHex);
+    this.body.position.y = 0.62;
+    this.root.add(this.body);
+    this.body.add(this.torso);
+    // jaket hujan: badan + rok jaket melebar + kerah tinggi + tudung
+    const coat = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.21, 0.5, 12), jacket);
+    coat.position.y = 0.2;
+    const chest = caps(0.15, 0.2, jacket);
+    chest.position.y = 0.4;
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.1, 10), jacket);
+    collar.position.y = 0.6;
+    const hood = sph(0.15, jacket);
+    hood.scale.set(1, 0.7, 0.9);
+    hood.position.set(0, 0.58, -0.1);
+    const head = sph(0.12, skin);
+    head.position.y = 0.75;
+    const hairCap = sph(0.135, hair);
+    hairCap.scale.set(1.05, 1, 1.08);
+    hairCap.position.set(0, 0.78, -0.02);
+    const bob = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.15, 0.17, 12, 1, true), hair);
+    bob.position.set(0, 0.7, -0.02);
+    const bangs = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.06, 0.05), hair);
+    bangs.position.set(0, 0.82, 0.1);
+    this.torso.add(coat, chest, collar, hood, head, hairCap, bob, bangs);
+    // kaki: paha, lutut, betis + bot
+    const mkLeg = (side: number): [THREE.Group, THREE.Group] => {
+      const thigh = limb(caps(0.06, 0.2, pants), 0.15);
+      thigh.position.set(0.08 * side, 0, 0);
+      const knee = new THREE.Group();
+      knee.position.y = -0.3;
+      const shin = caps(0.055, 0.16, pants);
+      shin.position.y = -0.12;
+      const boot = caps(0.07, 0.08, boots);
+      boot.position.set(0, -0.26, 0.02);
+      knee.add(shin, boot);
+      thigh.add(knee);
+      this.body.add(thigh);
+      return [thigh, knee];
+    };
+    [this.legL, this.kneeL] = mkLeg(1);
+    [this.legR, this.kneeR] = mkLeg(-1);
+    const mkArm = (side: number) => {
+      const a = limb(caps(0.05, 0.26, jacket), 0.18);
+      a.position.set(0.19 * side, 0.52, 0);
+      const hand = sph(0.045, skin);
+      hand.position.y = -0.36;
+      a.add(hand);
+      this.torso.add(a);
+      return a;
+    };
+    this.armL = mkArm(1);
+    this.armR = mkArm(-1);
+    // tali tuntun kosong yang tergulung di tangan (cerita tanpa kata)
+    this.leash = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.012, 5, 14), A("#1B1F25", 0.5, rimHex));
+    this.leash.position.set(0, -0.42, 0.02);
+    this.armR.add(this.leash);
+  }
+
+  setLeashVisible(v: boolean) { this.leash.visible = v; }
+
+  update(s: ActorPose, dt: number): void {
+    this.root.position.set(s.x, s.y, 0);
+    const targetYaw = s.facing > 0 ? Math.PI / 2 - 0.3 : -Math.PI / 2 + 0.3; // sedikit menoleh ke kamera
+    this.yaw = lerpAngle(this.yaw, targetYaw, dt * 10);
+    this.root.rotation.y = this.yaw;
+
+    const sliding = !!s.sliding && TERRAIN_TUNE.enabled;
+    const blendT = Math.max(0.02, TERRAIN_TUNE.slidePose.blendSec);
+    const mixK = dt > 0 ? Math.min(1, dt / blendT) : 1;
+    this.slideMix += ((sliding ? 1 : 0) - this.slideMix) * mixK;
+
+    const slopeAngle = TERRAIN_TUNE.enabled && s.grounded && !s.climbing && s.groundSlope ? Math.atan(s.groundSlope) : 0;
+    const tiltFactor = TERRAIN_TUNE.bodyTiltK + (1 - TERRAIN_TUNE.bodyTiltK) * this.slideMix;
+    const targetTilt = slopeAngle * tiltFactor;
+    this.slopeTilt += (targetTilt - this.slopeTilt) * Math.min(1, dt * 12);
+    this.root.rotation.z = this.slopeTilt;
+
+    const speed = Math.abs(s.vx);
+    this.phase += dt * (s.pose === "crawl" ? 7 : 4 + speed * 2.6);
+    const sw = Math.sin(this.phase);
+    const run = Math.min(1, Math.max(0, (speed - 2.6) / 2));
+    const moving = speed > 0.15 && s.grounded && !sliding;
+    let hipY = 0.62, pitch = 0, legAmp = moving ? 0.55 + run * 0.35 : 0, armAmp = legAmp * 0.9;
+    let kneeBend = 0, armLift = 0;
+    if (!sliding && s.pose === "crouch") { hipY = 0.36; pitch = 0.35; kneeBend = 1.4; armAmp *= 0.4; }
+    if (!sliding && s.pose === "crawl") { hipY = 0.3; pitch = 1.35; kneeBend = 1.5; legAmp = moving ? 0.35 : 0; armAmp = legAmp; armLift = 1.3; }
+    if (!s.grounded && !s.climbing) { legAmp = 0; kneeBend = 0.9; armLift = 0.6; }
+    if (s.pushing) { pitch = 0.4; armLift = 1.3; }
+    if (s.climbing) { armLift = 2.8; kneeBend = 1.0; pitch = 0.2; }
+    if (s.frozen) { pitch = 0.6; hipY = 0.4; kneeBend = 1.3; armLift = 1.0; } // berlutut memeluk / membuka kunci
+    pitch += run * 0.18;
+    if (dt > 0 && !sliding) { // condong ke arah percepatan; tekuk lutut saat mendarat
+      const acc = ((s.vx - this.prevVx) / dt) * s.facing;
+      pitch += Math.max(-0.12, Math.min(0.2, acc * 0.012)) * (s.grounded ? 1 : 0.3);
+      if (!this.prevGrounded && s.grounded && !s.climbing) this.dip = 0.12;
+      this.dip += (0 - this.dip) * Math.min(1, dt * 9);
+    }
+    this.prevVx = s.vx;
+    this.prevGrounded = s.grounded;
+    hipY -= this.dip;
+    kneeBend += this.dip * 5;
+
+    // Pose terperosok saat meluncur: pinggul rendah, badan condong ke belakang, kaki terjulur ke depan, tangan terbuka
+    const sm = this.slideMix;
+    const leanBack = -TERRAIN_TUNE.slidePose.leanBackDeg * DEG2RAD;
+    const legFwd = -TERRAIN_TUNE.slidePose.legForwardDeg * DEG2RAD;
+    hipY = hipY * (1 - sm) + 0.34 * sm;
+    pitch = pitch * (1 - sm) + leanBack * sm;
+    kneeBend = kneeBend * (1 - sm) + 0.28 * sm;
+    armLift = armLift * (1 - sm) + 0.55 * sm;
+
+    const k = Math.min(1, dt * 12);
+    this.body.position.y += (hipY + (moving ? Math.abs(sw) * 0.03 : 0) - this.body.position.y) * k;
+    this.torso.rotation.x += (pitch - this.torso.rotation.x) * k;
+
+    const walkLegL = sw * legAmp - (s.pose === "crawl" && !sliding ? 0.1 : kneeBend * 0.5);
+    const walkLegR = -sw * legAmp - (s.pose === "crawl" && !sliding ? 0.1 : kneeBend * 0.5);
+    this.legL.rotation.x = walkLegL * (1 - sm) + (legFwd - 0.08) * sm;
+    this.legR.rotation.x = walkLegR * (1 - sm) + (legFwd + 0.12) * sm;
+    this.kneeL.rotation.x = kneeBend + Math.max(0, -sw) * legAmp * 0.8 * (1 - sm);
+    this.kneeR.rotation.x = kneeBend + Math.max(0, sw) * legAmp * 0.8 * (1 - sm) + 0.15 * sm;
+    this.armL.rotation.x = (-sw * armAmp * (1 - sm)) - armLift;
+    this.armR.rotation.x = (sw * armAmp * (1 - sm)) - armLift;
+    this.armL.rotation.z = 0.42 * sm;
+    this.armR.rotation.z = -0.42 * sm;
+  }
+}
+
+export class DogProxy implements ActorView {
+  root = new THREE.Group();
+  private legs: THREE.Group[] = [];
+  private tail: THREE.Group;
+  private head: THREE.Group;
+  private phase = 0;
+  private yaw = -Math.PI / 2;
+
+  constructor(rimHex: string) {
+    const white = A(C.dogWhite, 1.1, rimHex);
+    const patch = A(C.dogPatch, 0.6, rimHex);
+    const body = caps(0.12, 0.3, white);
+    body.rotation.x = Math.PI / 2;
+    body.position.y = 0.33;
+    const saddle = sph(0.1, patch);
+    saddle.scale.set(1.15, 0.5, 1.4);
+    saddle.position.set(0, 0.43, -0.03);
+    this.root.add(body, saddle);
+    this.head = new THREE.Group();
+    this.head.position.set(0, 0.45, 0.24);
+    const skull = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.17), white);
+    const snout = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.09, 0.13), white);
+    snout.position.set(0, -0.03, 0.13);
+    const nose = sph(0.025, A("#0B0B0B", 0, rimHex));
+    nose.position.set(0, -0.01, 0.2);
+    for (const s of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.08, 4), patch);
+      ear.position.set(0.055 * s, 0.09, -0.01);
+      ear.rotation.z = -0.5 * s;
+      this.head.add(ear);
+    }
+    this.head.add(skull, snout, nose);
+    this.root.add(this.head);
+    // kalung transmiter logam + kunci akses tergantung
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.018, 6, 14), A("#3A4652", 0.8, "#CBEAF8"));
+    collar.rotation.x = Math.PI / 2 - 0.4;
+    collar.position.set(0, 0.4, 0.18);
+    const key = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.08, 0.012), new THREE.MeshToonMaterial({ color: "#9FA9A0", emissive: "#2C3A3E" }));
+    key.position.set(0, 0.32, 0.25);
+    const led = sph(0.012, new THREE.MeshBasicMaterial({ color: "#6FE3FF" }));
+    led.position.set(0.05, 0.37, 0.24);
+    this.root.add(collar, key, led);
+    for (const [x, z] of [[0.07, 0.15], [-0.07, 0.15], [0.07, -0.15], [-0.07, -0.15]]) {
+      const l = limb(caps(0.03, 0.16, white), 0.11);
+      l.position.set(x, 0.26, z);
+      this.legs.push(l);
+      this.root.add(l);
+    }
+    this.tail = new THREE.Group();
+    this.tail.position.set(0, 0.42, -0.24);
+    const t = caps(0.022, 0.12, white);
+    t.position.y = 0.08;
+    this.tail.add(t);
+    this.tail.rotation.x = -0.3;
+    this.root.add(this.tail);
+  }
+
+  update(s: ActorPose, dt: number): void {
+    this.root.position.set(s.x, s.y, 0.25);
+    const targetYaw = s.facing > 0 ? Math.PI / 2 - 0.35 : -Math.PI / 2 + 0.35;
+    this.yaw = lerpAngle(this.yaw, targetYaw, dt * 9);
+    this.root.rotation.y = this.yaw;
+    const speed = Math.abs(s.vx);
+    this.phase += dt * (6 + speed * 4);
+    const sw = Math.sin(this.phase);
+    const amp = speed > 0.2 ? 0.7 : 0;
+    this.legs.forEach((l, i) => (l.rotation.x = (i === 0 || i === 3 ? sw : -sw) * amp));
+    const low = s.pose !== "stand";
+    this.root.scale.y += ((low ? 0.75 : 1) - this.root.scale.y) * Math.min(1, dt * 10);
+    this.tail.rotation.z = Math.sin(this.phase * 2.5) * (s.frozen ? 0.9 : 0.35); // ekor bergoyang
+    this.head.rotation.x = s.frozen ? -0.4 : Math.sin(this.phase * 0.5) * 0.05;
+  }
+}
+
+/** Penjaga bermantel di catwalk dengan senter. */
+export function buildSentry(rimHex: string): THREE.Group {
+  const g = new THREE.Group();
+  const coat = A("#0E161E", 0.7, rimHex);
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.3, 1.25, 10), coat);
+  body.position.y = 0.95;
+  const head = sph(0.13, A("#1A222A", 0.6, rimHex));
+  head.position.y = 1.72;
+  const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.04, 12), coat);
+  hat.position.y = 1.82;
+  const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.13, 0.14, 10), coat);
+  crown.position.y = 1.9;
+  const legs = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.4, 0.2), A("#080C10", 0, rimHex));
+  legs.position.y = 0.2;
+  const arm = caps(0.06, 0.4, coat);
+  arm.rotation.x = -1.1;
+  arm.position.set(0.2, 1.3, 0.22);
+  const torch = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.18, 8), new THREE.MeshBasicMaterial({ color: "#CBEAF8" }));
+  torch.rotation.x = Math.PI / 2;
+  torch.position.set(0.2, 1.15, 0.5);
+  g.add(body, head, hat, crown, legs, arm, torch);
+  return g;
+}
+
+```
+
+#### `src/scenes/Level1Scene.ts`
+
+```ts
+// Pengendali utama Level 1: renderer, kamera side-scrolling, sinkron logika → visual, event.
+import * as THREE from "three";
+import { CAMERA_TUNE, RENDER_TUNE, TERRAIN_TUNE } from "../levels/levelConfig";
+import { LIGHT_COLORS, LIGHT_TUNE } from "../levels/lightTune";
+import { type LoadedLevel, loadLevel } from "../levels/LevelLoader";
+import { AtmosphereFX } from "./AtmosphereFX";
+import type { AudioFX } from "./AudioFX";
+import { CameraFeel } from "./CameraFeel";
+import { ActorBlobs, resetContactShadows } from "./ContactShadows";
+import { searchlightSpotX, sentryEye } from "./Detection";
+import type { InputControls } from "./InputControls";
+import { Level1Logic } from "./Level1Logic";
+import { InsidePostFX, postFxWanted } from "./InsidePostFX";
+import { FlashlightRig, SearchlightRig } from "./LightRigs";
+import { ListenerBag } from "./ListenerBag";
+import { LookFX } from "./LookFX";
+import { AnyaProxy, buildSentry, DogProxy } from "./ProxyActors";
+import { disposeScene } from "./SceneDispose";
+import type { ViewInfo } from "./SegmentLook";
+import { applyRendererShadows, setShadows } from "./ShadowKit";
+import { type SpotSpec, SpotPool } from "./SpotPool";
+import { ViewPolish } from "./ViewPolish";
+
+export type SceneHooks = {
+  setFade(v: number): void;
+  setLit(v: number): void;
+  onEnd(): void;
+};
+
+const STEP = 1 / 120;
+
+export class Level1Scene {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(30, 1, 0.5, 400);
+  readonly logic: Level1Logic;
+  private loaded: LoadedLevel;
+  private atmo: AtmosphereFX;
+  private look: LookFX;
+  private feel: CameraFeel;
+  private polish: ViewPolish;
+  private anya: AnyaProxy;
+  private dog: DogProxy;
+  private sentryViews: THREE.Group[] = [];
+  private searchRigs: SearchlightRig[] = [];
+  private flashRigs: FlashlightRig[] = [];
+  private specs: SpotSpec[] = [];
+  private pool: SpotPool;
+  private blobs: ActorBlobs;
+  private camX: number;
+  private camY: number;
+  private acc = 0;
+  private last = 0;
+  private stepDist = 0;
+  private doorOpen = 0;
+  private running = false;
+  private endFade = -1;
+  private fx: InsidePostFX | null = null;
+  private view: ViewInfo = { camX: 0, camY: 0, playerX: 0, tanHalfW: 0.37, time: 0, bottomSlope: -0.286 };
+  private tmpV = new THREE.Vector3();
+  private listeners = new ListenerBag();
+  private disposed = false;
+
+  constructor(private host: HTMLElement, levelJson: unknown, private input: InputControls, private audio: AudioFX, private hooks: SceneHooks) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, RENDER_TUNE.maxPixelRatio));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
+    applyRendererShadows(this.renderer); // sebelum material pertama dikompilasi
+    host.appendChild(this.renderer.domElement);
+
+    console.info(`[ANYA] terrain=${TERRAIN_TUNE.enabled ? "on" : "off"}`);
+    this.loaded = loadLevel(levelJson);
+    const data = this.loaded.data;
+    const pal = data.look.palette;
+    this.logic = new Level1Logic(data);
+    this.scene.add(this.loaded.root);
+    this.atmo = new AtmosphereFX(this.scene, data);
+    this.look = new LookFX(this.scene, data, host);
+    this.feel = new CameraFeel(data.spawn.x, data.spawn.y);
+    this.polish = new ViewPolish(this.scene, data);
+    this.pool = new SpotPool(this.scene, LIGHT_TUNE.maxSpotLights);
+    this.blobs = new ActorBlobs(this.scene, data.sentries.length, this.logic.terrain);
+
+    this.anya = new AnyaProxy(pal.playerAccentHex, pal.rimLightBlueHex);
+    this.dog = new DogProxy(pal.keyLightColdHex);
+    setShadows(this.anya.root, true, false);
+    setShadows(this.dog.root, true, false);
+    this.scene.add(this.anya.root, this.dog.root);
+    for (const l of data.searchlights) {
+      const rig = new SearchlightRig(l, this.loaded.lampHeads.get(l.id)!, LIGHT_COLORS.beamCyan);
+      this.searchRigs.push(rig);
+      this.specs.push(rig.spec);
+      this.scene.add(rig.group);
+    }
+    for (const s of data.sentries) {
+      const v = buildSentry(pal.rimLightBlueHex);
+      setShadows(v, true, false);
+      this.sentryViews.push(v);
+      const f = new FlashlightRig(s, pal.keyLightColdHex);
+      this.flashRigs.push(f);
+      this.specs.push(f.spec);
+      this.scene.add(v, f.group);
+    }
+    this.camX = data.spawn.x;
+    this.camY = data.spawn.y;
+    this.listeners.on(window, "resize", () => this.resize());
+    this.resize();
+    this.syncVisuals(0);
+    if (postFxWanted()) {
+      const w = this.host.clientWidth || innerWidth, h = this.host.clientHeight || innerHeight;
+      InsidePostFX.create(this.renderer, this.scene, this.camera, w, h).then((f) => {
+        if (this.disposed) f?.dispose();
+        else this.fx = f;
+      });
+    }
+  }
+
+  resize(): void {
+    const w = this.host.clientWidth || innerWidth;
+    const h = this.host.clientHeight || innerHeight;
+    this.renderer.setSize(w, h);
+    this.fx?.setSize(w, h);
+    const aspect = w / h;
+    const viewH = Math.min(this.loaded.data.look.cameraFollow.viewWidthM / aspect, CAMERA_TUNE.maxViewHeightM);
+    this.polish.resize(viewH * aspect, viewH);
+    this.camera.aspect = aspect;
+    this.camera.fov = (2 * Math.atan(viewH / 2 / CAMERA_TUNE.distance) * 180) / Math.PI;
+    this.camera.updateProjectionMatrix();
+  }
+
+  start(): void {
+    if (this.running) return;
+    this.running = true;
+    this.last = performance.now();
+    const loop = (t: number) => {
+      if (!this.running) return;
+      const dt = Math.min(0.05, (t - this.last) / 1000);
+      this.last = t;
+      this.frame(dt);
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+
+  /** Render satu frame statis (untuk layar judul). Kamera dihitung dulu agar lapisan depth memakai posisi yang benar. */
+  renderStill(): void {
+    this.updateCamera(1);
+    this.polish.update(0.016, 0, this.camX);
+    this.look.update(0.016, this.camera, 0, this.camX, {});
+    this.syncLights();
+    this.atmo.update(0.016, this.camX, this.camY + 2, performance.now() / 1000, false, this.updateView());
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Bulan mengikuti pemain; SpotLight nyata dibagi ke sorot/senter aktif terdekat. */
+  private syncLights(): void {
+    const p = this.logic.player;
+    this.atmo.follow(p.x, p.y);
+    this.pool.assign(this.specs, p.x);
+  }
+
+  /** Info pandang kamera untuk lapisan kedalaman (objek dipakai ulang, tanpa alokasi per frame). */
+  private updateView(): ViewInfo {
+    const c = this.camera, v = this.view;
+    c.updateMatrixWorld();
+    const th = Math.tan(THREE.MathUtils.degToRad(c.fov / 2));
+    this.tmpV.set(0, -1, 0.5).unproject(c).sub(c.position);
+    v.camX = c.position.x;
+    v.camY = c.position.y;
+    v.playerX = this.logic.player.x;
+    v.tanHalfW = th * c.aspect;
+    v.time = this.logic.time;
+    v.bottomSlope = this.tmpV.y / -this.tmpV.z;
+    return v;
+  }
+
+  private frame(dt: number): void {
+    let inp = this.input.read();
+    this.acc += dt;
+    while (this.acc >= STEP) {
+      this.logic.step(STEP, inp);
+      inp = { ...inp, jumpPressed: false, actionPressed: false };
+      this.acc -= STEP;
+    }
+    this.handleEvents(inp.run);
+    this.syncVisuals(dt);
+    this.updateCamera(dt);
+    this.syncLights();
+    this.atmo.update(dt, this.camX, this.camY + 2, this.logic.time, this.logic.alarm, this.updateView());
+    const L = this.logic;
+    this.look.update(dt, this.camera, L.time, this.camX, L.lightOn);
+    this.polish.update(dt, L.time, this.camX);
+    const cage = this.loaded.data.props.find((p) => p.interactable === "rescueDog")!;
+    this.audio.tickBarkHint(dt, Math.abs(L.player.x - cage.x), L.dog.free);
+    this.hooks.setLit(Math.min(1, L.lit));
+    if (this.endFade >= 0) {
+      this.endFade += dt / 2.5;
+      this.hooks.setFade(Math.min(1, this.endFade));
+      if (this.endFade >= 1.2) { this.running = false; this.hooks.onEnd(); }
+    } else this.hooks.setFade(L.fade);
+    if (this.fx) this.fx.render();
+    else this.renderer.render(this.scene, this.camera);
+  }
+
+  private handleEvents(run: boolean): void {
+    const L = this.logic;
+    const a = this.audio;
+    for (const e of L.events) {
+      if (e === "caught") a.caught();
+      else if (e === "drown") a.splash();
+      else if (e === "checkpoint") a.checkpoint();
+      else if (e === "rescueStart") { a.rescue(); this.anya.setLeashVisible(false); }
+      else if (e === "alarm") a.setAlarm(true);
+      else if (e === "gateUnlock") a.gate(false);
+      else if (e === "gateClosed") { a.gate(true); a.setAlarm(false); }
+      else if (e === "levelEnd") this.endFade = 0;
+      else if (e === "land") a.step(false);
+    }
+    L.events.length = 0;
+    const p = L.player;
+    if (p.grounded && !p.climb) {
+      this.stepDist += Math.abs(p.vx) / 60;
+      const stride = p.pose === "stand" ? (run ? 0.75 : 0.55) : 0.45;
+      if (this.stepDist > stride) { this.stepDist = 0; a.step(p.pose !== "stand"); }
+    }
+  }
+
+  private syncVisuals(dt: number): void {
+    const L = this.logic;
+    const p = L.player;
+    this.anya.update({
+      x: p.x, y: p.y, vx: p.vx, facing: p.facing, pose: p.pose, grounded: p.grounded,
+      sliding: p.sliding, pushing: p.pushing, climbing: !!p.climb, frozen: p.frozen > 0,
+      groundSlope: L.terrain.slopeAt(p.x),
+    }, dt);
+    this.blobs.anya(p.x, p.y, p.grounded, !!p.climb, p.pose === "crawl");
+    const d = L.dog;
+    const nearCage = !d.free && Math.abs(p.x - d.x) < 6;
+    this.dog.update({
+      x: d.x, y: d.y, vx: d.free ? d.vx : 0, facing: d.free ? d.facing : (p.x < d.x ? -1 : 1),
+      pose: d.crawl ? "crawl" : "stand", grounded: true, pushing: false, climbing: false,
+      frozen: nearCage || (p.frozen > 0 && d.free),
+    }, dt);
+    this.blobs.dog(d.x, d.y);
+    for (const c of L.crates) this.loaded.crates.get(c.id)?.position.set(c.x0, c.y0, 0);
+    const gate = this.loaded.gate;
+    if (gate) {
+      const g = this.loaded.data.props.find((x) => x.kind === "gate")!;
+      gate.userData.slab.position.y = L.gateOpen * (g.h - 0.2);
+      gate.userData.symbol.material.color.set(d.free ? "#7CFFB8" : "#6FE3FF");
+    }
+    if (this.loaded.cageDoor) {
+      this.doorOpen += ((d.free ? 1 : 0) - this.doorOpen) * Math.min(1, dt * 4);
+      this.loaded.cageDoor.rotation.y = -this.doorOpen * 1.7;
+    }
+    this.loaded.data.searchlights.forEach((l, i) => this.searchRigs[i].update(searchlightSpotX(l, L.time), L.lightOn[l.id], dt));
+    L.sentries.forEach((s, i) => {
+      const v = this.sentryViews[i];
+      const walking = s.wait <= 0;
+      v.position.set(s.x, s.def.walkwayY + (walking ? Math.abs(Math.sin(L.time * 5)) * 0.03 : 0), -0.4);
+      v.rotation.y += ((s.dir > 0 ? Math.PI / 2 : -Math.PI / 2) - v.rotation.y) * Math.min(1, dt * 6);
+      this.flashRigs[i].update(sentryEye(s), s.dir, Math.min(1, L.lit));
+      this.blobs.sentry(i, s.x, s.def.walkwayY);
+    });
+  }
+
+  private updateCamera(dt: number): void {
+    const p = this.logic.player;
+    const cf = this.loaded.data.look.cameraFollow;
+    this.feel.update(dt, p.x, p.y, p.vx, p.facing, cf.lookAheadM);
+    this.camX = this.feel.x;
+    this.camY = this.feel.y;
+    this.feel.breath(this.logic.time);
+    const { minX, maxX } = this.loaded.data.bounds;
+    const cx = Math.max(minX + 5, Math.min(maxX - 5, this.camX)) + this.feel.bx;
+    const lookY = this.camY + CAMERA_TUNE.lookAtAbovePlayer + this.feel.by;
+    const sh = this.polish.camShift(dt, lookY, cx, this.logic.sentries);
+    this.camera.position.set(cx, this.camY + CAMERA_TUNE.heightAbovePlayer + 0.4 + this.feel.by - sh, CAMERA_TUNE.distance);
+    this.camera.lookAt(cx, lookY - sh, 0);
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.running = false;
+    this.listeners.removeAll();
+    this.fx?.dispose();
+    this.fx = null;
+    this.look.dispose();
+    this.polish.dispose();
+    this.blobs.dispose();
+    disposeScene(this.scene);
+    resetContactShadows();
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+    this.renderer.domElement.remove();
+  }
+}
+
+```
+
+#### `src/levels/terrainSelfTest.ts`
+
+```ts
+// Pengujian mandiri medan, tanjakan, meluncur, & celah pagar (murni, tanpa Three.js).
+import type { LevelData } from "./LevelSchema";
+import { TERRAIN_TUNE } from "./terrainTune";
+import { createTerrainSampler } from "./Terrain";
+import { Level1Logic } from "../scenes/Level1Logic";
+import type { PlayerInput } from "../scenes/PlayerController";
+
+export type TerrainTestResult = { name: string; pass: boolean; detail: string };
+
+const I = (o: Partial<PlayerInput>): PlayerInput => ({
+  move: 0, run: false, crouch: false, jumpPressed: false, actionPressed: false, ...o,
+});
+
+export function runTerrainSelfTests(level: LevelData): TerrainTestResult[] {
+  const out: TerrainTestResult[] = [];
+  const DT = 1 / 120;
+  const prev = TERRAIN_TUNE.enabled;
+
+  try {
+    // (a) groundY deterministik dan kontinu
+    const t1 = createTerrainSampler(level, true);
+    const t2 = createTerrainSampler(level, true);
+    let maxJump = 0;
+    let det = true;
+    for (let x = 0; x <= 30; x += 0.05) {
+      const y1 = t1.groundY(x);
+      if (y1 !== t2.groundY(x)) det = false;
+      maxJump = Math.max(maxJump, Math.abs(t1.groundY(x + 0.05) - y1));
+    }
+    out.push({ name: "a: deterministik & kontinu", pass: det && maxJump < 0.03, detail: `maxJump=${maxJump.toFixed(4)}` });
+
+    // (b) kemiringan tidak melewati batas
+    let maxDeg = 0;
+    for (let x = 0; x <= 30; x += 0.1) maxDeg = Math.max(maxDeg, t1.slopeDegAt(x).deg);
+    out.push({ name: "b: kemiringan <= maxSlopeDeg", pass: maxDeg <= TERRAIN_TUNE.maxSlopeDeg + 0.5, detail: `maxDeg=${maxDeg.toFixed(1)}°` });
+
+    // (c) zona rata tepat rata
+    let flatErr = 0;
+    for (const z of t1.flatZones) {
+      for (let x = z.x0; x <= z.x1; x += 0.1) flatErr = Math.max(flatErr, Math.abs(t1.groundY(x)));
+    }
+    out.push({ name: "c: zona rata tepat y=0", pass: flatErr < 1e-6, detail: `err=${flatErr}` });
+
+    // Uji 1: Bot berjalan berdiri dari x=3 ke x=16 (enabled=true) — tidak pernah sliding di tanjakan & selalu pose stand
+    TERRAIN_TUNE.enabled = true;
+    const gWalk = new Level1Logic(level);
+    gWalk.player.x = 3.0;
+    gWalk.player.y = t1.groundY(3.0);
+    let badUphillSlide = false;
+    let badNonStand = false;
+    for (let i = 0; i < 12 / DT; i++) {
+      const sBefore = t1.slopeDegAt(gWalk.player.x);
+      gWalk.step(DT, I({ move: 1 }));
+      if (sBefore.downhillDir === -1 && gWalk.player.sliding) badUphillSlide = true;
+      if (gWalk.player.pose !== "stand") badNonStand = true;
+      if (gWalk.player.x >= 16.0) break;
+    }
+    out.push({
+      name: "1: jalan naik stand x=3..16",
+      pass: gWalk.player.x >= 16.0 && !badUphillSlide && !badNonStand,
+      detail: `x=${gWalk.player.x.toFixed(2)}, uphillSlide=${badUphillSlide}, nonStand=${badNonStand}`,
+    });
+
+    // Uji 2: Bot masuk lereng turun >15° -> sliding mulai, lalu berhenti setelah histeresis di lembah
+    let firstSteepX: number | null = null;
+    for (let x = 0; x <= 30; x += 0.01) {
+      const s = t1.slopeDegAt(x);
+      if (s.downhillDir === 1 && s.deg > TERRAIN_TUNE.slideStartDeg + 1.5) {
+        firstSteepX = x;
+        break;
+      }
+    }
+    const startX = firstSteepX !== null ? Math.max(0.5, firstSteepX - 0.35) : 7.5;
+    const gSlide = new Level1Logic(level);
+    gSlide.player.x = startX;
+    gSlide.player.y = t1.groundY(startX);
+    let slid = false;
+    let stopped = false;
+    let safeDitch = true;
+    for (let i = 0; i < 6 / DT; i++) {
+      gSlide.step(DT, I({}));
+      if (gSlide.player.sliding) slid = true;
+      if (slid && !gSlide.player.sliding) stopped = true;
+      if (gSlide.player.x >= 40.8) safeDitch = false;
+    }
+    out.push({
+      name: "2: turun >15° slide & berhenti",
+      pass: firstSteepX !== null && slid && stopped && safeDitch,
+      detail: `startX=${startX.toFixed(2)}, slid=${slid}, stopped=${stopped}, safeDitch=${safeDitch}`,
+    });
+
+    // Uji 3 & 4: Merangkak di bawah pagar x=18..27 dengan enabled=true vs enabled=false (bandingkan jejak)
+    const runFence = (enabled: boolean) => {
+      TERRAIN_TUNE.enabled = enabled;
+      const g = new Level1Logic(level);
+      g.player.x = 18.0;
+      g.player.y = enabled ? t1.groundY(18.0) : 0;
+      const trace: number[] = [];
+      for (let i = 0; i < 12 / DT; i++) {
+        g.step(DT, I({ move: 1, crouch: true }));
+        if (i % 60 === 0) trace.push(Number(g.player.x.toFixed(3)));
+        if (g.player.x >= 27.0) break;
+      }
+      return { x: g.player.x, y: g.player.y, trace };
+    };
+    const rOn = runFence(true);
+    const rOff = runFence(false);
+    const maxTraceDiff = rOn.trace.reduce((acc, v, idx) => Math.max(acc, Math.abs(v - (rOff.trace[idx] ?? v))), 0);
+    out.push({
+      name: "3: merangkak pagar x=18..27 (on & off)",
+      pass: rOn.x >= 27.0 && rOff.x >= 27.0,
+      detail: `xOn=${rOn.x.toFixed(2)}, xOff=${rOff.x.toFixed(2)}`,
+    });
+    out.push({
+      name: "4: jejak off vs on di zona pagar",
+      pass: rOff.x >= 27.0 && Math.abs(rOff.y) < 1e-6 && maxTraceDiff < 0.05,
+      detail: `maxTraceDiff=${maxTraceDiff.toFixed(4)}`,
+    });
+  } finally {
+    TERRAIN_TUNE.enabled = prev;
+  }
+
+  return out;
+}
+
+```
+

@@ -229,7 +229,7 @@ export class Level1Scene {
     const p = L.player;
     this.anya.update({
       x: p.x, y: p.y, vx: p.vx, facing: p.facing, pose: p.pose, grounded: p.grounded,
-      pushing: p.pushing, climbing: !!p.climb, frozen: p.frozen > 0,
+      sliding: p.sliding, pushing: p.pushing, climbing: !!p.climb, frozen: p.frozen > 0,
       groundSlope: L.terrain.slopeAt(p.x),
     }, dt);
     this.blobs.anya(p.x, p.y, p.grounded, !!p.climb, p.pose === "crawl");

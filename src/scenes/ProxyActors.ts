@@ -9,7 +9,7 @@ import type { Pose } from "./PlayerController";
 
 export type ActorPose = {
   x: number; y: number; vx: number; facing: 1 | -1; pose: Pose;
-  grounded: boolean; pushing: boolean; climbing: boolean; frozen: boolean;
+  grounded: boolean; sliding?: boolean; pushing: boolean; climbing: boolean; frozen: boolean;
   groundSlope?: number;
 };
 export interface ActorView { root: THREE.Object3D; update(s: ActorPose, dt: number): void }
@@ -22,6 +22,7 @@ const caps = (r: number, len: number, mat: THREE.Material) => new THREE.Mesh(new
 const sph = (r: number, mat: THREE.Material) => new THREE.Mesh(new THREE.SphereGeometry(r, 14, 10), mat);
 const limb = (mesh: THREE.Mesh, y: number) => { const g = new THREE.Group(); mesh.position.y = -y; g.add(mesh); return g; };
 const lerpAngle = (a: number, b: number, k: number) => a + (b - a) * Math.min(1, k);
+const DEG2RAD = Math.PI / 180;
 
 export class AnyaProxy implements ActorView {
   root = new THREE.Group();
@@ -37,6 +38,7 @@ export class AnyaProxy implements ActorView {
   private prevGrounded = true;
   private dip = 0; // tekuk lutut sesaat saat mendarat
   private slopeTilt = 0;
+  private slideMix = 0;
 
   constructor(accentHex: string, rimHex: string) {
     const jacket = A(accentHex, 0.9, rimHex, LC.jacketGlow); // titik fokus hangat
@@ -108,26 +110,33 @@ export class AnyaProxy implements ActorView {
     const targetYaw = s.facing > 0 ? Math.PI / 2 - 0.3 : -Math.PI / 2 + 0.3; // sedikit menoleh ke kamera
     this.yaw = lerpAngle(this.yaw, targetYaw, dt * 10);
     this.root.rotation.y = this.yaw;
-    const targetTilt = TERRAIN_TUNE.enabled && s.grounded && !s.climbing && s.groundSlope
-      ? Math.atan(s.groundSlope) * TERRAIN_TUNE.bodyTiltK
-      : 0;
-    this.slopeTilt += (targetTilt - this.slopeTilt) * Math.min(1, dt * 10);
+
+    const sliding = !!s.sliding && TERRAIN_TUNE.enabled;
+    const blendT = Math.max(0.02, TERRAIN_TUNE.slidePose.blendSec);
+    const mixK = dt > 0 ? Math.min(1, dt / blendT) : 1;
+    this.slideMix += ((sliding ? 1 : 0) - this.slideMix) * mixK;
+
+    const slopeAngle = TERRAIN_TUNE.enabled && s.grounded && !s.climbing && s.groundSlope ? Math.atan(s.groundSlope) : 0;
+    const tiltFactor = TERRAIN_TUNE.bodyTiltK + (1 - TERRAIN_TUNE.bodyTiltK) * this.slideMix;
+    const targetTilt = slopeAngle * tiltFactor;
+    this.slopeTilt += (targetTilt - this.slopeTilt) * Math.min(1, dt * 12);
     this.root.rotation.z = this.slopeTilt;
+
     const speed = Math.abs(s.vx);
     this.phase += dt * (s.pose === "crawl" ? 7 : 4 + speed * 2.6);
     const sw = Math.sin(this.phase);
     const run = Math.min(1, Math.max(0, (speed - 2.6) / 2));
-    const moving = speed > 0.15 && s.grounded;
+    const moving = speed > 0.15 && s.grounded && !sliding;
     let hipY = 0.62, pitch = 0, legAmp = moving ? 0.55 + run * 0.35 : 0, armAmp = legAmp * 0.9;
     let kneeBend = 0, armLift = 0;
-    if (s.pose === "crouch") { hipY = 0.36; pitch = 0.35; kneeBend = 1.4; armAmp *= 0.4; }
-    if (s.pose === "crawl") { hipY = 0.3; pitch = 1.35; kneeBend = 1.5; legAmp = moving ? 0.35 : 0; armAmp = legAmp; armLift = 1.3; }
+    if (!sliding && s.pose === "crouch") { hipY = 0.36; pitch = 0.35; kneeBend = 1.4; armAmp *= 0.4; }
+    if (!sliding && s.pose === "crawl") { hipY = 0.3; pitch = 1.35; kneeBend = 1.5; legAmp = moving ? 0.35 : 0; armAmp = legAmp; armLift = 1.3; }
     if (!s.grounded && !s.climbing) { legAmp = 0; kneeBend = 0.9; armLift = 0.6; }
     if (s.pushing) { pitch = 0.4; armLift = 1.3; }
     if (s.climbing) { armLift = 2.8; kneeBend = 1.0; pitch = 0.2; }
     if (s.frozen) { pitch = 0.6; hipY = 0.4; kneeBend = 1.3; armLift = 1.0; } // berlutut memeluk / membuka kunci
     pitch += run * 0.18;
-    if (dt > 0) { // condong ke arah percepatan; tekuk lutut saat mendarat
+    if (dt > 0 && !sliding) { // condong ke arah percepatan; tekuk lutut saat mendarat
       const acc = ((s.vx - this.prevVx) / dt) * s.facing;
       pitch += Math.max(-0.12, Math.min(0.2, acc * 0.012)) * (s.grounded ? 1 : 0.3);
       if (!this.prevGrounded && s.grounded && !s.climbing) this.dip = 0.12;
@@ -137,15 +146,30 @@ export class AnyaProxy implements ActorView {
     this.prevGrounded = s.grounded;
     hipY -= this.dip;
     kneeBend += this.dip * 5;
+
+    // Pose terperosok saat meluncur: pinggul rendah, badan condong ke belakang, kaki terjulur ke depan, tangan terbuka
+    const sm = this.slideMix;
+    const leanBack = -TERRAIN_TUNE.slidePose.leanBackDeg * DEG2RAD;
+    const legFwd = -TERRAIN_TUNE.slidePose.legForwardDeg * DEG2RAD;
+    hipY = hipY * (1 - sm) + 0.34 * sm;
+    pitch = pitch * (1 - sm) + leanBack * sm;
+    kneeBend = kneeBend * (1 - sm) + 0.28 * sm;
+    armLift = armLift * (1 - sm) + 0.55 * sm;
+
     const k = Math.min(1, dt * 12);
     this.body.position.y += (hipY + (moving ? Math.abs(sw) * 0.03 : 0) - this.body.position.y) * k;
     this.torso.rotation.x += (pitch - this.torso.rotation.x) * k;
-    this.legL.rotation.x = sw * legAmp - (s.pose === "crawl" ? 0.1 : kneeBend * 0.5);
-    this.legR.rotation.x = -sw * legAmp - (s.pose === "crawl" ? 0.1 : kneeBend * 0.5);
-    this.kneeL.rotation.x = kneeBend + Math.max(0, -sw) * legAmp * 0.8;
-    this.kneeR.rotation.x = kneeBend + Math.max(0, sw) * legAmp * 0.8;
-    this.armL.rotation.x = -sw * armAmp - armLift;
-    this.armR.rotation.x = sw * armAmp - armLift;
+
+    const walkLegL = sw * legAmp - (s.pose === "crawl" && !sliding ? 0.1 : kneeBend * 0.5);
+    const walkLegR = -sw * legAmp - (s.pose === "crawl" && !sliding ? 0.1 : kneeBend * 0.5);
+    this.legL.rotation.x = walkLegL * (1 - sm) + (legFwd - 0.08) * sm;
+    this.legR.rotation.x = walkLegR * (1 - sm) + (legFwd + 0.12) * sm;
+    this.kneeL.rotation.x = kneeBend + Math.max(0, -sw) * legAmp * 0.8 * (1 - sm);
+    this.kneeR.rotation.x = kneeBend + Math.max(0, sw) * legAmp * 0.8 * (1 - sm) + 0.15 * sm;
+    this.armL.rotation.x = (-sw * armAmp * (1 - sm)) - armLift;
+    this.armR.rotation.x = (sw * armAmp * (1 - sm)) - armLift;
+    this.armL.rotation.z = 0.42 * sm;
+    this.armR.rotation.z = -0.42 * sm;
   }
 }
 

@@ -17,6 +17,8 @@ export const TERRAIN_TUNE = {
   enabled: readInitialTerrainFlag(),
   maxHeightM: TUNE(0.95),
   maxSlopeDeg: TUNE(25),
+  climbMaxDeg: TUNE(28),
+  climbSpeedK: TUNE(0.35), // pengurangan kecepatan naik pada 25° (~35%)
   slideStartDeg: TUNE(15),
   slideEndDeg: TUNE(9),
   slideAccelK: TUNE(1.15),
@@ -26,6 +28,11 @@ export const TERRAIN_TUNE = {
   snapDownM: TUNE(0.18),
   flatPaddingM: TUNE(1.6),
   segmentBlendM: TUNE(3.0),
+  slidePose: {
+    leanBackDeg: TUNE(26),
+    legForwardDeg: TUNE(42),
+    blendSec: TUNE(0.15),
+  },
   // Konstanta tampilan Prompt 6B & 6C
   meshStepM: TUNE(0.25),
   puddleMaxSlopeDeg: TUNE(4.0),
