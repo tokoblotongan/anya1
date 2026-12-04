@@ -39,7 +39,7 @@ export function runTerrainSelfTests(level: LevelData): TerrainTestResult[] {
   }
   out.push({ name: "c: zona rata tepat y=0", pass: flatErr < 1e-6, detail: `err=${flatErr}` });
 
-  // (d) & (e) hitung otomatis titik awal slide & pastikan berhenti sebelum parit
+  // (d) & (e) hitung otomatis titik awal slide (lereng turun ke kanan) & pastikan berhenti sebelum parit
   let firstSteepX: number | null = null;
   for (let x = 0; x <= 30; x += 0.01) {
     const s = t1.slopeDegAt(x);
@@ -76,12 +76,21 @@ export function runTerrainSelfTests(level: LevelData): TerrainTestResult[] {
   out.push({ name: "e: momentum tertahan di zona rata", pass: safeDitch, detail: `safeBeforeDitch=${safeDitch}` });
 
   // (f) enabled=false menjaga simulasi dasar berjalan normal sampai pagar
-  TERRAIN_TUNE.enabled = false;
-  const gOff = new Level1Logic(level);
-  for (let i = 0; i < 15 / DT; i++) {
-    gOff.step(DT, I({ move: 1, crouch: gOff.player.x > 20 && gOff.player.x < 23 }));
+  const prevF = TERRAIN_TUNE.enabled;
+  let gOffX = 0;
+  let gOffY = 0;
+  try {
+    TERRAIN_TUNE.enabled = false;
+    const gOff = new Level1Logic(level);
+    for (let i = 0; i < 15 / DT; i++) {
+      gOff.step(DT, I({ move: 1, crouch: gOff.player.x > 20 && gOff.player.x < 23 }));
+    }
+    gOffX = gOff.player.x;
+    gOffY = gOff.player.y;
+  } finally {
+    TERRAIN_TUNE.enabled = prevF;
   }
-  out.push({ name: "f: saklar mati identik", pass: gOff.player.x > 25 && gOff.player.y === 0, detail: `x=${gOff.player.x.toFixed(2)}, y=${gOff.player.y}` });
+  out.push({ name: "f: saklar mati identik", pass: gOffX > 25 && gOffY === 0, detail: `x=${gOffX.toFixed(2)}, y=${gOffY}` });
 
   return out;
 }

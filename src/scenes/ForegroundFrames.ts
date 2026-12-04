@@ -23,6 +23,8 @@ export class ForegroundFrames {
     this.pools = { box, cyl, bush, tracks: [], all: [box, cyl, bush] };
     const terrain = createTerrainSampler(level);
     const useT = TERRAIN_TUNE.enabled;
+    const followK = TERRAIN_TUNE.propFollowK;
+    const skirt = useT ? TERRAIN_TUNE.propSkirtDepthM : 0;
     const mTmp = new THREE.Matrix4();
 
     const r = rng(5);
@@ -34,15 +36,15 @@ export class ForegroundFrames {
       for (let x = start; x < end; x += sMin + r() * (sMax - sMin)) {
         const before = this.pools.tracks.length;
         emitFrameChunk(frame, si, x, zBase, r, this.pools);
-        if (useT) {
-          const gy = terrain.groundY(x);
-          if (Math.abs(gy) > 1e-5) {
-            for (let k = before; k < this.pools.tracks.length; k++) {
-              const tr = this.pools.tracks[k]!;
-              tr.pool.mesh.getMatrixAt(tr.idx, mTmp);
-              mTmp.elements[13]! += gy;
-              tr.pool.mesh.setMatrixAt(tr.idx, mTmp);
-            }
+        if (useT && si === 0) {
+          const gy = terrain.groundY(x) * followK;
+          for (let k = before; k < this.pools.tracks.length; k++) {
+            const tr = this.pools.tracks[k]!;
+            tr.pool.mesh.getMatrixAt(tr.idx, mTmp);
+            // Geser y mengikuti propFollowK dan perpanjang skala/posisi bawah agar pangkal batang & semak tidak menggantung di lembah
+            mTmp.elements[13]! += gy - skirt * 0.5;
+            mTmp.elements[5]! += skirt;
+            tr.pool.mesh.setMatrixAt(tr.idx, mTmp);
           }
         }
       }

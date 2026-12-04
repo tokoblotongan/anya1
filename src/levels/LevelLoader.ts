@@ -135,7 +135,17 @@ export function loadLevel(raw: unknown): LoadedLevel {
     if (!o) continue;
     tagProp(o, p.kind); // sebelum dekor, supaya blob/AO (material basic) tidak ikut ditandai
     decorateProp(o, p);
-    const gyProp = TERRAIN_TUNE.enabled && p.y === 0 ? terrain.groundY(p.x + p.w / 2) : 0;
+    const pxCenter = p.x + p.w / 2;
+    const isInteractiveOrFlat =
+      terrain.isFlat(pxCenter) ||
+      p.kind === "fence_gap" ||
+      p.kind === "gate" ||
+      p.kind === "quarantine_cage" ||
+      p.kind === "footprints" ||
+      !!p.pushable ||
+      p.interactable !== undefined;
+    const followK = isInteractiveOrFlat ? 1 : TERRAIN_TUNE.propFollowK;
+    const gyProp = TERRAIN_TUNE.enabled && p.y === 0 ? terrain.groundY(pxCenter) * followK : 0;
     o.position.set(p.x, p.y + gyProp, 0);
     root.add(o);
     if (p.pushable) out.crates.set(p.id, o);

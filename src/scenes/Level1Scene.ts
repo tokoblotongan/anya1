@@ -1,6 +1,6 @@
 // Pengendali utama Level 1: renderer, kamera side-scrolling, sinkron logika → visual, event.
 import * as THREE from "three";
-import { CAMERA_TUNE, RENDER_TUNE } from "../levels/levelConfig";
+import { CAMERA_TUNE, RENDER_TUNE, TERRAIN_TUNE } from "../levels/levelConfig";
 import { LIGHT_COLORS, LIGHT_TUNE } from "../levels/lightTune";
 import { type LoadedLevel, loadLevel } from "../levels/LevelLoader";
 import { AtmosphereFX } from "./AtmosphereFX";
@@ -70,6 +70,7 @@ export class Level1Scene {
     applyRendererShadows(this.renderer);
     host.appendChild(this.renderer.domElement);
 
+    console.info(`[ANYA] terrain=${TERRAIN_TUNE.enabled ? "on" : "off"}`);
     this.loaded = loadLevel(levelJson);
     const data = this.loaded.data;
     const pal = data.look.palette;

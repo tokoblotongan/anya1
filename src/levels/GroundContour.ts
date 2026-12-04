@@ -15,7 +15,9 @@ export function buildGroundContour(
 ): THREE.Object3D {
   const g = new THREE.Group();
   const baseTop = pl.y + pl.h;
-  const topAt = (x: number) => baseTop + (TERRAIN_TUNE.enabled && terrain ? terrain.groundY(x) : 0);
+  const useT = TERRAIN_TUNE.enabled && !!terrain;
+  const topAt = (x: number) => baseTop + (useT ? terrain!.groundY(x) * TERRAIN_TUNE.propFollowK : 0);
+  const skirt = useT ? TERRAIN_TUNE.propSkirtDepthM : 0;
   const mat = toon(CT.moundHex, CT.rimK);
   const lipMat = new THREE.MeshBasicMaterial({
     color: CT.topLipHex,
@@ -44,18 +46,18 @@ export function buildGroundContour(
     const my = topAt(x) - 0.3;
     const mz = -1.3 - rnd() * 3.2;
     const sx = 1.8 * s;
-    const sy = 0.5 * s;
+    const sy = 0.5 * s + skirt;
     const sz = 1.3 * s;
     const ry = rnd() * 3;
-    put(mounds, x, my, mz, sx, sy, sz, ry);
-    put(lips, x, my + sy * 0.88, mz, sx * 0.65, sy * 0.14, sz * 0.45, ry);
+    put(mounds, x, my - skirt * 0.5, mz, sx, sy, sz, ry);
+    put(lips, x, my + (0.5 * s) * 0.88, mz, sx * 0.65, (0.5 * s) * 0.14, sz * 0.45, ry);
     if (rnd() < 0.7) {
       const rx = x + rnd() * 1.5;
-      put(rocks, rx, topAt(rx) + 0.02, -1.0 - rnd() * 2.5, 1.4, 0.65, 1.1, rnd() * 3);
+      put(rocks, rx, topAt(rx) + 0.02 - skirt * 0.5, -1.0 - rnd() * 2.5, 1.4, 0.65 + skirt * 2, 1.1, rnd() * 3);
     }
     if (rnd() < 0.35) {
       const rx2 = x + rnd() * 2;
-      put(rocks, rx2, topAt(rx2), 1.2 + rnd() * 1.2, 0.8, 0.4, 0.7, rnd() * 3);
+      put(rocks, rx2, topAt(rx2) - skirt * 0.5, 1.2 + rnd() * 1.2, 0.8, 0.4 + skirt * 2, 0.7, rnd() * 3);
     }
   }
 

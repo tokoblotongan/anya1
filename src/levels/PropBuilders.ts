@@ -40,7 +40,9 @@ export function wireCage(w: number, h: number, d: number, hex = "#6F8597"): THRE
 
 export function buildPosterPost(p: LevelProp): THREE.Object3D {
   const g = new THREE.Group();
-  const post = cyl(0.11, p.h, toon(C.wood, 0.4), 0.15, p.h / 2, -0.6, 7);
+  const skirt = TERRAIN_TUNE.enabled ? TERRAIN_TUNE.propSkirtDepthM : 0;
+  const totalH = p.h + skirt;
+  const post = cyl(0.11, totalH, toon(C.wood, 0.4), 0.15, p.h - totalH / 2, -0.6, 7);
   post.rotation.z = 0.03;
   g.add(post);
   const posterHalo = new THREE.Sprite(
