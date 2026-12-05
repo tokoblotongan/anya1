@@ -89,3 +89,52 @@ export class FlashlightRig {
     this.spec.target.copy(this.o).addScaledVector(this.d, 5);
   }
 }
+
+const _lightOut = { flashHit: 0, lightDirX: -0.45, lightDirY: 0.89 };
+const smooth01 = (a: number, b: number, x: number) => {
+  const t = Math.max(0, Math.min(1, (x - a) / Math.max(1e-5, b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+export function anyaLightSample<S extends { def: LevelSentry; x: number; dir: 1 | -1 }>(
+  px: number, py: number, poseH: number, hidden: boolean, lit: number,
+  sentries: readonly S[],
+  searchlights: readonly LevelSearchlight[], lightOn: Record<string, boolean>,
+  lampHeads: ReadonlyMap<string, THREE.Vector3>, time: number,
+  searchX: (l: LevelSearchlight, t: number) => number,
+  eyeFn: (s: S) => { x: number; y: number },
+  moonOffset: readonly [number, number, number],
+): typeof _lightOut {
+  const mLen = Math.hypot(moonOffset[0], moonOffset[1]) || 1;
+  let lx = moonOffset[0] / mLen, ly = moonOffset[1] / mLen;
+  let best = 0, bx = lx, by = ly;
+  const cy = py + poseH * 0.5;
+  for (const s of sentries) {
+    if (!s.def.enabled) continue;
+    const eye = eyeFn(s), oy = eye.y - 0.45;
+    const dx = px - eye.x, dy = cy - oy, dist = Math.hypot(dx, dy, 0.5);
+    if (dist < 0.05 || dist > s.def.vision.rangeM * 1.15) continue;
+    const a = (s.def.vision.aimDownDeg * Math.PI) / 180;
+    const dot = (dx * Math.cos(a) * s.dir - dy * Math.sin(a)) / dist;
+    const half = (s.def.vision.fovDeg * 0.5 * Math.PI) / 180;
+    const hit = (1 - smooth01(half * 0.65, half * 1.35, Math.acos(Math.max(-1, Math.min(1, dot)))))
+      * (1 - smooth01(s.def.vision.rangeM * 0.55, s.def.vision.rangeM * 1.15, dist)) * (hidden ? 0.15 : 1);
+    if (hit > best) { best = hit; bx = eye.x - px; by = oy - cy; }
+  }
+  for (const l of searchlights) {
+    if (!lightOn[l.id] || py > l.aim.groundY + 3.0) continue;
+    const hit = Math.exp(-Math.pow((px - searchX(l, time)) / Math.max(0.5, l.spotRadius * 0.95), 2)) * (hidden ? 0.2 : 1);
+    const head = lampHeads.get(l.id);
+    if (hit > best && head) { best = hit; bx = head.x - px; by = head.y - cy; }
+  }
+  if (best > 0.01) {
+    const bLen = Math.hypot(bx, by) || 1, k = Math.min(0.85, best);
+    lx = lx * (1 - k) + (bx / bLen) * k; ly = ly * (1 - k) + (by / bLen) * k;
+    const nLen = Math.hypot(lx, ly) || 1;
+    lx /= nLen; ly /= nLen;
+  }
+  _lightOut.flashHit = Math.min(1, Math.max(lit * 0.85, best));
+  _lightOut.lightDirX = lx; _lightOut.lightDirY = ly;
+  return _lightOut;
+}
+

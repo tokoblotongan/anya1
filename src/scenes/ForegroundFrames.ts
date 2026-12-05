@@ -49,7 +49,7 @@ export class ForegroundFrames {
         }
       }
     });
-    for (const p of this.pools.all) { p.finish(); scene.add(p.mesh); }
+    for (const p of this.pools.all) { p.finish(); p.mesh.renderOrder = 8; scene.add(p.mesh); }
 
     this.zCorner = zBase + 0.5;
     this.buildCorners(fgHex);

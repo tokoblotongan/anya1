@@ -71,18 +71,19 @@ export function buildFenceGap(p: LevelProp): THREE.Object3D {
   const zBack = FP.backFenceZ;
 
   // Jaring kawat tebal pada garis pagar utama (x = 0.15)
-  const panel = (z0: number, z1: number, y0: number) => {
+  const panel = (z0: number, z1: number, y0: number, ro: number) => {
     const t = tex.clone();
     t.needsUpdate = true;
     t.repeat.set((z1 - z0) / 0.22, (p.h - y0) / 0.22);
     const m = new THREE.Mesh(new THREE.PlaneGeometry(z1 - z0, p.h - y0), new THREE.MeshBasicMaterial({ map: t, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
     m.rotation.y = Math.PI / 2;
     m.position.set(0.15, y0 + (p.h - y0) / 2, (z0 + z1) / 2);
+    m.renderOrder = ro;
     g.add(m);
   };
-  panel(zBack, -0.7, 0);
-  panel(-0.7, 0.7, clear); // celah galian di bawah pagar tetap terbuka penuh (0.62 m)
-  panel(0.7, zFront, 0);
+  panel(zBack, -0.7, 0, 3);
+  panel(-0.7, 0.7, clear, 6); // celah galian di bawah pagar tetap terbuka penuh (0.62 m)
+  panel(0.7, zFront, 0, 6);
 
   // Tiang vertikal tebal + topi tiang logam + palang atas & ambang + penyangga miring sisi depan
   for (const z of [zBack, -4.6, -2.5, -0.7, 0.7, zFront]) {

@@ -118,13 +118,15 @@ async function extractFrames(srcPath, gridFallback = false) {
     }
   }
 
-  const midY = h * 0.5;
-  boxes.sort((a, b) => {
-    if (!gridFallback) return a.minX - b.minX;
-    const rA = a.minY + a.bh * 0.5 < midY ? 0 : 1;
-    const rB = b.minY + b.bh * 0.5 < midY ? 0 : 1;
-    return rA !== rB ? rA - rB : a.minX - b.minX;
-  });
+  const avgH = boxes.reduce((s, b) => s + b.bh, 0) / Math.max(1, boxes.length);
+  boxes.sort((a, b) => (a.minY + a.bh * 0.5) - (b.minY + b.bh * 0.5));
+  let rowIdx = 0, rowCy = boxes[0] ? boxes[0].minY + boxes[0].bh * 0.5 : 0;
+  for (const b of boxes) {
+    const cy = b.minY + b.bh * 0.5;
+    if (cy - rowCy > avgH * 0.6) { rowIdx++; rowCy = cy; }
+    b.row = rowIdx;
+  }
+  boxes.sort((a, b) => (a.row !== b.row ? a.row - b.row : a.minX - b.minX));
 
   const frames = [];
   for (const box of boxes) {

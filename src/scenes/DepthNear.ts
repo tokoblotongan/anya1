@@ -46,6 +46,7 @@ export class DepthNear {
       }
     }
     this.grassPool.finish();
+    this.grassPool.mesh.renderOrder = 7;
     scene.add(this.grassPool.mesh);
 
     // L1 depan Anya (z = 0.8..1.8): semak rendah jarang di s1 agar sesekali menutupi Anya (maks 1 semak, < 1 dtk jalan)

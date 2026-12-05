@@ -10,7 +10,10 @@ import type { Pose } from "./PlayerController";
 export type ActorPose = {
   x: number; y: number; vx: number; facing: 1 | -1; pose: Pose;
   grounded: boolean; sliding?: boolean; pushing: boolean; climbing: boolean; frozen: boolean;
-  groundSlope?: number;
+  groundSlope?: number; groundY?: number;
+  camX?: number; camZ?: number; playerZ?: number;
+  flashHit?: number; lightDirX?: number; lightDirY?: number;
+  fogColor?: THREE.Color; fogDensity?: number; fogK?: number;
 };
 export interface ActorView { root: THREE.Object3D; update(s: ActorPose, dt: number): void }
 
@@ -33,6 +36,7 @@ export class AnyaProxy implements ActorView {
       rim: ANYA_SPRITE_TUNE.ANYA_RIM,
       ink: ANYA_SPRITE_TUNE.ANYA_INK,
       lift: ANYA_SPRITE_TUNE.ANYA_LIFT,
+      fogK: LT.actorFogK,
     });
     this.root.add(this.sprite.root);
   }

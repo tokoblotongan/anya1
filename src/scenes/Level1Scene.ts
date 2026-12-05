@@ -7,11 +7,11 @@ import { AtmosphereFX } from "./AtmosphereFX";
 import type { AudioFX } from "./AudioFX";
 import { CameraFeel } from "./CameraFeel";
 import { ActorBlobs, resetContactShadows } from "./ContactShadows";
-import { searchlightSpotX, sentryEye } from "./Detection";
+import { isHidden, searchlightSpotX, sentryEye } from "./Detection";
 import type { InputControls } from "./InputControls";
 import { Level1Logic } from "./Level1Logic";
 import { InsidePostFX, postFxWanted } from "./InsidePostFX";
-import { FlashlightRig, SearchlightRig } from "./LightRigs";
+import { anyaLightSample, FlashlightRig, SearchlightRig } from "./LightRigs";
 import { ListenerBag } from "./ListenerBag";
 import { LookFX } from "./LookFX";
 import { PerimeterPatrolFX } from "./PerimeterPatrolFX";
@@ -102,6 +102,7 @@ export class Level1Scene {
     this.camY = data.spawn.y;
     this.listeners.on(window, "resize", () => this.resize());
     this.resize();
+    this.updateCamera(0);
     this.syncVisuals(0);
     if (postFxWanted()) {
       const w = this.host.clientWidth || innerWidth, h = this.host.clientHeight || innerHeight;
@@ -177,8 +178,8 @@ export class Level1Scene {
       this.acc -= STEP;
     }
     this.handleEvents(inp.run);
-    this.syncVisuals(dt);
     this.updateCamera(dt);
+    this.syncVisuals(dt);
     this.syncLights();
     this.atmo.update(dt, this.camX, this.camY + 2, this.logic.time, this.logic.alarm, this.updateView());
     const L = this.logic;
@@ -224,10 +225,21 @@ export class Level1Scene {
   private syncVisuals(dt: number): void {
     const L = this.logic;
     const p = L.player;
+    const groundY = TERRAIN_TUNE.enabled ? L.terrain.groundY(p.x) : 0;
+    const poseH = p.pose === "crawl" ? 0.6 : p.pose === "crouch" ? 0.85 : 1.36;
+    const ls = anyaLightSample(
+      p.x, p.y, poseH, isHidden(p, this.loaded.data.props), L.lit,
+      L.sentries, this.loaded.data.searchlights, L.lightOn, this.loaded.lampHeads, L.time,
+      searchlightSpotX, sentryEye, LIGHT_TUNE.moonOffset,
+    );
+    const fog = this.scene.fog as THREE.FogExp2 | null;
     this.anya.update({
       x: p.x, y: p.y, vx: p.vx, facing: p.facing, pose: p.pose, grounded: p.grounded,
       sliding: p.sliding, pushing: p.pushing, climbing: !!p.climb, frozen: p.frozen > 0,
-      groundSlope: L.terrain.slopeAt(p.x),
+      groundSlope: L.terrain.slopeAt(p.x), groundY, playerZ: 0,
+      camX: this.camera.position.x, camZ: this.camera.position.z,
+      flashHit: ls.flashHit, lightDirX: ls.lightDirX, lightDirY: ls.lightDirY,
+      fogColor: fog?.color, fogDensity: fog?.density ?? 0, fogK: LIGHT_TUNE.actorFogK,
     }, dt);
     this.blobs.anya(p.x, p.y, p.grounded, !!p.climb, p.pose === "crawl");
     const d = L.dog;

@@ -86,6 +86,7 @@ export class AtmosphereFX {
     g.setAttribute("position", new THREE.BufferAttribute(this.rainPos, 3));
     this.rain = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: "#9DB9CE", transparent: true, opacity: 0.32, fog: false, depthWrite: false }));
     this.rain.frustumCulled = false;
+    this.rain.renderOrder = 9;
     this.scene.add(this.rain);
   }
 

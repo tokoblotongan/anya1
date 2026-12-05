@@ -7,20 +7,9 @@ import { AnyaBatch } from "./AnyaBatch";
 export type LabAnimName = "idle" | "walk" | "run" | "crouch" | "crawl" | "jump" | "push" | "climb";
 
 export type ActiveFrameInfo = {
-  animKey: string;
-  frameIdx: number;
-  frameCount: number;
-  rawOx: number;
-  rawOy: number;
-  ox: number;
-  oy: number;
-  dx: number;
-  dy: number;
-  fw: number;
-  fh: number;
-  heightM: number;
-  stride: number | null;
-  paused: boolean;
+  animKey: string; frameIdx: number; frameCount: number;
+  rawOx: number; rawOy: number; ox: number; oy: number; dx: number; dy: number;
+  fw: number; fh: number; heightM: number; stride: number | null; paused: boolean;
 };
 
 type AtlasFrame = readonly number[];
@@ -47,6 +36,7 @@ export class AnyaSpriteView implements ActorView {
   private lightDirX = 0.75;
   private shadowLift = 3.25;
   private spotGlow = 0;
+  private fogK = 0.35;
   private nudges = new Map<string, { dx: number; dy: number }>();
   private lastAnimKey = "anya_idle";
   private lastFrameIdx = 0;
@@ -55,12 +45,13 @@ export class AnyaSpriteView implements ActorView {
 
   constructor(
     onTextureState?: (ready: boolean) => void,
-    style?: { rimHex?: string; rim?: number; ink?: number; lift?: number },
+    style?: { rimHex?: string; rim?: number; ink?: number; lift?: number; fogK?: number },
   ) {
     this.onTextureState = onTextureState;
     if (style?.rim !== undefined) this.rimStrength = style.rim;
     if (style?.ink !== undefined) this.inkWidth = style.ink;
     if (style?.lift !== undefined) this.shadowLift = style.lift;
+    if (style?.fogK !== undefined) this.fogK = style.fogK;
     this.batch = new AnyaBatch(style?.rimHex ?? "#5E88B5");
     this.root.add(this.batch.mesh);
     this.loadAtlas();
@@ -68,33 +59,22 @@ export class AnyaSpriteView implements ActorView {
 
   private loadAtlas(): void {
     if (typeof Image === "undefined") return;
-    const loader = new THREE.TextureLoader();
-    loader.load(
+    new THREE.TextureLoader().load(
       ATLAS_URL,
       (tex) => {
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.generateMipmaps = false;
-        tex.minFilter = THREE.LinearFilter;
-        tex.magFilter = THREE.LinearFilter;
-        this.atlasReady = true;
-        this.batch.setTexture(tex);
-        this.onTextureState?.(true);
+        tex.minFilter = tex.magFilter = THREE.LinearFilter;
+        this.atlasReady = true; this.batch.setTexture(tex); this.onTextureState?.(true);
       },
       undefined,
-      () => {
-        this.atlasReady = false;
-        this.batch.setTexture(null);
-        this.onTextureState?.(false);
-      },
+      () => { this.atlasReady = false; this.batch.setTexture(null); this.onTextureState?.(false); },
     );
   }
 
   setVisualParams(rimStrength: number, inkWidth: number, lightDirX: number, shadowLift = 3.35, spotGlow = 0): void {
-    this.rimStrength = rimStrength;
-    this.inkWidth = inkWidth;
-    this.lightDirX = lightDirX;
-    this.shadowLift = shadowLift;
-    this.spotGlow = spotGlow;
+    this.rimStrength = rimStrength; this.inkWidth = inkWidth;
+    this.lightDirX = lightDirX; this.shadowLift = shadowLift; this.spotGlow = spotGlow;
   }
 
   nudgeCurrentFrame(dxPx: number, dyPx: number): void {
@@ -127,20 +107,10 @@ export class AnyaSpriteView implements ActorView {
     const n = this.nudges.get(`${this.lastAnimKey}:${idx}`) ?? { dx: 0, dy: 0 };
     const ppm = def?.ppm ?? 128;
     return {
-      animKey: this.lastAnimKey,
-      frameIdx: idx,
-      frameCount: frames.length || 1,
-      rawOx: f[4],
-      rawOy: f[5],
-      ox: f[4] + n.dx,
-      oy: f[5] + n.dy,
-      dx: n.dx,
-      dy: n.dy,
-      fw: f[2],
-      fh: f[3],
-      heightM: Math.max(0, f[5] + n.dy + 1) / ppm,
-      stride: STRIDES[this.lastAnimKey] ?? null,
-      paused: this.framePaused,
+      animKey: this.lastAnimKey, frameIdx: idx, frameCount: frames.length || 1,
+      rawOx: f[4], rawOy: f[5], ox: f[4] + n.dx, oy: f[5] + n.dy, dx: n.dx, dy: n.dy,
+      fw: f[2], fh: f[3], heightM: Math.max(0, f[5] + n.dy + 1) / ppm,
+      stride: STRIDES[this.lastAnimKey] ?? null, paused: this.framePaused,
     };
   }
 
@@ -232,12 +202,27 @@ export class AnyaSpriteView implements ActorView {
       else if (anim === "climb") { dy = Math.sin(cycle) * 0.04; }
     }
 
-    this.batch.setStyle(this.rimStrength, this.inkWidth, this.lightDirX, 0.72, this.shadowLift, this.spotGlow);
+    const pz = s.playerZ ?? 0;
+    const lx = s.lightDirX ?? this.lightDirX;
+    const ly = s.lightDirY ?? 0.72;
+    const flash = s.flashHit ?? this.spotGlow;
+    const dxCam = (s.camX ?? s.x) - s.x, dzCam = (s.camZ ?? 22) - pz;
+    const camLen = Math.hypot(dxCam, dzCam) || 1;
+    const rightX = dzCam / camLen, rightZ = -dxCam / camLen;
+
+    this.root.position.set(s.x, s.y, pz);
+    this.batch.mesh.renderOrder = 5 + Math.round(pz * 2);
+    this.batch.setStyle(this.rimStrength, this.inkWidth, lx, ly, this.shadowLift, flash);
+    this.batch.setFog(s.fogColor, s.fogDensity ?? 0, s.fogK ?? this.fogK);
     this.batch.begin();
-    const groundY = s.grounded ? s.y : 0;
-    const shAlpha = s.grounded ? 0.62 : Math.max(0.2, 0.55 - s.y * 0.3);
-    this.batch.putShadow(s.x, groundY, Math.max(w, BASE_W), h, slopeRad, this.lightDirX, shAlpha);
-    this.batch.put({ cx: s.x + offsetX, groundY: s.y + dy, w, h, u0, v0, u1, v1, flipX: s.facing < 0, leanRad, slopeRad, ink: 1, tint: this.atlasReady ? "#FFFFFF" : FALLBACK_HEX });
+    const groundY = (s.groundY ?? (s.grounded ? s.y : 0)) - s.y;
+    const airH = Math.max(0, -groundY);
+    const shAlpha = s.grounded ? 0.62 : Math.max(0.18, 0.55 - airH * 0.3);
+    this.batch.putShadow(0, groundY, Math.max(w, BASE_W), h, slopeRad, lx, shAlpha);
+    this.batch.put({
+      cx: offsetX * rightX, groundY: dy, z: offsetX * rightZ, w, h, u0, v0, u1, v1,
+      flipX: s.facing < 0, leanRad, slopeRad, rightX, rightZ, ink: 1, tint: this.atlasReady ? "#FFFFFF" : FALLBACK_HEX,
+    });
     this.batch.end();
   }
   dispose(): void {

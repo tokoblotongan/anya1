@@ -1,4 +1,4 @@
-// WebGL2 RawShaderMaterial SpriteBatch (adaptasi The Last Lantern) untuk sprite Anya 2.5D.
+// WebGL2 RawShaderMaterial SpriteBatch (adaptasi The Last Lantern) untuk sprite Anya 2.5D Perspektif.
 import * as THREE from "three";
 
 const MAX_QUADS = 24;
@@ -7,6 +7,7 @@ export type SpriteDraw = {
   cx: number; groundY: number; w: number; h: number;
   u0?: number; v0?: number; u1?: number; v1?: number;
   flipX?: boolean; leanRad?: number; slopeRad?: number;
+  rightX?: number; rightZ?: number;
   z?: number; ink?: number; tint?: string; alpha?: number;
 };
 
@@ -23,12 +24,15 @@ out vec2 vUv;
 out float vInk;
 out float vShadow;
 out vec4 vTint;
+out float vViewDist;
 void main() {
   vUv = uv;
   vInk = aInk;
   vShadow = aShadow;
   vTint = aTint;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+  vViewDist = length(mvPos.xyz);
+  gl_Position = projectionMatrix * mvPos;
 }`;
 
 const FRAG = `
@@ -40,12 +44,17 @@ uniform vec3 uRim;
 uniform float uRimStrength;
 uniform float uInkWidth;
 uniform float uShadowLift;
-uniform float uSpotGlow;
+uniform float uFlashHit;
 uniform vec2 uLightDir;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+uniform float uFogK;
+uniform float uAlphaTest;
 in vec2 vUv;
 in float vInk;
 in float vShadow;
 in vec4 vTint;
+in float vViewDist;
 out vec4 fragColor;
 
 float sampleBox(vec2 uv) {
@@ -59,7 +68,7 @@ void main() {
     if (r > 1.0) discard;
     float edge = pow(1.0 - r, 1.45);
     float lifted = clamp(edge * vTint.a * (1.0 / max(1.0, uShadowLift * 0.42)), 0.0, 0.72);
-    fragColor = vec4(vTint.rgb, lifted);
+    fragColor = vec4(vTint.rgb * lifted, lifted);
     return;
   }
 
@@ -67,11 +76,11 @@ void main() {
   vec4 base = uHasMap > 0.5 ? texture(uMap, vUv) * vTint : vTint;
   float alpha = uHasMap > 0.5 ? base.a : sampleBox(vUv) * vTint.a;
 
-  // Outline ink dinamis berbasis turunan layar dFdx/dFdy agar tajam di segala zoom
+  // Outline ink dinamis berbasis turunan layar dFdx/dFdy agar tajam di segala zoom perspektif
   float ink = 0.0;
   if (vInk > 0.01 && uInkWidth > 0.01) {
     vec2 stepUv = uHasMap > 0.5
-      ? max(dUv * uInkWidth * 1.35, (uInkWidth / max(uTexSize, vec2(1.0))))
+      ? max(dUv * uInkWidth * 1.35, uInkWidth / max(uTexSize, vec2(1.0)))
       : dUv * max(1.5, uInkWidth * 2.2);
     if (uHasMap > 0.5) {
       float nA = max(
@@ -85,17 +94,17 @@ void main() {
       ink = (1.0 - smoothstep(pxThick * 0.7, pxThick * 1.35, edgeDist)) * alpha * vInk;
     }
   }
-  if (alpha < 0.04 && ink < 0.04) discard;
+  float outAlpha = max(alpha, ink * 0.95);
+  if (outAlpha < uAlphaTest) discard;
 
-  // Rim tipis ~1.5 px hanya pada tepi luar siluet yang menghadap cahaya (tidak mewarnai wajah/jaket)
+  // Rim tipis ~1.2 px hanya pada tepi luar siluet yang menghadap arah bulan/cahaya
   float rim = 0.0;
   if (alpha > 0.1 && uRimStrength > 0.001) {
     float uvSignX = dFdx(vUv.x) >= 0.0 ? 1.0 : -1.0;
     vec2 dir = normalize(vec2(uLightDir.x * uvSignX, uLightDir.y));
     if (uHasMap > 0.5) {
       vec2 off = (1.2 / max(uTexSize, vec2(1.0))) * dir;
-      float open = smoothstep(0.4, 0.95, 1.0 - texture(uMap, vUv + off).a) * step(0.8, alpha);
-      rim = open * uRimStrength;
+      rim = smoothstep(0.4, 0.95, 1.0 - texture(uMap, vUv + off).a) * step(0.8, alpha) * uRimStrength;
     } else {
       float sx = uLightDir.x > 0.0 ? (1.0 - vUv.x) : vUv.x;
       float sy = uLightDir.y > 0.0 ? (1.0 - vUv.y) : vUv.y;
@@ -105,11 +114,13 @@ void main() {
 
   vec3 rawRgb = uHasMap > 0.5 && alpha > 0.004 ? base.rgb / alpha : base.rgb;
   vec3 liftedCol = pow(max(rawRgb, vec3(0.0001)), vec3(1.0 / (1.0 + uShadowLift * 0.06)));
-  vec3 spotTint = liftedCol * vec3(1.10, 1.06, 0.98) + vec3(0.055, 0.045, 0.03);
-  vec3 litCol = mix(liftedCol, spotTint, clamp(uSpotGlow * step(0.4, alpha), 0.0, 0.55));
+  vec3 spotTint = liftedCol * vec3(1.14, 1.08, 0.96) + vec3(0.075, 0.055, 0.032);
+  vec3 litCol = mix(liftedCol, spotTint, clamp(uFlashHit * step(0.35, alpha), 0.0, 0.65));
   vec3 col = mix(litCol, uRim, clamp(rim, 0.0, 0.72));
   col = mix(col, vec3(0.015, 0.035, 0.062), ink * 0.92);
-  fragColor = vec4(col, max(alpha, ink * 0.95));
+  float fogF = 1.0 - exp(-uFogDensity * uFogDensity * vViewDist * vViewDist);
+  col = mix(col, uFogColor, clamp(fogF * uFogK, 0.0, 1.0));
+  fragColor = vec4(col * outAlpha, outAlpha);
 }`;
 
 export class AnyaBatch {
@@ -145,18 +156,17 @@ export class AnyaBatch {
       vertexShader: VERT,
       fragmentShader: FRAG,
       transparent: true,
+      premultipliedAlpha: true,
+      alphaTest: 0.04,
+      depthTest: true,
       depthWrite: false,
       side: THREE.DoubleSide,
       uniforms: {
-        uMap: { value: dummy },
-        uHasMap: { value: 0 },
-        uTexSize: { value: new THREE.Vector2(512, 512) },
-        uRim: { value: new THREE.Color(rimHex) },
-        uRimStrength: { value: 0.25 },
-        uInkWidth: { value: 0.85 },
-        uShadowLift: { value: 3.25 },
-        uSpotGlow: { value: 0 },
-        uLightDir: { value: new THREE.Vector2(0.75, 0.65) },
+        uMap: { value: dummy }, uHasMap: { value: 0 }, uTexSize: { value: new THREE.Vector2(512, 512) },
+        uRim: { value: new THREE.Color(rimHex) }, uRimStrength: { value: 0.25 }, uInkWidth: { value: 0.85 },
+        uShadowLift: { value: 3.25 }, uFlashHit: { value: 0 }, uLightDir: { value: new THREE.Vector2(0.75, 0.65) },
+        uFogColor: { value: new THREE.Color("#0B1726") }, uFogDensity: { value: 0 }, uFogK: { value: 0.35 },
+        uAlphaTest: { value: 0.04 },
       },
     });
     this.mesh = new THREE.Mesh(this.geo, this.material);
@@ -164,78 +174,60 @@ export class AnyaBatch {
   }
 
   setTexture(tex: THREE.Texture | null): void {
-    if (tex) {
-      this.material.uniforms.uMap.value = tex;
-      this.material.uniforms.uHasMap.value = 1;
-      const img = tex.image as { width?: number; height?: number } | undefined;
-      this.material.uniforms.uTexSize.value.set(img?.width || 512, img?.height || 512);
-    } else {
-      this.material.uniforms.uHasMap.value = 0;
-    }
+    this.material.uniforms.uMap.value = tex ?? this.material.uniforms.uMap.value;
+    this.material.uniforms.uHasMap.value = tex ? 1 : 0;
+    const img = tex?.image as { width?: number; height?: number } | undefined;
+    if (tex) this.material.uniforms.uTexSize.value.set(img?.width || 512, img?.height || 512);
   }
 
-  setStyle(rimStrength: number, inkWidth: number, lightX: number, lightY = 0.7, shadowLift = 3.25, spotGlow = 0): void {
-    this.material.uniforms.uRimStrength.value = rimStrength;
-    this.material.uniforms.uInkWidth.value = inkWidth;
-    this.material.uniforms.uLightDir.value.set(lightX, lightY);
-    this.material.uniforms.uShadowLift.value = shadowLift;
-    this.material.uniforms.uSpotGlow.value = spotGlow;
+  setStyle(rimStrength: number, inkWidth: number, lightX: number, lightY = 0.7, shadowLift = 3.25, flashHit = 0): void {
+    const u = this.material.uniforms;
+    u.uRimStrength.value = rimStrength; u.uInkWidth.value = inkWidth;
+    u.uLightDir.value.set(lightX, lightY); u.uShadowLift.value = shadowLift; u.uFlashHit.value = flashHit;
+  }
+
+  setFog(color?: THREE.Color, density = 0, fogK = 0.35): void {
+    const u = this.material.uniforms;
+    if (color) (u.uFogColor.value as THREE.Color).copy(color);
+    u.uFogDensity.value = density;
+    u.uFogK.value = fogK;
   }
 
   begin(): void { this.count = 0; }
 
   put(d: SpriteDraw): void {
     if (this.count >= MAX_QUADS) return;
-    const hw = d.w * 0.5;
-    const lean = Math.tan(d.leanRad ?? 0) * d.h;
-    const slope = d.slopeRad ?? 0;
-    const tiltY = Math.sin(slope) * hw;
-    const u0 = d.flipX ? (d.u1 ?? 1) : (d.u0 ?? 0);
-    const u1 = d.flipX ? (d.u0 ?? 0) : (d.u1 ?? 1);
-    const v0 = d.v0 ?? 0, v1 = d.v1 ?? 1;
-    const z = d.z ?? 0;
-    this.pushQuad(
-      [
-        d.cx - hw, d.groundY - tiltY, z,
-        d.cx + hw, d.groundY + tiltY, z,
-        d.cx + hw + lean, d.groundY + d.h + tiltY, z,
-        d.cx - hw + lean, d.groundY + d.h - tiltY, z,
-      ],
-      [u0, v0, u1, v0, u1, v1, u0, v1],
-      d.ink ?? 1, 0, d.tint ?? "#FFFFFF", d.alpha ?? 1,
-    );
+    const hw = d.w * 0.5, rx = d.rightX ?? 1, rz = d.rightZ ?? 0;
+    const lean = Math.tan(d.leanRad ?? 0) * d.h, tiltY = Math.sin(d.slopeRad ?? 0) * hw;
+    const u0 = d.flipX ? (d.u1 ?? 1) : (d.u0 ?? 0), u1 = d.flipX ? (d.u0 ?? 0) : (d.u1 ?? 1);
+    const v0 = d.v0 ?? 0, v1 = d.v1 ?? 1, z = d.z ?? 0;
+    this.pushQuad([
+      d.cx - hw * rx, d.groundY - tiltY, z - hw * rz,
+      d.cx + hw * rx, d.groundY + tiltY, z + hw * rz,
+      d.cx + (hw + lean) * rx, d.groundY + d.h + tiltY, z + (hw + lean) * rz,
+      d.cx - (hw - lean) * rx, d.groundY + d.h - tiltY, z - (hw - lean) * rz,
+    ], [u0, v0, u1, v0, u1, v1, u0, v1], d.ink ?? 1, 0, d.tint ?? "#FFFFFF", d.alpha ?? 1);
   }
 
-  /** Proyeksi bayangan pipih mengikuti permukaan & kemiringan tanah. */
   putShadow(cx: number, groundY: number, w: number, h: number, slopeRad = 0, lightX = 0.75, alpha = 0.55): void {
     if (this.count >= MAX_QUADS) return;
     const sw = w * 1.45, sh = Math.max(0.09, h * 0.16), skew = -lightX * h * 0.32;
-    const c = Math.cos(slopeRad), s = Math.sin(slopeRad);
-    const xL = -sw * 0.5, xR = sw * 0.5;
-    this.pushQuad(
-      [
-        cx + xL * c, groundY + xL * s - sh * 0.5, -0.02,
-        cx + xR * c, groundY + xR * s - sh * 0.5, -0.02,
-        cx + (xR + skew) * c, groundY + (xR + skew) * s + sh * 0.5, -0.02,
-        cx + (xL + skew) * c, groundY + (xL + skew) * s + sh * 0.5, -0.02,
-      ],
-      [0, 0, 1, 0, 1, 1, 0, 1], 0, 1, "#040910", alpha,
-    );
+    const c = Math.cos(slopeRad), s = Math.sin(slopeRad), xL = -sw * 0.5, xR = sw * 0.5;
+    this.pushQuad([
+      cx + xL * c, groundY + xL * s - sh * 0.5, -0.02,
+      cx + xR * c, groundY + xR * s - sh * 0.5, -0.02,
+      cx + (xR + skew) * c, groundY + (xR + skew) * s + sh * 0.5, -0.02,
+      cx + (xL + skew) * c, groundY + (xL + skew) * s + sh * 0.5, -0.02,
+    ], [0, 0, 1, 0, 1, 1, 0, 1], 0, 1, "#040910", alpha);
   }
 
   private pushQuad(pts: number[], uvs: number[], ink: number, shd: number, hex: string, alpha: number): void {
     const i = this.count++;
-    this.pos.set(pts, i * 12);
-    this.uv.set(uvs, i * 8);
-    this.tmpCol.set(hex);
+    this.pos.set(pts, i * 12); this.uv.set(uvs, i * 8); this.tmpCol.set(hex);
     for (let k = 0; k < 4; k++) {
-      this.ink[i * 4 + k] = ink;
-      this.shd[i * 4 + k] = shd;
+      this.ink[i * 4 + k] = ink; this.shd[i * 4 + k] = shd;
       const t = (i * 4 + k) * 4;
-      this.tint[t] = this.tmpCol.r;
-      this.tint[t + 1] = this.tmpCol.g;
-      this.tint[t + 2] = this.tmpCol.b;
-      this.tint[t + 3] = alpha;
+      this.tint[t] = this.tmpCol.r; this.tint[t + 1] = this.tmpCol.g; this.tint[t + 2] = this.tmpCol.b; this.tint[t + 3] = alpha;
     }
   }
 
