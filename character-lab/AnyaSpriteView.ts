@@ -1,0 +1,234 @@
+// Implementasi ActorView 2D Sprite untuk Anya (pakai anyaAtlas.json + fallback kotak #8C3632 0.44m x 1.36m).
+import * as THREE from "three";
+import atlasData from "../src/data/anyaAtlas.json";
+import type { ActorPose, ActorView } from "../src/scenes/ProxyActors";
+import { AnyaBatch } from "./AnyaBatch";
+
+export type LabAnimName = "idle" | "walk" | "run" | "crouch" | "crawl" | "jump" | "push" | "climb";
+
+export type ActiveFrameInfo = {
+  animKey: string;
+  frameIdx: number;
+  frameCount: number;
+  rawOx: number;
+  rawOy: number;
+  ox: number;
+  oy: number;
+  dx: number;
+  dy: number;
+  fw: number;
+  fh: number;
+  heightM: number;
+  stride: number | null;
+  paused: boolean;
+};
+
+type AtlasFrame = readonly number[];
+type AtlasAnim = { sheet: string; ppm: number; dur: number; frames: AtlasFrame[] };
+
+const BASE_W = 0.44;
+const BASE_H = 1.36;
+const FALLBACK_HEX = "#8C3632";
+const ATLAS_URL = "/assets/atlas/anya.webp";
+const ANIMS = atlasData.anims as Record<string, AtlasAnim>;
+const STRIDES = atlasData.strides as Record<string, number>;
+const SHEET = atlasData.sheets.anya;
+
+export class AnyaSpriteView implements ActorView {
+  readonly root = new THREE.Group();
+  private batch: AnyaBatch;
+  private atlasReady = false;
+  private onTextureState?: (ready: boolean) => void;
+  private stridePhase = 0;
+  private idleTime = 0;
+  private rimStrength = 0.85;
+  private inkWidth = 1.2;
+  private lightDirX = 0.75;
+  private shadowLift = 3.35;
+  private nudges = new Map<string, { dx: number; dy: number }>();
+  private lastAnimKey = "anya_idle";
+  private lastFrameIdx = 0;
+  private framePaused = false;
+  private lockedFrame = 0;
+
+  constructor(onTextureState?: (ready: boolean) => void) {
+    this.onTextureState = onTextureState;
+    this.batch = new AnyaBatch("#7FB4E0");
+    this.root.add(this.batch.mesh);
+    this.loadAtlas();
+  }
+
+  private loadAtlas(): void {
+    const loader = new THREE.TextureLoader();
+    loader.load(
+      ATLAS_URL,
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.generateMipmaps = false;
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        this.atlasReady = true;
+        this.batch.setTexture(tex);
+        this.onTextureState?.(true);
+      },
+      undefined,
+      () => {
+        this.atlasReady = false;
+        this.batch.setTexture(null);
+        this.onTextureState?.(false);
+      },
+    );
+  }
+
+  setVisualParams(rimStrength: number, inkWidth: number, lightDirX: number, shadowLift = 3.35): void {
+    this.rimStrength = rimStrength;
+    this.inkWidth = inkWidth;
+    this.lightDirX = lightDirX;
+    this.shadowLift = shadowLift;
+  }
+
+  nudgeCurrentFrame(dxPx: number, dyPx: number): void {
+    const key = `${this.lastAnimKey}:${this.lastFrameIdx}`;
+    const cur = this.nudges.get(key) ?? { dx: 0, dy: 0 };
+    this.nudges.set(key, { dx: cur.dx + dxPx, dy: cur.dy + dyPx });
+  }
+
+  resetNudges(all = false): void {
+    if (all) this.nudges.clear();
+    else this.nudges.delete(`${this.lastAnimKey}:${this.lastFrameIdx}`);
+  }
+
+  setFramePaused(paused: boolean): void {
+    this.framePaused = paused;
+    this.lockedFrame = this.lastFrameIdx;
+  }
+
+  stepFrame(delta: number): void {
+    const count = ANIMS[this.lastAnimKey]?.frames.length ?? 1;
+    this.framePaused = true;
+    this.lockedFrame = (((this.lockedFrame + delta) % count) + count) % count;
+  }
+
+  getActiveFrameInfo(): ActiveFrameInfo {
+    const def = ANIMS[this.lastAnimKey];
+    const frames = def?.frames ?? [];
+    const idx = Math.min(this.lastFrameIdx, Math.max(0, frames.length - 1));
+    const f = frames[idx] ?? [0, 0, Math.round(BASE_W * 128), Math.round(BASE_H * 128), 28, 173];
+    const n = this.nudges.get(`${this.lastAnimKey}:${idx}`) ?? { dx: 0, dy: 0 };
+    const ppm = def?.ppm ?? 128;
+    return {
+      animKey: this.lastAnimKey,
+      frameIdx: idx,
+      frameCount: frames.length || 1,
+      rawOx: f[4],
+      rawOy: f[5],
+      ox: f[4] + n.dx,
+      oy: f[5] + n.dy,
+      dx: n.dx,
+      dy: n.dy,
+      fw: f[2],
+      fh: f[3],
+      heightM: f[3] / ppm,
+      stride: STRIDES[this.lastAnimKey] ?? null,
+      paused: this.framePaused,
+    };
+  }
+
+  exportPatchedAnims(): Record<string, AtlasAnim> {
+    const out: Record<string, AtlasAnim> = {};
+    for (const [k, def] of Object.entries(ANIMS)) {
+      out[k] = {
+        ...def,
+        frames: def.frames.map((f, i) => {
+          const n = this.nudges.get(`${k}:${i}`);
+          return n ? [f[0], f[1], f[2], f[3], f[4] + n.dx, f[5] + n.dy] : [...f];
+        }),
+      };
+    }
+    return out;
+  }
+
+  private detectAnim(s: ActorPose): LabAnimName {
+    if (s.climbing) return "climb";
+    if (s.pushing) return "push";
+    if (!s.grounded) return "jump";
+    if (s.pose === "crawl") return "crawl";
+    if (s.pose === "crouch") return "crouch";
+    if (Math.abs(s.vx) >= 3.2) return "run";
+    if (Math.abs(s.vx) > 0.15) return "walk";
+    return "idle";
+  }
+
+  update(s: ActorPose, dt: number): void {
+    const anim = this.detectAnim(s);
+    const animKey = `anya_${anim}`;
+    const speed = Math.abs(s.vx);
+    const strideLen = STRIDES[animKey] ?? (anim === "push" ? 0.85 : 1.05);
+    if (!this.framePaused) {
+      if (speed > 0.08 && s.grounded) this.stridePhase += (speed * dt) / strideLen;
+      else if (anim === "climb") this.stridePhase += dt * 1.4;
+      else this.idleTime += dt;
+    }
+
+    const cycle = this.stridePhase * Math.PI * 2;
+    const slopeRad = Math.atan(s.groundSlope ?? 0);
+    let w = BASE_W, h = BASE_H, dy = 0, offsetX = 0;
+    let leanRad = slopeRad * 0.45;
+    let u0 = 0, v0 = 0, u1 = 1, v1 = 1;
+
+    if (this.atlasReady && ANIMS[animKey]?.frames.length) {
+      const def = ANIMS[animKey];
+      const fCount = def.frames.length;
+      const autoIdx = Math.floor((anim === "idle" ? this.idleTime / def.dur : this.stridePhase * fCount) % fCount);
+      const fIdx = this.framePaused ? this.lockedFrame % fCount : autoIdx;
+      this.lastAnimKey = animKey;
+      this.lastFrameIdx = fIdx;
+      const [fx, fy, fw, fh, rawOx, rawOy] = def.frames[fIdx];
+      const n = this.nudges.get(`${animKey}:${fIdx}`);
+      const ox = rawOx + (n?.dx ?? 0);
+      const oy = rawOy + (n?.dy ?? 0);
+      w = fw / def.ppm;
+      h = fh / def.ppm;
+      u0 = fx / SHEET.w;
+      u1 = (fx + fw) / SHEET.w;
+      v1 = 1 - fy / SHEET.h;
+      v0 = 1 - (fy + fh) / SHEET.h;
+      offsetX = (s.facing > 0 ? fw * 0.5 - ox : ox - fw * 0.5) / def.ppm;
+      dy = (oy - (fh - 1)) / def.ppm;
+      if (!this.framePaused && speed > 0.1) {
+        if (anim === "walk" || anim === "run") {
+          dy += Math.abs(Math.sin(cycle)) * (anim === "run" ? 0.04 : 0.016);
+          leanRad += s.facing * (anim === "run" ? 0.09 : 0.03);
+        } else if (anim === "crawl") dy += Math.abs(Math.sin(cycle)) * 0.01;
+        else if (anim === "push") leanRad += s.facing * 0.08;
+      }
+    } else {
+      this.lastAnimKey = animKey;
+      this.lastFrameIdx = 0;
+      if (anim === "walk") { dy = Math.abs(Math.sin(cycle)) * 0.03; leanRad += s.facing * 0.07; }
+      else if (anim === "run") { dy = Math.abs(Math.sin(cycle)) * 0.06; leanRad += s.facing * 0.2; w = BASE_W * 1.06; }
+      else if (anim === "crouch") { h = 0.9; w = 0.48; }
+      else if (anim === "crawl") { w = 0.92; h = 0.46; }
+      else if (anim === "push") { h = BASE_H * 0.9; w = 0.5; leanRad += s.facing * 0.3; }
+      else if (anim === "climb") { dy = Math.sin(cycle) * 0.04; }
+    }
+
+    this.batch.setStyle(this.rimStrength, this.inkWidth, this.lightDirX, 0.72, this.shadowLift);
+    this.batch.begin();
+    const groundY = s.grounded ? s.y : 0;
+    const shAlpha = s.grounded ? 0.62 : Math.max(0.2, 0.55 - s.y * 0.3);
+    this.batch.putShadow(s.x, groundY, Math.max(w, BASE_W), h, slopeRad, this.lightDirX, shAlpha);
+    this.batch.put({
+      cx: s.x + offsetX, groundY: s.y + dy, w, h, u0, v0, u1, v1,
+      flipX: s.facing < 0, leanRad, slopeRad, ink: 1,
+      tint: this.atlasReady ? "#FFFFFF" : FALLBACK_HEX,
+    });
+    this.batch.end();
+  }
+
+  dispose(): void {
+    const tex = this.batch.material.uniforms.uMap.value as THREE.Texture | null;
+    if (this.atlasReady && tex) tex.dispose();
+    this.batch.dispose();
+  }
+}

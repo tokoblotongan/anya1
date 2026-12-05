@@ -1,0 +1,249 @@
+// WebGL2 RawShaderMaterial SpriteBatch (adaptasi The Last Lantern) untuk sprite Anya 2.5D.
+import * as THREE from "three";
+
+const MAX_QUADS = 24;
+
+export type SpriteDraw = {
+  cx: number; groundY: number; w: number; h: number;
+  u0?: number; v0?: number; u1?: number; v1?: number;
+  flipX?: boolean; leanRad?: number; slopeRad?: number;
+  z?: number; ink?: number; tint?: string; alpha?: number;
+};
+
+const VERT = `
+precision highp float;
+uniform mat4 modelViewMatrix;
+uniform mat4 projectionMatrix;
+in vec3 position;
+in vec2 uv;
+in float aInk;
+in float aShadow;
+in vec4 aTint;
+out vec2 vUv;
+out float vInk;
+out float vShadow;
+out vec4 vTint;
+void main() {
+  vUv = uv;
+  vInk = aInk;
+  vShadow = aShadow;
+  vTint = aTint;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+
+const FRAG = `
+precision highp float;
+uniform sampler2D uMap;
+uniform float uHasMap;
+uniform vec2 uTexSize;
+uniform vec3 uRim;
+uniform float uRimStrength;
+uniform float uInkWidth;
+uniform float uShadowLift;
+uniform vec2 uLightDir;
+in vec2 vUv;
+in float vInk;
+in float vShadow;
+in vec4 vTint;
+out vec4 fragColor;
+
+float sampleBox(vec2 uv) {
+  return step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
+}
+
+void main() {
+  if (vShadow > 0.5) {
+    vec2 p = vUv * 2.0 - 1.0;
+    float r = dot(p, p);
+    if (r > 1.0) discard;
+    float edge = pow(1.0 - r, 1.45);
+    float lifted = clamp(edge * vTint.a * (1.0 / max(1.0, uShadowLift * 0.42)), 0.0, 0.72);
+    fragColor = vec4(vTint.rgb, lifted);
+    return;
+  }
+
+  vec2 dUv = max(abs(dFdx(vUv)), abs(dFdy(vUv)));
+  vec4 base = uHasMap > 0.5 ? texture(uMap, vUv) * vTint : vTint;
+  float alpha = uHasMap > 0.5 ? base.a : sampleBox(vUv) * vTint.a;
+
+  // Outline ink dinamis berbasis turunan layar dFdx/dFdy agar tajam di segala zoom
+  float ink = 0.0;
+  if (vInk > 0.01 && uInkWidth > 0.01) {
+    vec2 stepUv = uHasMap > 0.5
+      ? max(dUv * uInkWidth * 1.4, (uInkWidth / max(uTexSize, vec2(1.0))))
+      : dUv * max(1.5, uInkWidth * 2.2);
+    if (uHasMap > 0.5) {
+      float nA = max(
+        max(texture(uMap, vUv + vec2(stepUv.x, 0.0)).a, texture(uMap, vUv - vec2(stepUv.x, 0.0)).a),
+        max(texture(uMap, vUv + vec2(0.0, stepUv.y)).a, texture(uMap, vUv - vec2(0.0, stepUv.y)).a)
+      );
+      ink = clamp((nA - alpha) * vInk, 0.0, 1.0);
+    } else {
+      float edgeDist = min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y));
+      float pxThick = max(stepUv.x, stepUv.y);
+      ink = (1.0 - smoothstep(pxThick * 0.7, pxThick * 1.35, edgeDist)) * alpha * vInk;
+    }
+  }
+
+  if (alpha < 0.04 && ink < 0.04) discard;
+
+  // Rim biru malam (#7FB4E0) di sisi yang menghadap sumber senter penjaga
+  float rim = 0.0;
+  if (alpha > 0.1 && uRimStrength > 0.001) {
+    vec2 lStep = max(dUv * 2.2, vec2(0.018)) * normalize(uLightDir);
+    if (uHasMap > 0.5) {
+      float behindA = texture(uMap, vUv + lStep).a;
+      rim = clamp((alpha - behindA) * 1.35, 0.0, 1.0) * uRimStrength;
+    } else {
+      vec2 dir = normalize(uLightDir);
+      float sx = dir.x > 0.0 ? (1.0 - vUv.x) : vUv.x;
+      float sy = dir.y > 0.0 ? (1.0 - vUv.y) : vUv.y;
+      float edge = min(sx, sy);
+      rim = (1.0 - smoothstep(0.02, 0.13, edge)) * uRimStrength * 0.85;
+    }
+  }
+
+  // Shadow lift mengangkat nada gelap jaket/siluet dari latar malam #040910
+  vec3 rawRgb = uHasMap > 0.5 && alpha > 0.004 ? base.rgb / alpha : base.rgb;
+  vec3 liftedCol = pow(max(rawRgb, vec3(0.0001)), vec3(1.0 / (1.0 + uShadowLift * 0.06)));
+  vec3 col = mix(liftedCol, uRim, clamp(rim, 0.0, 0.92));
+  col = mix(col, vec3(0.015, 0.035, 0.062), ink * 0.92);
+  fragColor = vec4(col, max(alpha, ink * 0.95));
+}`;
+
+export class AnyaBatch {
+  readonly mesh: THREE.Mesh;
+  readonly material: THREE.RawShaderMaterial;
+  private geo: THREE.BufferGeometry;
+  private pos = new Float32Array(MAX_QUADS * 4 * 3);
+  private uv = new Float32Array(MAX_QUADS * 4 * 2);
+  private ink = new Float32Array(MAX_QUADS * 4);
+  private shd = new Float32Array(MAX_QUADS * 4);
+  private tint = new Float32Array(MAX_QUADS * 4 * 4);
+  private count = 0;
+  private tmpCol = new THREE.Color();
+
+  constructor(rimHex = "#7FB4E0") {
+    this.geo = new THREE.BufferGeometry();
+    const idx = new Uint16Array(MAX_QUADS * 6);
+    for (let i = 0; i < MAX_QUADS; i++) {
+      const v = i * 4;
+      idx.set([v, v + 1, v + 2, v, v + 2, v + 3], i * 6);
+    }
+    this.geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    this.geo.setAttribute("position", new THREE.BufferAttribute(this.pos, 3));
+    this.geo.setAttribute("uv", new THREE.BufferAttribute(this.uv, 2));
+    this.geo.setAttribute("aInk", new THREE.BufferAttribute(this.ink, 1));
+    this.geo.setAttribute("aShadow", new THREE.BufferAttribute(this.shd, 1));
+    this.geo.setAttribute("aTint", new THREE.BufferAttribute(this.tint, 4));
+
+    const dummy = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    dummy.needsUpdate = true;
+    this.material = new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      vertexShader: VERT,
+      fragmentShader: FRAG,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uMap: { value: dummy },
+        uHasMap: { value: 0 },
+        uTexSize: { value: new THREE.Vector2(512, 512) },
+        uRim: { value: new THREE.Color(rimHex) },
+        uRimStrength: { value: 0.85 },
+        uInkWidth: { value: 1.2 },
+        uShadowLift: { value: 3.35 },
+        uLightDir: { value: new THREE.Vector2(0.75, 0.65) },
+      },
+    });
+    this.mesh = new THREE.Mesh(this.geo, this.material);
+    this.mesh.frustumCulled = false;
+  }
+
+  setTexture(tex: THREE.Texture | null): void {
+    if (tex) {
+      this.material.uniforms.uMap.value = tex;
+      this.material.uniforms.uHasMap.value = 1;
+      const img = tex.image as { width?: number; height?: number } | undefined;
+      this.material.uniforms.uTexSize.value.set(img?.width || 512, img?.height || 512);
+    } else {
+      this.material.uniforms.uHasMap.value = 0;
+    }
+  }
+
+  setStyle(rimStrength: number, inkWidth: number, lightX: number, lightY = 0.7, shadowLift = 3.35): void {
+    this.material.uniforms.uRimStrength.value = rimStrength;
+    this.material.uniforms.uInkWidth.value = inkWidth;
+    this.material.uniforms.uLightDir.value.set(lightX, lightY);
+    this.material.uniforms.uShadowLift.value = shadowLift;
+  }
+
+  begin(): void { this.count = 0; }
+
+  put(d: SpriteDraw): void {
+    if (this.count >= MAX_QUADS) return;
+    const hw = d.w * 0.5;
+    const lean = Math.tan(d.leanRad ?? 0) * d.h;
+    const slope = d.slopeRad ?? 0;
+    const tiltY = Math.sin(slope) * hw;
+    const u0 = d.flipX ? (d.u1 ?? 1) : (d.u0 ?? 0);
+    const u1 = d.flipX ? (d.u0 ?? 0) : (d.u1 ?? 1);
+    const v0 = d.v0 ?? 0, v1 = d.v1 ?? 1;
+    const z = d.z ?? 0;
+    this.pushQuad(
+      [
+        d.cx - hw, d.groundY - tiltY, z,
+        d.cx + hw, d.groundY + tiltY, z,
+        d.cx + hw + lean, d.groundY + d.h + tiltY, z,
+        d.cx - hw + lean, d.groundY + d.h - tiltY, z,
+      ],
+      [u0, v0, u1, v0, u1, v1, u0, v1],
+      d.ink ?? 1, 0, d.tint ?? "#FFFFFF", d.alpha ?? 1,
+    );
+  }
+
+  /** Proyeksi bayangan pipih mengikuti permukaan & kemiringan tanah. */
+  putShadow(cx: number, groundY: number, w: number, h: number, slopeRad = 0, lightX = 0.75, alpha = 0.55): void {
+    if (this.count >= MAX_QUADS) return;
+    const sw = w * 1.45;
+    const sh = Math.max(0.09, h * 0.16);
+    const skew = -lightX * h * 0.32;
+    const c = Math.cos(slopeRad), s = Math.sin(slopeRad);
+    const xL = -sw * 0.5, xR = sw * 0.5;
+    const pts = [
+      cx + xL * c, groundY + xL * s - sh * 0.5, -0.02,
+      cx + xR * c, groundY + xR * s - sh * 0.5, -0.02,
+      cx + (xR + skew) * c, groundY + (xR + skew) * s + sh * 0.5, -0.02,
+      cx + (xL + skew) * c, groundY + (xL + skew) * s + sh * 0.5, -0.02,
+    ];
+    this.pushQuad(pts, [0, 0, 1, 0, 1, 1, 0, 1], 0, 1, "#040910", alpha);
+  }
+
+  private pushQuad(pts: number[], uvs: number[], ink: number, shd: number, hex: string, alpha: number): void {
+    const i = this.count++;
+    this.pos.set(pts, i * 12);
+    this.uv.set(uvs, i * 8);
+    this.tmpCol.set(hex);
+    for (let k = 0; k < 4; k++) {
+      this.ink[i * 4 + k] = ink;
+      this.shd[i * 4 + k] = shd;
+      const t = (i * 4 + k) * 4;
+      this.tint[t] = this.tmpCol.r;
+      this.tint[t + 1] = this.tmpCol.g;
+      this.tint[t + 2] = this.tmpCol.b;
+      this.tint[t + 3] = alpha;
+    }
+  }
+
+  end(): void {
+    for (const k of ["position", "uv", "aInk", "aShadow", "aTint"]) {
+      (this.geo.getAttribute(k) as THREE.BufferAttribute).needsUpdate = true;
+    }
+    this.geo.setDrawRange(0, this.count * 6);
+  }
+  dispose(): void {
+    this.geo.dispose();
+    this.material.dispose();
+  }
+}

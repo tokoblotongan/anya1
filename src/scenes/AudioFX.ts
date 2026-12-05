@@ -136,6 +136,11 @@ export class AudioFX {
     this.wolfBank.dispose();
   }
 
+  setPaused(paused: boolean): void {
+    if (!this.ctx) return;
+    void (paused ? this.ctx.suspend() : this.ctx.resume());
+  }
+
   step(soft: boolean): void { this.tone(soft ? 140 : 190, 0.06, "triangle", soft ? 0.03 : 0.06, 90, 900); }
   caught(): void { this.stopAll(); this.tone(220, 0.9, "sawtooth", 0.18, 55, 900); }
   splash(): void { this.stopAll(); this.tone(300, 0.5, "triangle", 0.2, 60, 1400); }
