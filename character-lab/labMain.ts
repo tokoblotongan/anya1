@@ -1,10 +1,12 @@
-// Entry-point Character Lab 2.5D Ortho (128 ppm): dapat dimuat dari main.ts maupun character-lab/index.html.
+// Entry-point Character Lab 2.5D Ortho (128 ppm): kerucut senter terklip di y=0 + pendar lantai + sakelar main.ts.
 import * as THREE from "three";
 import type { ActorPose } from "../src/scenes/ProxyActors";
 import { AnyaSpriteView, type LabAnimName } from "./AnyaSpriteView";
 import { createLabUI, type LabState } from "./labPanel";
 
 const PPM = 128;
+const BEAM_X = 2.9;
+const BEAM_Y = 2.35;
 
 export function mountCharacterLab(host: HTMLElement, opts?: { onExit?: () => void }): () => void {
   const state: LabState = {
@@ -12,9 +14,9 @@ export function mountCharacterLab(host: HTMLElement, opts?: { onExit?: () => voi
     facing: 1,
     autoMove: false,
     slopeDeg: 0,
-    rim: 0.85,
-    ink: 1.2,
-    lift: 3.35,
+    rim: 0.25,
+    ink: 0.85,
+    lift: 3.25,
     flashlight: true,
     showGround: true,
     showStand: true,
@@ -33,6 +35,7 @@ export function mountCharacterLab(host: HTMLElement, opts?: { onExit?: () => voi
       standLine.visible = state.showStand;
       fenceLine.visible = state.showFence;
       beamGroup.visible = state.flashlight;
+      spotMesh.visible = state.flashlight;
       if (!state.autoMove) anyaX = 0;
     },
     onNudge: (dx, dy) => anyaView.nudgeCurrentFrame(dx, dy),
@@ -80,27 +83,45 @@ export function mountCharacterLab(host: HTMLElement, opts?: { onExit?: () => voi
   const fenceLine = mkGuide(0.62, "#E06C65");
   scene.add(standLine, fenceLine);
 
-  // Penanda sumbu pivot kaki (x = anyaX, y = 0) untuk cek simetri ox/oy saat flip kiri/kanan
   const pivotTick = new THREE.Line(
     new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, -0.07, 0.05), new THREE.Vector3(0, 0.09, 0.05)]),
     new THREE.LineBasicMaterial({ color: "#7FB4E0", transparent: true, opacity: 0.7 }),
   );
   scene.add(pivotTick);
 
+  // Kerucut senter diklip persis di garis tanah (hAbove >= 0) agar tidak menembus ke bawah tanah
+  const beamUniforms = { uSlopeTan: { value: 0 } };
+  const beamMat = new THREE.ShaderMaterial({
+    uniforms: beamUniforms,
+    vertexShader: `varying vec3 vW; varying vec2 vUv; void main(){ vUv=uv; vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
+    fragmentShader: `uniform float uSlopeTan; varying vec3 vW; varying vec2 vUv; void main(){
+      float hAbove=vW.y-vW.x*uSlopeTan; if(hAbove<0.0) discard;
+      float axial=smoothstep(0.0,0.92,vUv.y); float gFade=smoothstep(0.0,0.42,hAbove);
+      gl_FragColor=vec4(0.50,0.72,0.90,(0.03+0.13*axial)*mix(0.62,1.0,gFade));
+    }`,
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+  });
+  const coneGeo = new THREE.ConeGeometry(1.05, 6.4, 28, 1, true);
+  coneGeo.translate(0, -3.2, 0);
   const beamGroup = new THREE.Group();
-  beamGroup.position.set(2.9, 2.35, -0.4);
-  const coneGeo = new THREE.ConeGeometry(1.1, 6.2, 24, 1, true);
-  coneGeo.translate(0, -3.1, 0);
-  const beamMesh = new THREE.Mesh(
-    coneGeo,
-    new THREE.MeshBasicMaterial({ color: "#7FB4E0", transparent: true, opacity: 0.13, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+  beamGroup.position.set(BEAM_X, BEAM_Y, -0.4);
+  beamGroup.add(
+    new THREE.Mesh(coneGeo, beamMat),
+    new THREE.Mesh(new THREE.CircleGeometry(0.11, 16), new THREE.MeshBasicMaterial({ color: "#CBEAF8", transparent: true, opacity: 0.8 })),
   );
-  const headHalo = new THREE.Mesh(
-    new THREE.CircleGeometry(0.11, 16),
-    new THREE.MeshBasicMaterial({ color: "#CBEAF8", transparent: true, opacity: 0.8 }),
-  );
-  beamGroup.add(beamMesh, headHalo);
   scene.add(beamGroup);
+
+  // Elips pendar lembut (uSpot) tepat di titik sorot kerucut menyentuh permukaan tanah
+  const spotMat = new THREE.ShaderMaterial({
+    vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `varying vec2 vUv; void main(){
+      vec2 p=vUv*2.0-1.0; float r=dot(p,p); if(r>1.0) discard;
+      gl_FragColor=vec4(0.84,0.93,1.0,pow(1.0-r,1.85)*0.40);
+    }`,
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+  });
+  const spotMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.15, 0.28), spotMat);
+  scene.add(spotMesh);
   scene.add(anyaView.root);
 
   const resize = () => {
@@ -139,6 +160,7 @@ export function mountCharacterLab(host: HTMLElement, opts?: { onExit?: () => voi
     groundGroup.rotation.z = slopeRad;
     standLine.rotation.z = slopeRad;
     fenceLine.rotation.z = slopeRad;
+    beamUniforms.uSlopeTan.value = slopeTan;
 
     const jumpCycle = (timeSec * 1.15) % 1;
     const jumpY = activePose === "jump" ? Math.max(0, 4 * jumpCycle * (1 - jumpCycle) * 0.92) : 0;
@@ -147,22 +169,26 @@ export function mountCharacterLab(host: HTMLElement, opts?: { onExit?: () => voi
 
     const sweepAngle = -0.82 + Math.sin(timeSec * 0.95) * 0.34;
     beamGroup.rotation.z = sweepAngle;
+    const dirX = Math.sin(sweepAngle), dirY = -Math.cos(sweepAngle);
+    const tHit = (BEAM_X * slopeTan - BEAM_Y) / (dirY - dirX * slopeTan);
+    const hitValid = state.flashlight && tHit > 0 && tHit < 12;
+    const spotX = BEAM_X + tHit * dirX;
+    spotMesh.visible = hitValid;
+    if (hitValid) {
+      spotMesh.position.set(spotX, spotX * slopeTan + 0.015, 0.03);
+      spotMesh.rotation.z = slopeRad;
+    }
+    const spotGlow = hitValid ? Math.exp(-Math.pow((anyaX - spotX) / 0.85, 2)) : 0;
     const lightDirX = state.flashlight ? Math.cos(sweepAngle + Math.PI * 0.5) * 1.4 + 0.35 : 0.75;
 
     const actorPose: ActorPose = {
-      x: anyaX,
-      y: baseY,
-      vx,
-      facing: state.facing,
+      x: anyaX, y: baseY, vx, facing: state.facing,
       pose: activePose === "crawl" ? "crawl" : activePose === "crouch" ? "crouch" : "stand",
       grounded: activePose !== "jump" || jumpY < 0.02,
-      pushing: activePose === "push",
-      climbing: activePose === "climb",
-      frozen: false,
-      groundSlope: slopeTan,
+      pushing: activePose === "push", climbing: activePose === "climb", frozen: false, groundSlope: slopeTan,
     };
 
-    anyaView.setVisualParams(state.rim, state.ink, lightDirX, state.lift);
+    anyaView.setVisualParams(state.rim, state.ink, lightDirX, state.lift, spotGlow);
     anyaView.update(actorPose, dt);
     ui.updateInfo(anyaView.getActiveFrameInfo());
     renderer.render(scene, camera);

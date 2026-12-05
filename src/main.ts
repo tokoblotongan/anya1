@@ -39,6 +39,8 @@ function setGameChrome(visible: boolean) {
   vigEl.style.display = disp;
   litEl.style.display = disp;
   fadeEl.style.display = disp;
+  title.style.display = disp;
+  endCard.style.display = disp;
   labBtn.style.display = visible && isDevPreview ? "" : "none";
 }
 

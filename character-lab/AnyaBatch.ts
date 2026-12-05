@@ -40,6 +40,7 @@ uniform vec3 uRim;
 uniform float uRimStrength;
 uniform float uInkWidth;
 uniform float uShadowLift;
+uniform float uSpotGlow;
 uniform vec2 uLightDir;
 in vec2 vUv;
 in float vInk;
@@ -70,7 +71,7 @@ void main() {
   float ink = 0.0;
   if (vInk > 0.01 && uInkWidth > 0.01) {
     vec2 stepUv = uHasMap > 0.5
-      ? max(dUv * uInkWidth * 1.4, (uInkWidth / max(uTexSize, vec2(1.0))))
+      ? max(dUv * uInkWidth * 1.35, (uInkWidth / max(uTexSize, vec2(1.0))))
       : dUv * max(1.5, uInkWidth * 2.2);
     if (uHasMap > 0.5) {
       float nA = max(
@@ -84,29 +85,29 @@ void main() {
       ink = (1.0 - smoothstep(pxThick * 0.7, pxThick * 1.35, edgeDist)) * alpha * vInk;
     }
   }
-
   if (alpha < 0.04 && ink < 0.04) discard;
 
-  // Rim biru malam (#7FB4E0) di sisi yang menghadap sumber senter penjaga
+  // Rim tipis ~1.5 px hanya pada tepi luar siluet yang menghadap cahaya (tidak mewarnai wajah/jaket)
   float rim = 0.0;
   if (alpha > 0.1 && uRimStrength > 0.001) {
-    vec2 lStep = max(dUv * 2.2, vec2(0.018)) * normalize(uLightDir);
+    float uvSignX = dFdx(vUv.x) >= 0.0 ? 1.0 : -1.0;
+    vec2 dir = normalize(vec2(uLightDir.x * uvSignX, uLightDir.y));
     if (uHasMap > 0.5) {
-      float behindA = texture(uMap, vUv + lStep).a;
-      rim = clamp((alpha - behindA) * 1.35, 0.0, 1.0) * uRimStrength;
+      vec2 off = (1.2 / max(uTexSize, vec2(1.0))) * dir;
+      float open = smoothstep(0.4, 0.95, 1.0 - texture(uMap, vUv + off).a) * step(0.8, alpha);
+      rim = open * uRimStrength;
     } else {
-      vec2 dir = normalize(uLightDir);
-      float sx = dir.x > 0.0 ? (1.0 - vUv.x) : vUv.x;
-      float sy = dir.y > 0.0 ? (1.0 - vUv.y) : vUv.y;
-      float edge = min(sx, sy);
-      rim = (1.0 - smoothstep(0.02, 0.13, edge)) * uRimStrength * 0.85;
+      float sx = uLightDir.x > 0.0 ? (1.0 - vUv.x) : vUv.x;
+      float sy = uLightDir.y > 0.0 ? (1.0 - vUv.y) : vUv.y;
+      rim = (1.0 - smoothstep(0.02, 0.10, min(sx, sy))) * uRimStrength * 0.85;
     }
   }
 
-  // Shadow lift mengangkat nada gelap jaket/siluet dari latar malam #040910
   vec3 rawRgb = uHasMap > 0.5 && alpha > 0.004 ? base.rgb / alpha : base.rgb;
   vec3 liftedCol = pow(max(rawRgb, vec3(0.0001)), vec3(1.0 / (1.0 + uShadowLift * 0.06)));
-  vec3 col = mix(liftedCol, uRim, clamp(rim, 0.0, 0.92));
+  vec3 spotTint = liftedCol * vec3(1.10, 1.06, 0.98) + vec3(0.055, 0.045, 0.03);
+  vec3 litCol = mix(liftedCol, spotTint, clamp(uSpotGlow * step(0.4, alpha), 0.0, 0.55));
+  vec3 col = mix(litCol, uRim, clamp(rim, 0.0, 0.72));
   col = mix(col, vec3(0.015, 0.035, 0.062), ink * 0.92);
   fragColor = vec4(col, max(alpha, ink * 0.95));
 }`;
@@ -123,7 +124,7 @@ export class AnyaBatch {
   private count = 0;
   private tmpCol = new THREE.Color();
 
-  constructor(rimHex = "#7FB4E0") {
+  constructor(rimHex = "#5E88B5") {
     this.geo = new THREE.BufferGeometry();
     const idx = new Uint16Array(MAX_QUADS * 6);
     for (let i = 0; i < MAX_QUADS; i++) {
@@ -151,9 +152,10 @@ export class AnyaBatch {
         uHasMap: { value: 0 },
         uTexSize: { value: new THREE.Vector2(512, 512) },
         uRim: { value: new THREE.Color(rimHex) },
-        uRimStrength: { value: 0.85 },
-        uInkWidth: { value: 1.2 },
-        uShadowLift: { value: 3.35 },
+        uRimStrength: { value: 0.25 },
+        uInkWidth: { value: 0.85 },
+        uShadowLift: { value: 3.25 },
+        uSpotGlow: { value: 0 },
         uLightDir: { value: new THREE.Vector2(0.75, 0.65) },
       },
     });
@@ -172,11 +174,12 @@ export class AnyaBatch {
     }
   }
 
-  setStyle(rimStrength: number, inkWidth: number, lightX: number, lightY = 0.7, shadowLift = 3.35): void {
+  setStyle(rimStrength: number, inkWidth: number, lightX: number, lightY = 0.7, shadowLift = 3.25, spotGlow = 0): void {
     this.material.uniforms.uRimStrength.value = rimStrength;
     this.material.uniforms.uInkWidth.value = inkWidth;
     this.material.uniforms.uLightDir.value.set(lightX, lightY);
     this.material.uniforms.uShadowLift.value = shadowLift;
+    this.material.uniforms.uSpotGlow.value = spotGlow;
   }
 
   begin(): void { this.count = 0; }
@@ -206,18 +209,18 @@ export class AnyaBatch {
   /** Proyeksi bayangan pipih mengikuti permukaan & kemiringan tanah. */
   putShadow(cx: number, groundY: number, w: number, h: number, slopeRad = 0, lightX = 0.75, alpha = 0.55): void {
     if (this.count >= MAX_QUADS) return;
-    const sw = w * 1.45;
-    const sh = Math.max(0.09, h * 0.16);
-    const skew = -lightX * h * 0.32;
+    const sw = w * 1.45, sh = Math.max(0.09, h * 0.16), skew = -lightX * h * 0.32;
     const c = Math.cos(slopeRad), s = Math.sin(slopeRad);
     const xL = -sw * 0.5, xR = sw * 0.5;
-    const pts = [
-      cx + xL * c, groundY + xL * s - sh * 0.5, -0.02,
-      cx + xR * c, groundY + xR * s - sh * 0.5, -0.02,
-      cx + (xR + skew) * c, groundY + (xR + skew) * s + sh * 0.5, -0.02,
-      cx + (xL + skew) * c, groundY + (xL + skew) * s + sh * 0.5, -0.02,
-    ];
-    this.pushQuad(pts, [0, 0, 1, 0, 1, 1, 0, 1], 0, 1, "#040910", alpha);
+    this.pushQuad(
+      [
+        cx + xL * c, groundY + xL * s - sh * 0.5, -0.02,
+        cx + xR * c, groundY + xR * s - sh * 0.5, -0.02,
+        cx + (xR + skew) * c, groundY + (xR + skew) * s + sh * 0.5, -0.02,
+        cx + (xL + skew) * c, groundY + (xL + skew) * s + sh * 0.5, -0.02,
+      ],
+      [0, 0, 1, 0, 1, 1, 0, 1], 0, 1, "#040910", alpha,
+    );
   }
 
   private pushQuad(pts: number[], uvs: number[], ink: number, shd: number, hex: string, alpha: number): void {
@@ -242,8 +245,5 @@ export class AnyaBatch {
     }
     this.geo.setDrawRange(0, this.count * 6);
   }
-  dispose(): void {
-    this.geo.dispose();
-    this.material.dispose();
-  }
+  dispose(): void { this.geo.dispose(); this.material.dispose(); }
 }

@@ -31,13 +31,10 @@ const CSS = `
 .anya-lab-root{position:fixed;inset:0;z-index:40;color:#CBEAF8;font:12px/1.35 system-ui,-apple-system,sans-serif;
 background:linear-gradient(180deg,#040910 0%,#0E1F33 55%,#5E819D 145%)}
 .anya-lab-stage{position:absolute;inset:0}.anya-lab-stage canvas{display:block;width:100%;height:100%}
-.anya-lab-exit{position:fixed;top:14px;left:14px;z-index:42;cursor:pointer;padding:7px 12px;border-radius:6px;
-border:1px solid rgba(127,180,224,.45);background:rgba(4,9,16,.84);color:#CBEAF8;font:600 12px/1.2 system-ui,sans-serif}
-.anya-lab-exit:hover{border-color:#7FB4E0;background:rgba(27,49,72,.88)}
-.anya-lab-panel{position:fixed;top:14px;right:14px;z-index:42;width:296px;max-height:calc(100vh - 28px);overflow-y:auto;
+.anya-lab-panel{position:fixed;top:10px;right:10px;z-index:42;width:278px;max-height:calc(100vh - 20px);overflow-y:auto;
 background:rgba(4,9,16,.86);backdrop-filter:blur(8px);border:1px solid rgba(127,180,224,.34);
-border-radius:10px;padding:11px 12px;box-shadow:0 12px 32px rgba(0,0,0,.5)}
-.anya-lab-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+border-radius:10px;padding:10px 11px;box-shadow:0 12px 32px rgba(0,0,0,.5)}
+.anya-lab-head{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px}
 .anya-lab-title{font-weight:700;letter-spacing:.08em;font-size:11px;color:#CBEAF8}
 .anya-lab-badge{font-size:10px;padding:2px 6px;border-radius:4px;background:rgba(140,54,50,.35);border:1px solid rgba(140,54,50,.7);color:#F5C2BF}
 .anya-lab-badge[data-ready="1"]{background:rgba(127,180,224,.2);border-color:#7FB4E0;color:#CBEAF8}
@@ -76,19 +73,11 @@ export function createLabUI(host: HTMLElement, state: LabState, cb: LabCallbacks
   stage.className = "anya-lab-stage";
   root.appendChild(stage);
 
-  if (cb.onExit) {
-    const exitBtn = document.createElement("button");
-    exitBtn.className = "anya-lab-exit";
-    exitBtn.textContent = "[Kembali ke Game]";
-    exitBtn.addEventListener("click", cb.onExit);
-    root.appendChild(exitBtn);
-  }
-
   const panel = document.createElement("aside");
   panel.className = "anya-lab-panel";
   panel.innerHTML = `
     <div class="anya-lab-head">
-      <span class="anya-lab-title">ANYA SPRITE LAB</span>
+      ${cb.onExit ? `<button data-el="exit" style="font-size:10px;padding:3px 7px">← Kembali ke Game</button>` : `<span class="anya-lab-title">SPRITE LAB</span>`}
       <span class="anya-lab-badge" data-el="badge" data-ready="0">memuat...</span>
     </div>
     <div class="anya-lab-poses">${POSES.map((p) => `<button data-pose="${p}">anya_${p}</button>`).join("")}</div>
@@ -102,12 +91,12 @@ export function createLabUI(host: HTMLElement, state: LabState, cb: LabCallbacks
         <button data-el="prevF">|◀</button><button data-el="pauseF">⏸</button><button data-el="nextF">▶|</button>
       </div>
     </div>
-    <div class="anya-lab-slider"><label><span>uRim (#7FB4E0)</span><span data-val="rim">0.85</span></label>
-      <input data-in="rim" type="range" min="0" max="2" step="0.05" value="0.85" /></div>
-    <div class="anya-lab-slider"><label><span>Ketebalan uInk</span><span data-val="ink">1.20</span></label>
-      <input data-in="ink" type="range" min="0" max="3" step="0.05" value="1.2" /></div>
-    <div class="anya-lab-slider"><label><span>Shadow Lift</span><span data-val="lift">3.35</span></label>
-      <input data-in="lift" type="range" min="1" max="6" step="0.05" value="3.35" /></div>
+    <div class="anya-lab-slider"><label><span>uRim (#5E88B5)</span><span data-val="rim">0.25</span></label>
+      <input data-in="rim" type="range" min="0" max="2" step="0.05" value="0.25" /></div>
+    <div class="anya-lab-slider"><label><span>Ketebalan uInk</span><span data-val="ink">0.85</span></label>
+      <input data-in="ink" type="range" min="0" max="3" step="0.05" value="0.85" /></div>
+    <div class="anya-lab-slider"><label><span>Shadow Lift</span><span data-val="lift">3.25</span></label>
+      <input data-in="lift" type="range" min="1" max="6" step="0.05" value="3.25" /></div>
     <div class="anya-lab-slider"><label><span>Lereng / Lean</span><span data-val="slope">0°</span></label>
       <input data-in="slope" type="range" min="-25" max="25" step="1" value="0" /></div>
     <div class="anya-lab-sec">
@@ -157,6 +146,7 @@ export function createLabUI(host: HTMLElement, state: LabState, cb: LabCallbacks
     syncControls();
     cb.onChange();
   }));
+  if (cb.onExit) q('[data-el="exit"]').addEventListener("click", cb.onExit);
   flipBtn.addEventListener("click", () => { state.facing = state.facing > 0 ? -1 : 1; syncControls(); cb.onChange(); });
   autoBtn.addEventListener("click", () => { state.autoMove = !state.autoMove; syncControls(); cb.onChange(); });
   q('[data-el="prevF"]').addEventListener("click", () => cb.onStepFrame(-1));

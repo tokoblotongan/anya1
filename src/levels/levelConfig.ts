@@ -209,5 +209,13 @@ export const PROP_COLORS = {
   alarmBlue: "#3AA0FF",
 } as const;
 
+export const ANYA_SPRITE_TUNE = {
+  ANYA_PPM: TUNE(128),
+  ANYA_LIFT: TUNE(3.25),
+  ANYA_RIM: TUNE(0.25),
+  ANYA_INK: TUNE(0.85),
+  rimHex: TUNE("#5E88B5"),
+};
+
 export { LIGHT_TUNE, LIGHT_COLORS } from "./lightTune";
 export { TERRAIN_TUNE } from "./terrainTune";
