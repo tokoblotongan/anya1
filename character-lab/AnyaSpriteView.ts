@@ -41,6 +41,7 @@ export class AnyaSpriteView implements ActorView {
   private onTextureState?: (ready: boolean) => void;
   private stridePhase = 0;
   private idleTime = 0;
+  private crouchTime = 0;
   private rimStrength = 0.25;
   private inkWidth = 0.85;
   private lightDirX = 0.75;
@@ -137,7 +138,7 @@ export class AnyaSpriteView implements ActorView {
       dy: n.dy,
       fw: f[2],
       fh: f[3],
-      heightM: f[3] / ppm,
+      heightM: Math.max(0, f[5] + n.dy + 1) / ppm,
       stride: STRIDES[this.lastAnimKey] ?? null,
       paused: this.framePaused,
     };
@@ -175,9 +176,12 @@ export class AnyaSpriteView implements ActorView {
     const animKey = `anya_${anim}`;
     const speed = Math.abs(s.vx);
     const strideLen = STRIDES[animKey] ?? (anim === "push" ? 0.85 : 1.05);
+    const def = ANIMS[animKey];
+    const fCount = def?.frames.length ?? 1;
     if (!this.framePaused && !s.frozen) {
+      this.crouchTime = anim === "crouch" ? this.crouchTime + safeDt : 0;
       if (speed > 0.08 && s.grounded && !s.sliding) this.stridePhase = Math.max(0, this.stridePhase + (speed * safeDt) / strideLen);
-      else if (anim === "climb") this.stridePhase = Math.max(0, this.stridePhase + safeDt * 1.4);
+      else if (anim === "climb") this.stridePhase = Math.max(0, this.stridePhase + safeDt / ((def?.dur || 0.14) * Math.max(1, fCount)));
       else this.idleTime = Math.max(0, this.idleTime + safeDt);
     }
 
@@ -187,12 +191,12 @@ export class AnyaSpriteView implements ActorView {
     let leanRad = s.sliding ? slopeRad * 0.85 - s.facing * 0.14 : slopeRad * 0.45;
     let u0 = 0, v0 = 0, u1 = 1, v1 = 1;
 
-    if (this.atlasReady && ANIMS[animKey]?.frames.length) {
-      const def = ANIMS[animKey];
-      const fCount = def.frames.length;
-      const rawIdx = this.framePaused
-        ? this.lockedFrame
-        : Math.floor(anim === "idle" ? this.idleTime / (def.dur || 0.25) : this.stridePhase * fCount);
+    if (this.atlasReady && def?.frames.length) {
+      const crouchIdx = this.crouchTime < 0.1 ? 0 : 1 + (Math.floor(this.crouchTime / (def.dur || 0.16)) % Math.max(1, fCount - 1));
+      const useTime = anim === "idle" || anim === "jump" || (anim !== "climb" && speed <= 0.08);
+      const rawIdx = this.framePaused ? this.lockedFrame
+        : anim === "crouch" && fCount > 1 ? crouchIdx
+        : Math.floor(useTime ? this.idleTime / (def.dur || 0.22) : this.stridePhase * fCount);
       const fIdx = Number.isFinite(rawIdx) ? ((rawIdx % fCount) + fCount) % fCount : 0;
       this.lastAnimKey = animKey;
       this.lastFrameIdx = fIdx;
@@ -223,7 +227,7 @@ export class AnyaSpriteView implements ActorView {
       if (anim === "walk") { dy = Math.abs(Math.sin(cycle)) * 0.03; leanRad += s.facing * 0.07; }
       else if (anim === "run") { dy = Math.abs(Math.sin(cycle)) * 0.06; leanRad += s.facing * 0.2; w = BASE_W * 1.06; }
       else if (anim === "crouch") { h = 0.85; w = 0.44; }
-      else if (anim === "crawl") { w = 0.72; h = 0.56; }
+      else if (anim === "crawl") { w = 0.91; h = 0.59; }
       else if (anim === "push") { h = BASE_H * 0.9; w = 0.5; leanRad += s.facing * 0.3; }
       else if (anim === "climb") { dy = Math.sin(cycle) * 0.04; }
     }
@@ -233,14 +237,9 @@ export class AnyaSpriteView implements ActorView {
     const groundY = s.grounded ? s.y : 0;
     const shAlpha = s.grounded ? 0.62 : Math.max(0.2, 0.55 - s.y * 0.3);
     this.batch.putShadow(s.x, groundY, Math.max(w, BASE_W), h, slopeRad, this.lightDirX, shAlpha);
-    this.batch.put({
-      cx: s.x + offsetX, groundY: s.y + dy, w, h, u0, v0, u1, v1,
-      flipX: s.facing < 0, leanRad, slopeRad, ink: 1,
-      tint: this.atlasReady ? "#FFFFFF" : FALLBACK_HEX,
-    });
+    this.batch.put({ cx: s.x + offsetX, groundY: s.y + dy, w, h, u0, v0, u1, v1, flipX: s.facing < 0, leanRad, slopeRad, ink: 1, tint: this.atlasReady ? "#FFFFFF" : FALLBACK_HEX });
     this.batch.end();
   }
-
   dispose(): void {
     const tex = this.batch.material.uniforms.uMap.value as THREE.Texture | null;
     if (this.atlasReady && tex) tex.dispose();
