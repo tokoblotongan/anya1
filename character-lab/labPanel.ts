@@ -1,18 +1,14 @@
-// Panel UI & gaya mengambang untuk Character Lab Anya (dirancang ringkas < 250 baris).
+// Panel UI & gaya mengambang untuk Character Lab Anya & Serigala (dirancang ringkas < 250 baris).
 import type { ActiveFrameInfo, LabAnimName } from "./AnyaSpriteView";
+import type { WolfAnimName } from "../src/scenes/WolfSpriteView";
 
 export type LabState = {
+  actor: "anya" | "wolf";
   pose: LabAnimName;
-  facing: 1 | -1;
-  autoMove: boolean;
-  slopeDeg: number;
-  rim: number;
-  ink: number;
-  lift: number;
-  flashlight: boolean;
-  showGround: boolean;
-  showStand: boolean;
-  showFence: boolean;
+  wolfPose: WolfAnimName;
+  facing: 1 | -1; autoMove: boolean; slopeDeg: number;
+  rim: number; ink: number; lift: number;
+  flashlight: boolean; showGround: boolean; showStand: boolean; showFence: boolean;
 };
 
 export type LabCallbacks = {
@@ -26,6 +22,7 @@ export type LabCallbacks = {
 };
 
 const POSES: readonly LabAnimName[] = ["idle", "walk", "run", "crouch", "crawl", "jump", "push", "climb"];
+const WOLF_POSES: readonly WolfAnimName[] = ["wolf_patrol", "wolf_run", "wolf_fence_front", "wolf_fence_lunge", "wolf_roof_leap"];
 
 const CSS = `
 .anya-lab-root{position:fixed;inset:0;z-index:40;color:#CBEAF8;font:12px/1.35 system-ui,-apple-system,sans-serif;
@@ -80,7 +77,8 @@ export function createLabUI(host: HTMLElement, state: LabState, cb: LabCallbacks
       ${cb.onExit ? `<button data-el="exit" style="font-size:10px;padding:3px 7px">← Kembali ke Game</button>` : `<span class="anya-lab-title">SPRITE LAB</span>`}
       <span class="anya-lab-badge" data-el="badge" data-ready="0">memuat...</span>
     </div>
-    <div class="anya-lab-poses">${POSES.map((p) => `<button data-pose="${p}">anya_${p}</button>`).join("")}</div>
+    <button data-el="actorToggle" style="width:100%;margin-bottom:6px;font-weight:600">Aktor: Anya / Serigala</button>
+    <div class="anya-lab-poses" data-el="poseGrid"></div>
     <div class="anya-lab-row2">
       <button data-el="flip">Arah: Kanan (→)</button>
       <button data-el="autoMove">Auto-Gerak: OFF</button>
@@ -123,7 +121,8 @@ export function createLabUI(host: HTMLElement, state: LabState, cb: LabCallbacks
   host.appendChild(root);
 
   const q = <T extends HTMLElement>(s: string) => panel.querySelector(s) as T;
-  const poseBtns = Array.from(panel.querySelectorAll<HTMLButtonElement>("[data-pose]"));
+  const poseGrid = q<HTMLDivElement>('[data-el="poseGrid"]');
+  const actorBtn = q<HTMLButtonElement>('[data-el="actorToggle"]');
   const flipBtn = q<HTMLButtonElement>('[data-el="flip"]');
   const autoBtn = q<HTMLButtonElement>('[data-el="autoMove"]');
   const pauseBtn = q<HTMLButtonElement>('[data-el="pauseF"]');
@@ -134,18 +133,31 @@ export function createLabUI(host: HTMLElement, state: LabState, cb: LabCallbacks
   const strideVal = q<HTMLSpanElement>('[data-el="strideVal"]');
   const copyBtn = q<HTMLButtonElement>('[data-el="copyJson"]');
 
+  const renderPoses = () => {
+    const list = state.actor === "wolf" ? WOLF_POSES : POSES;
+    poseGrid.innerHTML = list.map((p) => `<button data-pose="${p}">${state.actor === "wolf" ? p : `anya_${p}`}</button>`).join("");
+    poseGrid.querySelectorAll<HTMLButtonElement>("[data-pose]").forEach((b) => b.addEventListener("click", () => {
+      if (state.actor === "wolf") state.wolfPose = b.dataset.pose as WolfAnimName;
+      else state.pose = b.dataset.pose as LabAnimName;
+      syncControls();
+      cb.onChange();
+    }));
+  };
+
   const syncControls = () => {
-    poseBtns.forEach((b) => b.classList.toggle("active", b.dataset.pose === state.pose));
+    const cur = state.actor === "wolf" ? state.wolfPose : state.pose;
+    actorBtn.textContent = state.actor === "wolf" ? "Aktor: Serigala (Klik → Anya)" : "Aktor: Anya (Klik → Serigala)";
+    poseGrid.querySelectorAll<HTMLButtonElement>("[data-pose]").forEach((b) => b.classList.toggle("active", b.dataset.pose === cur));
     flipBtn.textContent = state.facing > 0 ? "Arah: Kanan (→)" : "Arah: Kiri (←)";
     autoBtn.textContent = state.autoMove ? "Auto-Gerak: ON" : "Auto-Gerak: OFF";
     autoBtn.classList.toggle("active", state.autoMove);
   };
 
-  poseBtns.forEach((b) => b.addEventListener("click", () => {
-    state.pose = b.dataset.pose as LabAnimName;
-    syncControls();
-    cb.onChange();
-  }));
+  renderPoses();
+  actorBtn.addEventListener("click", () => {
+    state.actor = state.actor === "anya" ? "wolf" : "anya";
+    renderPoses(); syncControls(); cb.onChange();
+  });
   if (cb.onExit) q('[data-el="exit"]').addEventListener("click", cb.onExit);
   flipBtn.addEventListener("click", () => { state.facing = state.facing > 0 ? -1 : 1; syncControls(); cb.onChange(); });
   autoBtn.addEventListener("click", () => { state.autoMove = !state.autoMove; syncControls(); cb.onChange(); });
@@ -197,7 +209,7 @@ export function createLabUI(host: HTMLElement, state: LabState, cb: LabCallbacks
   return {
     stage,
     setTextureStatus(ready: boolean) {
-      badge.textContent = ready ? "atlas: anya.webp" : "fallback: #8C3632";
+      badge.textContent = ready ? `atlas: ${state.actor === "wolf" ? "wolf.webp" : "anya.webp"}` : "fallback: #8C3632";
       badge.dataset.ready = ready ? "1" : "0";
     },
     updateInfo(info: ActiveFrameInfo) {
@@ -206,7 +218,7 @@ export function createLabUI(host: HTMLElement, state: LabState, cb: LabCallbacks
       frameLabel.textContent = `${info.animKey} [${info.frameIdx + 1}/${info.frameCount}]`;
       pivotVal.textContent = `ox:${info.ox} oy:${info.oy} (Δ${info.dx >= 0 ? "+" : ""}${info.dx},${info.dy >= 0 ? "+" : ""}${info.dy})`;
       strideVal.textContent = info.stride ? `stride: ${info.stride.toFixed(2)} m` : "stride: -";
-      const overFence = state.pose === "crawl" && info.heightM > 0.62;
+      const overFence = state.actor === "anya" && state.pose === "crawl" && info.heightM > 0.62;
       metricEl.className = `anya-lab-metric${overFence ? " warn" : ""}`;
       metricEl.textContent = overFence
         ? `Ukuran: ${info.fw}×${info.fh}px (${info.heightM.toFixed(2)} m > batas 0.62 m!)`

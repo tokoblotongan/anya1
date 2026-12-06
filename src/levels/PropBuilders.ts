@@ -122,6 +122,7 @@ export function buildFenceGap(p: LevelProp): THREE.Object3D {
   back.repeat.set(backLen / 0.24, p.h / 0.24);
   const bm = new THREE.Mesh(new THREE.PlaneGeometry(backLen, p.h), new THREE.MeshBasicMaterial({ map: back, transparent: true, opacity: 0.78, depthWrite: false }));
   bm.position.set(0.15 + backLen / 2, p.h / 2, zBack);
+  bm.renderOrder = 3;
   g.add(bm, box(backLen, 0.08, 0.09, postDark, 0.15 + backLen / 2, p.h, zBack));
   for (let bx = 3.5; bx <= backLen; bx += 3.5) g.add(cyl(FP.postRadiusM * 0.85, p.h + 0.3, postDark, 0.15 + bx, (p.h + 0.3) / 2, zBack, 7));
 

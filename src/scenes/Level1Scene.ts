@@ -184,7 +184,10 @@ export class Level1Scene {
     this.atmo.update(dt, this.camX, this.camY + 2, this.logic.time, this.logic.alarm, this.updateView());
     const L = this.logic;
     const crateX = L.crates[0]?.x0 ?? 106;
-    this.perimeter.update(dt, L.time, L.player.x, L.player.y, L.player.grounded, crateX, this.audio);
+    const fog = this.scene.fog as THREE.FogExp2 | null;
+    this.perimeter.update(dt, L.time, L.player.x, L.player.y, L.player.grounded, crateX, this.audio, {
+      camX: this.camera.position.x, camZ: this.camera.position.z, fogColor: fog?.color, fogDensity: fog?.density ?? 0,
+    });
     this.look.update(dt, this.camera, L.time, this.camX, L.lightOn);
     this.polish.update(dt, L.time, this.camX, L.player.x);
     const cage = this.loaded.data.props.find((p) => p.interactable === "rescueDog")!;
@@ -297,6 +300,7 @@ export class Level1Scene {
     this.look.dispose();
     this.polish.dispose();
     this.blobs.dispose();
+    this.perimeter.dispose();
     this.audio.dispose();
     disposeScene(this.scene);
     resetContactShadows();

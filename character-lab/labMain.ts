@@ -1,6 +1,7 @@
 // Entry-point Character Lab 2.5D Ortho (128 ppm): kerucut senter terklip di y=0 + pendar lantai + sakelar main.ts.
 import * as THREE from "three";
 import type { ActorPose } from "../src/scenes/ProxyActors";
+import { type WolfAnimName, WolfSpriteView } from "../src/scenes/WolfSpriteView";
 import { AnyaSpriteView, type LabAnimName } from "./AnyaSpriteView";
 import { createLabUI, type LabState } from "./labPanel";
 
@@ -10,45 +11,33 @@ const BEAM_Y = 2.35;
 
 export function mountCharacterLab(host: HTMLElement, opts?: { onExit?: () => void }): () => void {
   const state: LabState = {
-    pose: "idle",
-    facing: 1,
-    autoMove: false,
-    slopeDeg: 0,
-    rim: 0.25,
-    ink: 0.85,
-    lift: 3.25,
-    flashlight: true,
-    showGround: true,
-    showStand: true,
-    showFence: true,
+    actor: "anya", pose: "idle", wolfPose: "wolf_patrol", facing: 1, autoMove: false,
+    slopeDeg: 0, rim: 0.25, ink: 0.85, lift: 3.25,
+    flashlight: true, showGround: true, showStand: true, showFence: true,
   };
 
-  let framePaused = false;
-  let anyaX = 0;
-  let timeSec = 0;
-  let rafId = 0;
+  let framePaused = false, anyaX = 0, timeSec = 0, rafId = 0;
+  let anyaReady = false, wolfReady = false;
+  const anyaView = new AnyaSpriteView((r) => { anyaReady = r; if (state.actor === "anya") ui.setTextureStatus(r); });
+  const wolfView = new WolfSpriteView(0, 1, (r) => { wolfReady = r; if (state.actor === "wolf") ui.setTextureStatus(r); });
+  wolfView.root.visible = false;
+  const activeView = () => (state.actor === "wolf" ? wolfView : anyaView);
 
-  const anyaView = new AnyaSpriteView((ready) => ui.setTextureStatus(ready));
   const ui = createLabUI(host, state, {
     onChange: () => {
-      groundLine.visible = state.showGround;
-      standLine.visible = state.showStand;
-      fenceLine.visible = state.showFence;
-      beamGroup.visible = state.flashlight;
-      spotMesh.visible = state.flashlight;
+      groundLine.visible = state.showGround; standLine.visible = state.showStand; fenceLine.visible = state.showFence;
+      beamGroup.visible = state.flashlight; spotMesh.visible = state.flashlight;
+      anyaView.root.visible = state.actor === "anya"; wolfView.root.visible = state.actor === "wolf";
+      ui.setTextureStatus(state.actor === "wolf" ? wolfReady : anyaReady);
       if (!state.autoMove) anyaX = 0;
     },
-    onNudge: (dx, dy) => anyaView.nudgeCurrentFrame(dx, dy),
-    onResetNudge: () => anyaView.resetNudges(false),
-    onStepFrame: (d) => { framePaused = true; anyaView.stepFrame(d); },
-    onToggleFramePause: () => { framePaused = !framePaused; anyaView.setFramePaused(framePaused); },
+    onNudge: (dx, dy) => activeView().nudgeCurrentFrame(dx, dy),
+    onResetNudge: () => activeView().resetNudges(false),
+    onStepFrame: (d) => { framePaused = true; activeView().stepFrame(d); },
+    onToggleFramePause: () => { framePaused = !framePaused; activeView().setFramePaused(framePaused); },
     onCopyJson: async () => {
-      try {
-        await navigator.clipboard.writeText(JSON.stringify(anyaView.exportPatchedAnims(), null, 2));
-        return true;
-      } catch {
-        return false;
-      }
+      try { await navigator.clipboard.writeText(JSON.stringify(activeView().exportPatchedAnims(), null, 2)); return true; }
+      catch { return false; }
     },
     onExit: opts?.onExit,
   });
@@ -121,8 +110,7 @@ export function mountCharacterLab(host: HTMLElement, opts?: { onExit?: () => voi
     transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
   });
   const spotMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.15, 0.28), spotMat);
-  scene.add(spotMesh);
-  scene.add(anyaView.root);
+  scene.add(spotMesh, anyaView.root, wolfView.root);
 
   const resize = () => {
     const w = ui.stage.clientWidth || window.innerWidth;
@@ -141,29 +129,31 @@ export function mountCharacterLab(host: HTMLElement, opts?: { onExit?: () => voi
     idle: 0, walk: 2.2, run: 4.4, crouch: 0, crawl: 1.05, jump: 2.6, push: 1.15, climb: 0,
   };
 
+  const wolfSpeedMap: Record<WolfAnimName, number> = {
+    wolf_patrol: 1.4, wolf_run: 5.5, wolf_fence_front: 0, wolf_fence_lunge: 0, wolf_roof_leap: 0,
+  };
+
   let last = performance.now();
   const loop = (now: number) => {
     const dt = Math.min(0.05, (now - last) / 1000);
-    last = now;
-    timeSec += dt;
-
+    last = now; timeSec += dt;
+    const isWolf = state.actor === "wolf";
     const activePose: LabAnimName = state.autoMove && (state.pose === "idle" || state.pose === "crouch") ? "walk" : state.pose;
-    const vx = speedMap[activePose] * state.facing;
+    const moveSpd = isWolf ? (wolfSpeedMap[state.wolfPose] || (state.autoMove ? 1.8 : 0)) : speedMap[activePose];
+    const vx = moveSpd * state.facing;
     if (state.autoMove && vx !== 0) {
       anyaX += vx * dt;
       if (anyaX > 2.15) { anyaX = 2.15; state.facing = -1; }
       else if (anyaX < -2.15) { anyaX = -2.15; state.facing = 1; }
     }
 
-    const slopeRad = (state.slopeDeg * Math.PI) / 180;
-    const slopeTan = Math.tan(slopeRad);
-    groundGroup.rotation.z = slopeRad;
-    standLine.rotation.z = slopeRad;
-    fenceLine.rotation.z = slopeRad;
+    const slopeRad = (state.slopeDeg * Math.PI) / 180, slopeTan = Math.tan(slopeRad);
+    groundGroup.rotation.z = slopeRad; standLine.rotation.z = slopeRad; fenceLine.rotation.z = slopeRad;
     beamUniforms.uSlopeTan.value = slopeTan;
 
     const jumpCycle = (timeSec * 1.15) % 1;
-    const jumpY = activePose === "jump" ? Math.max(0, 4 * jumpCycle * (1 - jumpCycle) * 0.92) : 0;
+    const jumpY = (!isWolf && activePose === "jump") || (isWolf && state.wolfPose === "wolf_roof_leap")
+      ? Math.max(0, 4 * jumpCycle * (1 - jumpCycle) * 0.65) : 0;
     const baseY = anyaX * slopeTan + jumpY;
     pivotTick.position.set(anyaX, anyaX * slopeTan, 0);
 
@@ -174,23 +164,27 @@ export function mountCharacterLab(host: HTMLElement, opts?: { onExit?: () => voi
     const hitValid = state.flashlight && tHit > 0 && tHit < 12;
     const spotX = BEAM_X + tHit * dirX;
     spotMesh.visible = hitValid;
-    if (hitValid) {
-      spotMesh.position.set(spotX, spotX * slopeTan + 0.015, 0.03);
-      spotMesh.rotation.z = slopeRad;
-    }
+    if (hitValid) { spotMesh.position.set(spotX, spotX * slopeTan + 0.015, 0.03); spotMesh.rotation.z = slopeRad; }
     const spotGlow = hitValid ? Math.exp(-Math.pow((anyaX - spotX) / 0.85, 2)) : 0;
     const lightDirX = state.flashlight ? Math.cos(sweepAngle + Math.PI * 0.5) * 1.4 + 0.35 : 0.75;
 
-    const actorPose: ActorPose = {
-      x: anyaX, y: baseY, vx, facing: state.facing,
-      pose: activePose === "crawl" ? "crawl" : activePose === "crouch" ? "crouch" : "stand",
-      grounded: activePose !== "jump" || jumpY < 0.02,
-      pushing: activePose === "push", climbing: activePose === "climb", frozen: false, groundSlope: slopeTan,
-    };
-
-    anyaView.setVisualParams(state.rim, state.ink, lightDirX, state.lift, spotGlow);
-    anyaView.update(actorPose, dt);
-    ui.updateInfo(anyaView.getActiveFrameInfo());
+    if (isWolf) {
+      wolfView.setVisualParams(state.rim, state.ink, lightDirX, state.lift, spotGlow);
+      wolfView.update({
+        anim: state.wolfPose, x: anyaX, y: baseY, z: 0, facing: state.facing,
+        speed: moveSpd || 1.45, leanRad: slopeRad * 0.35, camX: 0, camZ: 20, flashHit: spotGlow,
+      }, dt);
+    } else {
+      const actorPose: ActorPose = {
+        x: anyaX, y: baseY, vx, facing: state.facing,
+        pose: activePose === "crawl" ? "crawl" : activePose === "crouch" ? "crouch" : "stand",
+        grounded: activePose !== "jump" || jumpY < 0.02,
+        pushing: activePose === "push", climbing: activePose === "climb", frozen: false, groundSlope: slopeTan,
+      };
+      anyaView.setVisualParams(state.rim, state.ink, lightDirX, state.lift, spotGlow);
+      anyaView.update(actorPose, dt);
+    }
+    ui.updateInfo(activeView().getActiveFrameInfo());
     renderer.render(scene, camera);
     rafId = requestAnimationFrame(loop);
   };
@@ -200,6 +194,7 @@ export function mountCharacterLab(host: HTMLElement, opts?: { onExit?: () => voi
     cancelAnimationFrame(rafId);
     window.removeEventListener("resize", resize);
     anyaView.dispose();
+    wolfView.dispose();
     scene.traverse((o) => {
       if (o instanceof THREE.Mesh || o instanceof THREE.Line) {
         o.geometry.dispose();

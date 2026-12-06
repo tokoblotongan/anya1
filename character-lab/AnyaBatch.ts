@@ -50,6 +50,7 @@ uniform vec3 uFogColor;
 uniform float uFogDensity;
 uniform float uFogK;
 uniform float uAlphaTest;
+uniform float uEyeGlow;
 in vec2 vUv;
 in float vInk;
 in float vShadow;
@@ -113,13 +114,15 @@ void main() {
   }
 
   vec3 rawRgb = uHasMap > 0.5 && alpha > 0.004 ? base.rgb / alpha : base.rgb;
+  float eyeMask = step(0.45, alpha) * step(0.42, rawRgb.r) * step(rawRgb.g * 1.85, rawRgb.r) * step(rawRgb.b * 1.85, rawRgb.r);
   vec3 liftedCol = pow(max(rawRgb, vec3(0.0001)), vec3(1.0 / (1.0 + uShadowLift * 0.06)));
   vec3 spotTint = liftedCol * vec3(1.14, 1.08, 0.96) + vec3(0.075, 0.055, 0.032);
   vec3 litCol = mix(liftedCol, spotTint, clamp(uFlashHit * step(0.35, alpha), 0.0, 0.65));
+  litCol += rawRgb * vec3(0.7, 0.14, 0.08) * eyeMask * uEyeGlow;
   vec3 col = mix(litCol, uRim, clamp(rim, 0.0, 0.72));
   col = mix(col, vec3(0.015, 0.035, 0.062), ink * 0.92);
   float fogF = 1.0 - exp(-uFogDensity * uFogDensity * vViewDist * vViewDist);
-  col = mix(col, uFogColor, clamp(fogF * uFogK, 0.0, 1.0));
+  col = mix(col, uFogColor, clamp(fogF * uFogK * (1.0 - eyeMask * uEyeGlow * 0.85), 0.0, 1.0));
   fragColor = vec4(col * outAlpha, outAlpha);
 }`;
 
@@ -166,7 +169,7 @@ export class AnyaBatch {
         uRim: { value: new THREE.Color(rimHex) }, uRimStrength: { value: 0.25 }, uInkWidth: { value: 0.85 },
         uShadowLift: { value: 3.25 }, uFlashHit: { value: 0 }, uLightDir: { value: new THREE.Vector2(0.75, 0.65) },
         uFogColor: { value: new THREE.Color("#0B1726") }, uFogDensity: { value: 0 }, uFogK: { value: 0.35 },
-        uAlphaTest: { value: 0.04 },
+        uAlphaTest: { value: 0.04 }, uEyeGlow: { value: 0 },
       },
     });
     this.mesh = new THREE.Mesh(this.geo, this.material);
