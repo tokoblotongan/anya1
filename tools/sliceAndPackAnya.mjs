@@ -15,11 +15,12 @@ const TARGET_STAND_PX = Math.round(STAND_HEIGHT_M * PPM); // 174 px
 
 const ANIM_SPECS = [
   { anim: 'anya_idle',   file: 'anya_idle.png',   dur: 0.22, targetM: 1.36, refIdx: 0 },
-  { anim: 'anya_walk',   file: 'anya_walk.png',   dur: 0.11, useBase: true },
-  { anim: 'anya_run',    file: 'anya_run.png',    dur: 0.08, useBase: true },
+  { anim: 'anya_walk',   file: 'anya_walk.png',   dur: 0.10, targetM: 1.36, refIdx: 0 },
+  { anim: 'anya_run',    file: 'anya_run.png',    dur: 0.075, targetM: 1.26, refIdx: 0 },
   { anim: 'anya_crouch', file: 'anya_crouch.png', dur: 0.16, targetM: 0.85, refIdx: 1 },
   { anim: 'anya_crawl',  file: 'anya_crawl.png',  dur: 0.12, targetM: 0.555, scaleMul: 1.22, maxTopM: 0.595, fallbackSheetIdx: [5, 6] },
-  { anim: 'anya_jump',   file: 'anya_jump.png',   dur: 0.12, fallbackSheetIdx: [7] },
+  { anim: 'anya_jump',   file: 'anya_jump.png',   dur: 0.12, targetM: 1.36, refIdx: 0, fallbackSheetIdx: [7] },
+  { anim: 'anya_slide',  file: 'anya_slide.png',  dur: 0.12, targetM: 1.10, refIdx: 1 },
   { anim: 'anya_push',   file: 'anya_push.png',   dur: 0.13, targetM: 1.24, refIdx: 3 },
   { anim: 'anya_climb',  file: 'anya_climb.png',  dur: 0.14, targetM: 1.42, refIdx: 0 },
 ];
@@ -192,6 +193,12 @@ async function main() {
       rowH = Math.max(rowH, rh);
       total++;
     }
+  }
+
+  const jf = anims.anya_jump?.frames;
+  if (jf?.length >= 3) {
+    anims.anya_fall = { sheet: 'anya', ppm: PPM, dur: 0.12, frames: [jf[2]] };
+    anims.anya_land = { sheet: 'anya', ppm: PPM, dur: 0.08, frames: [jf[3] ?? jf[2]] };
   }
 
   const sheetH = Math.pow(2, Math.ceil(Math.log2(curY + rowH + PAD)));

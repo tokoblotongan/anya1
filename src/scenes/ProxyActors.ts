@@ -1,14 +1,14 @@
-// Proksi visual Anya (2D Sprite Atlas), anjing Wire Fox Terrier, dan penjaga.
+// Proksi visual Anya (pembuatan ulang prosedural 3D), anjing Wire Fox Terrier, dan penjaga.
 // Hanya visual: posisi/pose dibaca dari Level1Logic tanpa mengubah fisika/hitbox.
 import * as THREE from "three";
-import { AnyaSpriteView } from "../../character-lab/AnyaSpriteView";
 import { LIGHT_COLORS as LC, LIGHT_TUNE as LT } from "../levels/lightTune";
-import { ANYA_SPRITE_TUNE, PROP_COLORS as C } from "../levels/levelConfig";
+import { PLAYER_TUNE, PROP_COLORS as C } from "../levels/levelConfig";
+import type { PlayerDimensions } from "../levels/LevelSchema";
 import { toon } from "./ToonKit";
 import type { Pose } from "./PlayerController";
 
 export type ActorPose = {
-  x: number; y: number; vx: number; facing: 1 | -1; pose: Pose;
+  x: number; y: number; vx: number; vy?: number; facing: 1 | -1; pose: Pose;
   grounded: boolean; sliding?: boolean; pushing: boolean; climbing: boolean; frozen: boolean;
   groundSlope?: number; groundY?: number;
   camX?: number; camZ?: number; playerZ?: number;
@@ -28,23 +28,107 @@ const lerpAngle = (a: number, b: number, k: number) => a + (b - a) * Math.min(1,
 
 export class AnyaProxy implements ActorView {
   readonly root = new THREE.Group();
-  private sprite: AnyaSpriteView;
+  private body = new THREE.Group();
+  private armL: THREE.Group;
+  private armR: THREE.Group;
+  private legL: THREE.Group;
+  private legR: THREE.Group;
+  private phase = 0;
+  private yaw = Math.PI / 2 - 0.35;
 
-  constructor(_accentHex: string, _rimHex: string) {
-    this.sprite = new AnyaSpriteView(undefined, {
-      rimHex: ANYA_SPRITE_TUNE.rimHex,
-      rim: ANYA_SPRITE_TUNE.ANYA_RIM,
-      ink: ANYA_SPRITE_TUNE.ANYA_INK,
-      lift: ANYA_SPRITE_TUNE.ANYA_LIFT,
-      fogK: LT.actorFogK,
-    });
-    this.root.add(this.sprite.root);
+  constructor(accentHex: string, rimHex: string, private dims: PlayerDimensions) {
+    const W = PLAYER_TUNE.width, H = dims.standH;
+    const coat = A(accentHex, 1.0, rimHex);
+    const skin = A(C.skin, 0.7, rimHex);
+    const hair = A(C.hair, 0.4, rimHex);
+    const pants = A(C.pants, 0.5, rimHex);
+    const boots = A(C.boots, 0.6, rimHex);
+    const headR = W * 0.25;
+    const head = sph(headR, skin);
+    head.position.y = H - headR;
+    const cap = sph(headR, hair);
+    cap.position.set(0, H - headR, -headR * 0.2);
+    const torso = caps(W * 0.30, H * 0.22, coat);
+    torso.position.y = H * 0.57;
+    this.body.add(torso, head, cap);
+
+    const legR = W * 0.13, hipY = H * 0.44, bootLen = H * 0.08;
+    const mkLeg = (z: number) => {
+      const g = new THREE.Group();
+      const leg = caps(legR, H * 0.22, pants);
+      leg.position.y = -H * 0.14;
+      const boot = caps(legR, bootLen, boots);
+      boot.position.y = -(hipY - bootLen * 0.5 - legR);
+      g.add(leg, boot);
+      g.position.set(0, hipY, z);
+      this.body.add(g);
+      return g;
+    };
+    this.legL = mkLeg(W * 0.17);
+    this.legR = mkLeg(-W * 0.17);
+
+    const armR = W * 0.10, shoulderY = H * 0.72;
+    const mkArm = (z: number) => {
+      const g = limb(caps(armR, H * 0.20, coat), H * 0.13);
+      const hand = sph(armR, skin);
+      hand.position.y = -H * 0.24;
+      g.add(hand);
+      g.position.set(0, shoulderY, z);
+      this.body.add(g);
+      return g;
+    };
+    this.armL = mkArm(W * 0.38);
+    this.armR = mkArm(-W * 0.38);
+    this.root.add(this.body);
   }
 
   setLeashVisible(_v: boolean): void {}
 
   update(s: ActorPose, dt: number): void {
-    this.sprite.update(s, dt);
+    const W = PLAYER_TUNE.width, H = this.dims.standH;
+    this.root.position.set(s.x, s.y, s.playerZ ?? 0);
+    this.yaw = lerpAngle(this.yaw, s.facing > 0 ? Math.PI / 2 - 0.35 : -Math.PI / 2 + 0.35, dt * 10);
+    this.root.rotation.y = this.yaw;
+
+    const speed = Math.abs(s.vx);
+    this.phase += dt * (s.climbing ? 6 : 3 + speed * 2.6);
+    const sw = Math.sin(this.phase);
+    let sy = 1, pitch = 0, by = 0, legA = 0, armA = 0, armBase = 0;
+
+    if (s.pose === "crawl") {
+      const crawlScale = Math.min(1, this.dims.crawlH / W);
+      sy = crawlScale; pitch = Math.PI / 2; by = this.dims.crawlH * 0.45;
+      legA = speed > 0.1 ? sw * 0.45 : 0; armA = speed > 0.1 ? sw * 0.45 : 0; armBase = -0.35;
+    } else if (s.sliding) {
+      sy = this.dims.crouchH / H;
+      pitch = Math.atan(s.groundSlope ?? 0) - 0.35;
+      legA = 0.55; armBase = -0.7;
+    } else if (s.pose === "crouch") {
+      sy = this.dims.crouchH / H;
+      pitch = 0.18; legA = speed > 0.1 ? sw * 0.35 : 0.3; armBase = -0.25;
+    } else if (s.climbing) {
+      armBase = -2.3; armA = sw * 0.45; legA = sw * 0.55;
+    } else if (s.pushing) {
+      pitch = 0.35; armBase = -1.3; legA = speed > 0.1 ? sw * 0.45 : 0;
+    } else if (!s.grounded) {
+      pitch = (s.vy ?? 0) > 0.2 ? 0.22 : 0.04;
+      legA = (s.vy ?? 0) > 0.2 ? 0.5 : 0.2; armBase = -0.65;
+    } else if (speed >= 3.2) {
+      pitch = 0.2; legA = sw * 0.85; armA = sw * 0.75;
+    } else if (speed > 0.15) {
+      pitch = 0.08; legA = sw * 0.5; armA = sw * 0.4;
+    } else {
+      armBase = sw * 0.03;
+    }
+
+    const k = Math.min(1, dt * 12);
+    this.body.scale.set(s.pose === "crawl" ? sy : 1, sy, s.pose === "crawl" ? sy : 1);
+    this.body.position.y += (by - this.body.position.y) * k;
+    this.body.rotation.x += (pitch - this.body.rotation.x) * k;
+    this.legL.rotation.x = legA;
+    this.legR.rotation.x = s.pose === "crouch" || s.sliding || !s.grounded ? -legA * 0.6 : -legA;
+    this.armL.rotation.x = armBase - armA;
+    this.armR.rotation.x = armBase + armA;
   }
 }
 

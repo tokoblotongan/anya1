@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { CAMERA_TUNE, RENDER_TUNE, TERRAIN_TUNE } from "../levels/levelConfig";
 import { LIGHT_COLORS, LIGHT_TUNE } from "../levels/lightTune";
 import { type LoadedLevel, loadLevel } from "../levels/LevelLoader";
+import { AnyaActorSlot } from "./AnyaActorSlot";
 import { AtmosphereFX } from "./AtmosphereFX";
 import type { AudioFX } from "./AudioFX";
 import { CameraFeel } from "./CameraFeel";
@@ -15,7 +16,7 @@ import { anyaLightSample, FlashlightRig, SearchlightRig } from "./LightRigs";
 import { ListenerBag } from "./ListenerBag";
 import { LookFX } from "./LookFX";
 import { PerimeterPatrolFX } from "./PerimeterPatrolFX";
-import { AnyaProxy, buildSentry, DogProxy } from "./ProxyActors";
+import { type ActorPose, buildSentry, DogProxy } from "./ProxyActors";
 import { disposeScene } from "./SceneDispose";
 import type { ViewInfo } from "./SegmentLook";
 import { applyRendererShadows, setShadows } from "./ShadowKit";
@@ -37,7 +38,7 @@ export class Level1Scene {
   private feel: CameraFeel;
   private polish: ViewPolish;
   private perimeter: PerimeterPatrolFX;
-  private anya: AnyaProxy;
+  private anya: AnyaActorSlot;
   private dog: DogProxy;
   private sentryViews: THREE.Group[] = [];
   private searchRigs: SearchlightRig[] = [];
@@ -78,11 +79,12 @@ export class Level1Scene {
     this.pool = new SpotPool(this.scene, LIGHT_TUNE.maxSpotLights);
     this.blobs = new ActorBlobs(this.scene, data.sentries.length, this.logic.terrain);
 
-    this.anya = new AnyaProxy(pal.playerAccentHex, pal.rimLightBlueHex);
+    this.anya = new AnyaActorSlot(this.scene, pal.playerAccentHex, pal.rimLightBlueHex, data.player, () => {
+      if (!this.running && !this.disposed) { this.syncVisuals(0); this.renderStill(); }
+    });
     this.dog = new DogProxy(pal.keyLightColdHex);
-    setShadows(this.anya.root, true, false);
     setShadows(this.dog.root, true, false);
-    this.scene.add(this.anya.root, this.dog.root);
+    this.scene.add(this.dog.root);
     for (const l of data.searchlights) {
       const rig = new SearchlightRig(l, this.loaded.lampHeads.get(l.id)!, LIGHT_COLORS.beamCyan);
       this.searchRigs.push(rig);
@@ -127,11 +129,11 @@ export class Level1Scene {
   }
 
   start(): void {
-    if (this.running) return;
+    if (this.running || this.disposed) return;
     this.running = true;
     this.last = performance.now();
     const loop = (t: number) => {
-      if (!this.running) return;
+      if (!this.running || this.disposed) return;
       const dt = Math.min(0.05, (t - this.last) / 1000);
       this.last = t;
       this.frame(dt);
@@ -141,6 +143,7 @@ export class Level1Scene {
   }
 
   renderStill(): void {
+    if (this.disposed) return;
     this.updateCamera(1);
     this.polish.update(0.016, 0, this.camX, this.logic.player.x);
     this.look.update(0.016, this.camera, 0, this.camX, {});
@@ -236,14 +239,15 @@ export class Level1Scene {
       searchlightSpotX, sentryEye, LIGHT_TUNE.moonOffset,
     );
     const fog = this.scene.fog as THREE.FogExp2 | null;
-    this.anya.update({
-      x: p.x, y: p.y, vx: p.vx, facing: p.facing, pose: p.pose, grounded: p.grounded,
+    const pose: ActorPose = {
+      x: p.x, y: p.y, vx: p.vx, vy: p.vy, facing: p.facing, pose: p.pose, grounded: p.grounded,
       sliding: p.sliding, pushing: p.pushing, climbing: !!p.climb, frozen: p.frozen > 0,
       groundSlope: L.terrain.slopeAt(p.x), groundY, playerZ: 0,
       camX: this.camera.position.x, camZ: this.camera.position.z,
       flashHit: ls.flashHit, lightDirX: ls.lightDirX, lightDirY: ls.lightDirY,
       fogColor: fog?.color, fogDensity: fog?.density ?? 0, fogK: LIGHT_TUNE.actorFogK,
-    }, dt);
+    };
+    this.anya.update(pose, dt);
     this.blobs.anya(p.x, p.y, p.grounded, !!p.climb, p.pose === "crawl");
     const d = L.dog;
     const nearCage = !d.free && Math.abs(p.x - d.x) < 6;
@@ -302,6 +306,7 @@ export class Level1Scene {
     this.blobs.dispose();
     this.perimeter.dispose();
     this.audio.dispose();
+    this.anya.dispose();
     disposeScene(this.scene);
     resetContactShadows();
     this.renderer.dispose();

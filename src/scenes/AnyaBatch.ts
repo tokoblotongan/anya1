@@ -1,4 +1,4 @@
-// WebGL2 RawShaderMaterial SpriteBatch (adaptasi The Last Lantern) untuk sprite Anya 2.5D Perspektif.
+// WebGL2 RawShaderMaterial SpriteBatch (adaptasi The Last Lantern) untuk sprite 2.5D Perspektif.
 import * as THREE from "three";
 
 const MAX_QUADS = 24;
@@ -6,7 +6,7 @@ const MAX_QUADS = 24;
 export type SpriteDraw = {
   cx: number; groundY: number; w: number; h: number;
   u0?: number; v0?: number; u1?: number; v1?: number;
-  flipX?: boolean; leanRad?: number; slopeRad?: number;
+  flipX?: boolean; theta?: number; leanRad?: number; slopeRad?: number;
   rightX?: number; rightZ?: number;
   z?: number; ink?: number; tint?: string; alpha?: number;
 };
@@ -130,6 +130,7 @@ export class AnyaBatch {
   readonly mesh: THREE.Mesh;
   readonly material: THREE.RawShaderMaterial;
   private geo: THREE.BufferGeometry;
+  private dummyTex: THREE.DataTexture;
   private pos = new Float32Array(MAX_QUADS * 4 * 3);
   private uv = new Float32Array(MAX_QUADS * 4 * 2);
   private ink = new Float32Array(MAX_QUADS * 4);
@@ -152,8 +153,8 @@ export class AnyaBatch {
     this.geo.setAttribute("aShadow", new THREE.BufferAttribute(this.shd, 1));
     this.geo.setAttribute("aTint", new THREE.BufferAttribute(this.tint, 4));
 
-    const dummy = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
-    dummy.needsUpdate = true;
+    this.dummyTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    this.dummyTex.needsUpdate = true;
     this.material = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
       vertexShader: VERT,
@@ -165,7 +166,7 @@ export class AnyaBatch {
       depthWrite: false,
       side: THREE.DoubleSide,
       uniforms: {
-        uMap: { value: dummy }, uHasMap: { value: 0 }, uTexSize: { value: new THREE.Vector2(512, 512) },
+        uMap: { value: this.dummyTex }, uHasMap: { value: 0 }, uTexSize: { value: new THREE.Vector2(512, 512) },
         uRim: { value: new THREE.Color(rimHex) }, uRimStrength: { value: 0.25 }, uInkWidth: { value: 0.85 },
         uShadowLift: { value: 3.25 }, uFlashHit: { value: 0 }, uLightDir: { value: new THREE.Vector2(0.75, 0.65) },
         uFogColor: { value: new THREE.Color("#0B1726") }, uFogDensity: { value: 0 }, uFogK: { value: 0.35 },
@@ -177,7 +178,7 @@ export class AnyaBatch {
   }
 
   setTexture(tex: THREE.Texture | null): void {
-    this.material.uniforms.uMap.value = tex ?? this.material.uniforms.uMap.value;
+    this.material.uniforms.uMap.value = tex ?? this.dummyTex;
     this.material.uniforms.uHasMap.value = tex ? 1 : 0;
     const img = tex?.image as { width?: number; height?: number } | undefined;
     if (tex) this.material.uniforms.uTexSize.value.set(img?.width || 512, img?.height || 512);
@@ -200,27 +201,36 @@ export class AnyaBatch {
 
   put(d: SpriteDraw): void {
     if (this.count >= MAX_QUADS) return;
-    const hw = d.w * 0.5, rx = d.rightX ?? 1, rz = d.rightZ ?? 0;
-    const lean = Math.tan(d.leanRad ?? 0) * d.h, tiltY = Math.sin(d.slopeRad ?? 0) * hw;
+    const hw = d.w * 0.5, h = d.h, rx = d.rightX ?? 1, rz = d.rightZ ?? 0;
+    const theta = d.theta ?? d.leanRad ?? 0;
+    const c = Math.cos(theta), s = Math.sin(theta), z = d.z ?? 0;
     const u0 = d.flipX ? (d.u1 ?? 1) : (d.u0 ?? 0), u1 = d.flipX ? (d.u0 ?? 0) : (d.u1 ?? 1);
-    const v0 = d.v0 ?? 0, v1 = d.v1 ?? 1, z = d.z ?? 0;
-    this.pushQuad([
-      d.cx - hw * rx, d.groundY - tiltY, z - hw * rz,
-      d.cx + hw * rx, d.groundY + tiltY, z + hw * rz,
-      d.cx + (hw + lean) * rx, d.groundY + d.h + tiltY, z + (hw + lean) * rz,
-      d.cx - (hw - lean) * rx, d.groundY + d.h - tiltY, z - (hw - lean) * rz,
-    ], [u0, v0, u1, v0, u1, v1, u0, v1], d.ink ?? 1, 0, d.tint ?? "#FFFFFF", d.alpha ?? 1);
+    const v0 = d.v0 ?? 0, v1 = d.v1 ?? 1;
+    // Putar keempat sudut secara kaku di sekitar titik telapak kaki (cx, groundY) agar rasio tidak terdistorsi
+    const pt = (lx: number, ly: number): [number, number, number] => {
+      const px = lx * c - ly * s, py = lx * s + ly * c;
+      return [d.cx + px * rx, d.groundY + py, z + px * rz];
+    };
+    const pts = [...pt(-hw, 0), ...pt(hw, 0), ...pt(hw, h), ...pt(-hw, h)];
+    if (import.meta.env?.DEV && h > 0 && d.w > 0) {
+      const drawnW = Math.hypot(pts[3] - pts[0], pts[4] - pts[1], pts[5] - pts[2]);
+      const drawnH = Math.hypot(pts[9] - pts[0], pts[10] - pts[1], pts[11] - pts[2]);
+      if (Math.abs((drawnW / drawnH) / (d.w / h) - 1) > 0.01) {
+        console.warn(`[ANYA] rasio kotak tergambar menyimpang (${(drawnW / drawnH).toFixed(3)} vs ${(d.w / h).toFixed(3)})`);
+      }
+    }
+    this.pushQuad(pts, [u0, v0, u1, v0, u1, v1, u0, v1], d.ink ?? 1, 0, d.tint ?? "#FFFFFF", d.alpha ?? 1);
   }
 
-  putShadow(cx: number, groundY: number, w: number, h: number, slopeRad = 0, lightX = 0.75, alpha = 0.55): void {
+  putShadow(cx: number, groundY: number, w: number, h: number, slopeRad = 0, lightX = 0.75, alpha = 0.55, z = -0.02): void {
     if (this.count >= MAX_QUADS) return;
     const sw = w * 1.45, sh = Math.max(0.09, h * 0.16), skew = -lightX * h * 0.32;
     const c = Math.cos(slopeRad), s = Math.sin(slopeRad), xL = -sw * 0.5, xR = sw * 0.5;
     this.pushQuad([
-      cx + xL * c, groundY + xL * s - sh * 0.5, -0.02,
-      cx + xR * c, groundY + xR * s - sh * 0.5, -0.02,
-      cx + (xR + skew) * c, groundY + (xR + skew) * s + sh * 0.5, -0.02,
-      cx + (xL + skew) * c, groundY + (xL + skew) * s + sh * 0.5, -0.02,
+      cx + xL * c, groundY + xL * s - sh * 0.5, z,
+      cx + xR * c, groundY + xR * s - sh * 0.5, z,
+      cx + (xR + skew) * c, groundY + (xR + skew) * s + sh * 0.5, z,
+      cx + (xL + skew) * c, groundY + (xL + skew) * s + sh * 0.5, z,
     ], [0, 0, 1, 0, 1, 1, 0, 1], 0, 1, "#040910", alpha);
   }
 
@@ -240,5 +250,10 @@ export class AnyaBatch {
     }
     this.geo.setDrawRange(0, this.count * 6);
   }
-  dispose(): void { this.geo.dispose(); this.material.dispose(); }
+
+  dispose(): void {
+    this.dummyTex.dispose();
+    this.geo.dispose();
+    this.material.dispose();
+  }
 }

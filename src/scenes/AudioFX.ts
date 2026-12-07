@@ -1,10 +1,14 @@
-// Suara sintetis WebAudio (tanpa file) + integrasi 3 MP3 kawanan serigala dengan fallback otomatis.
+// Suara sintetis WebAudio + audio MP3 hujan lembut & 3 MP3 kawanan serigala dengan fallback aman.
 import { WolfAudioBank, type WolfAudioPhase } from "./WolfAudioBank";
+
+const RAIN_URL = "/assets/aistudio/rain_soft_de6cf9b4.mp3";
+const RAIN_VOL = 0.55;
 
 export class AudioFX {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
   private rainGain!: GainNode;
+  private rainStarted = false;
   private alarmOsc: OscillatorNode | null = null;
   private barkCooldown = 3;
   private wolfBank = new WolfAudioBank();
@@ -19,9 +23,38 @@ export class AudioFX {
     this.master = this.ctx.createGain();
     this.master.gain.value = 0.7;
     this.master.connect(this.ctx.destination);
-    // hujan: noise cokelat → lowpass + highpass
-    const len = this.ctx.sampleRate * 2;
-    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    this.rainGain = this.ctx.createGain();
+    this.rainGain.gain.value = 0;
+    this.rainGain.connect(this.master);
+    void this.loadRainTrack();
+  }
+
+  private async loadRainTrack(): Promise<void> {
+    const c = this.ctx;
+    if (!c || this.rainStarted) return;
+    this.rainStarted = true;
+    try {
+      const res = await fetch(RAIN_URL);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const buf = await c.decodeAudioData(await res.arrayBuffer());
+      const src = c.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.connect(this.rainGain);
+      src.start();
+      const t = c.currentTime;
+      this.rainGain.gain.setValueAtTime(0.0001, t);
+      this.rainGain.gain.linearRampToValueAtTime(RAIN_VOL, t + 0.5);
+    } catch {
+      this.startSynthRain();
+    }
+  }
+
+  private startSynthRain(): void {
+    const c = this.ctx;
+    if (!c) return;
+    const len = c.sampleRate * 2;
+    const buf = c.createBuffer(1, len, c.sampleRate);
     const d = buf.getChannelData(0);
     let last = 0;
     for (let i = 0; i < len; i++) {
@@ -29,15 +62,14 @@ export class AudioFX {
       last = (last + 0.04 * w) / 1.04;
       d[i] = last * 3 + w * 0.08;
     }
-    const src = this.ctx.createBufferSource();
+    const src = c.createBufferSource();
     src.buffer = buf;
     src.loop = true;
-    const lp = this.ctx.createBiquadFilter();
+    const lp = c.createBiquadFilter();
     lp.type = "lowpass";
     lp.frequency.value = 2400;
-    this.rainGain = this.ctx.createGain();
     this.rainGain.gain.value = 0.35;
-    src.connect(lp).connect(this.rainGain).connect(this.master);
+    src.connect(lp).connect(this.rainGain);
     src.start();
   }
 

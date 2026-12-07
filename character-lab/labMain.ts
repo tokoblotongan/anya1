@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import type { ActorPose } from "../src/scenes/ProxyActors";
 import { type WolfAnimName, WolfSpriteView } from "../src/scenes/WolfSpriteView";
-import { AnyaSpriteView, type LabAnimName } from "./AnyaSpriteView";
+import { AnyaSpriteView, type LabAnimName } from "../src/scenes/AnyaSpriteView";
 import { createLabUI, type LabState } from "./labPanel";
 
 const PPM = 128;
@@ -126,7 +126,7 @@ export function mountCharacterLab(host: HTMLElement, opts?: { onExit?: () => voi
   resize();
 
   const speedMap: Record<LabAnimName, number> = {
-    idle: 0, walk: 2.2, run: 4.4, crouch: 0, crawl: 1.05, jump: 2.6, push: 1.15, climb: 0,
+    idle: 0, walk: 2.2, run: 4.4, crouch: 0, crawl: 1.05, jump: 2.6, slide: 3.4, push: 1.15, climb: 0,
   };
 
   const wolfSpeedMap: Record<WolfAnimName, number> = {
@@ -152,9 +152,11 @@ export function mountCharacterLab(host: HTMLElement, opts?: { onExit?: () => voi
     beamUniforms.uSlopeTan.value = slopeTan;
 
     const jumpCycle = (timeSec * 1.15) % 1;
-    const jumpY = (!isWolf && activePose === "jump") || (isWolf && state.wolfPose === "wolf_roof_leap")
+    const isAnyaJump = !isWolf && activePose === "jump";
+    const jumpY = isAnyaJump || (isWolf && state.wolfPose === "wolf_roof_leap")
       ? Math.max(0, 4 * jumpCycle * (1 - jumpCycle) * 0.65) : 0;
-    const baseY = anyaX * slopeTan + jumpY;
+    const jumpVy = isAnyaJump ? (framePaused ? 2 : 1.15 * 4 * (1 - 2 * jumpCycle) * 0.65) : 0;
+    const baseY = anyaX * slopeTan + (framePaused && isAnyaJump ? 0.35 : jumpY);
     pivotTick.position.set(anyaX, anyaX * slopeTan, 0);
 
     const sweepAngle = -0.82 + Math.sin(timeSec * 0.95) * 0.34;
@@ -176,9 +178,10 @@ export function mountCharacterLab(host: HTMLElement, opts?: { onExit?: () => voi
       }, dt);
     } else {
       const actorPose: ActorPose = {
-        x: anyaX, y: baseY, vx, facing: state.facing,
+        x: anyaX, y: baseY, vx, vy: jumpVy, facing: state.facing,
         pose: activePose === "crawl" ? "crawl" : activePose === "crouch" ? "crouch" : "stand",
-        grounded: activePose !== "jump" || jumpY < 0.02,
+        grounded: isAnyaJump ? (!framePaused && jumpY < 0.02) : true,
+        sliding: activePose === "slide",
         pushing: activePose === "push", climbing: activePose === "climb", frozen: false, groundSlope: slopeTan,
       };
       anyaView.setVisualParams(state.rim, state.ink, lightDirX, state.lift, spotGlow);

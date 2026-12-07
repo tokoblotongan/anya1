@@ -1,5 +1,5 @@
 // Panel UI & gaya mengambang untuk Character Lab Anya & Serigala (dirancang ringkas < 250 baris).
-import type { ActiveFrameInfo, LabAnimName } from "./AnyaSpriteView";
+import type { ActiveFrameInfo, LabAnimName } from "../src/scenes/AnyaSpriteView";
 import type { WolfAnimName } from "../src/scenes/WolfSpriteView";
 
 export type LabState = {
@@ -21,7 +21,7 @@ export type LabCallbacks = {
   onExit?: () => void;
 };
 
-const POSES: readonly LabAnimName[] = ["idle", "walk", "run", "crouch", "crawl", "jump", "push", "climb"];
+const POSES: readonly LabAnimName[] = ["idle", "walk", "run", "crouch", "crawl", "jump", "slide", "push", "climb"];
 const WOLF_POSES: readonly WolfAnimName[] = ["wolf_patrol", "wolf_run", "wolf_fence_front", "wolf_fence_lunge", "wolf_roof_leap"];
 
 const CSS = `

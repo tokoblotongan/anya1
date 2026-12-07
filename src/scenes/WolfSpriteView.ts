@@ -1,7 +1,7 @@
 // Renderer sprite 2.5D Perspektif kawanan serigala pemburu (wolfAtlas.json + shader The Last Lantern).
 import * as THREE from "three";
-import { AnyaBatch } from "../../character-lab/AnyaBatch";
-import type { ActiveFrameInfo } from "../../character-lab/AnyaSpriteView";
+import { AnyaBatch } from "./AnyaBatch";
+import type { ActiveFrameInfo } from "./AnyaSpriteView";
 import wolfAtlasData from "../data/wolfAtlas.json";
 import { WOLF_SPRITE_TUNE } from "../levels/levelConfig";
 
