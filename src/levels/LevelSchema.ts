@@ -167,6 +167,7 @@ export type LevelData = {
   rules: LevelRules;
   look: LevelLook;
   terrain?: TerrainDef;
+  ambient?: { enabled?: boolean };
 };
 
 function assertTerrain(d: LevelData): void {

@@ -77,14 +77,15 @@ export class FlashlightRig {
     this.group.add(this.cone);
   }
 
-  update(eye: { x: number; y: number }, dir: 1 | -1, alert: number): void {
+  update(eye: { x: number; y: number }, dir: 1 | -1, alert: number, torchPos?: { x: number; y: number; z?: number }): void {
     const a = (this.def.vision.aimDownDeg * Math.PI) / 180;
     this.d.set(Math.cos(a) * dir, -Math.sin(a), 0);
-    this.o.set(eye.x, eye.y - 0.45, 0.5);
+    if (torchPos) this.o.set(torchPos.x, torchPos.y, torchPos.z ?? -0.25);
+    else this.o.set(eye.x, eye.y - 0.45, 0.5);
     this.cone.position.copy(this.o);
     this.cone.quaternion.setFromUnitVectors(DOWN, this.d);
     (this.cone.material as THREE.ShaderMaterial).uniforms.uK.value = 0.32 + alert * 0.4;
-    this.spec.x = eye.x;
+    this.spec.x = this.o.x;
     this.spec.pos.copy(this.o);
     this.spec.target.copy(this.o).addScaledVector(this.d, 5);
   }

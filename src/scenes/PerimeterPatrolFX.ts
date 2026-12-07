@@ -1,15 +1,17 @@
 // Penjaga jauh di kabut dengan senter ke arah wilayah Anya + kawanan 3 serigala pemburu 2.5D (pagar s2 -> gudang/atap s4).
 import * as THREE from "three";
+import { SENTRY_SPRITE_TUNE as ST } from "../levels/guardTune";
 import { FENCE_PATROL_TUNE as FP } from "../levels/levelConfig";
 import { LIGHT_COLORS as LC, LIGHT_TUNE as LT } from "../levels/lightTune";
 import type { AudioFX } from "./AudioFX";
 import { floorWash, halo } from "./GlowKit";
-import { coneGeometry, lightConeMaterial, toon } from "./ToonKit";
+import { GuardSpriteView } from "./GuardSpriteView";
+import { coneGeometry, lightConeMaterial } from "./ToonKit";
 import type { WolfAudioPhase } from "./WolfAudioBank";
 import { type WolfAnimName, WolfSpriteView } from "./WolfSpriteView";
 
 type GuardRig = {
-  root: THREE.Group; arm: THREE.Group; spot: THREE.Mesh;
+  view: GuardSpriteView; beam: THREE.Mesh; gl: THREE.Sprite; spot: THREE.Mesh;
   cfg: (typeof FP.guards)[number]; x: number; dir: 1 | -1;
 };
 
@@ -32,30 +34,26 @@ export class PerimeterPatrolFX {
   private visualPulseTimer = 0.6;
   private rattleTimer = 0;
 
+  private beamMat: THREE.ShaderMaterial;
+  private coneGeo: THREE.BufferGeometry;
+  private tmpV = new THREE.Vector3();
+
   constructor(scene: THREE.Scene, rimHex: string) {
     this.group.name = "perimeterPatrolFX";
-    const silMat = toon("#0A131C", 0.45, rimHex);
-    const beamMat = lightConeMaterial(LC.beamCyan, FP.beamStrength);
-    const coneGeo = coneGeometry(FP.beamRadiusM);
+    this.beamMat = lightConeMaterial(LC.beamCyan, FP.beamStrength);
+    this.coneGeo = coneGeometry(FP.beamRadiusM);
 
     for (const cfg of FP.guards) {
-      const root = new THREE.Group();
       const x0 = (cfg.xMin + cfg.xMax) * 0.5;
-      root.position.set(x0, 0, FP.patrolZ);
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.3, 1.3, 8), silMat); body.position.y = 0.94;
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.135, 10, 8), silMat); head.position.y = 1.72;
-      const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.04, 10), silMat); hat.position.y = 1.83;
-      const legs = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.42, 0.18), silMat); legs.position.y = 0.21;
-      const arm = new THREE.Group(); arm.position.set(0.14, 1.35, 0.14);
-      const torch = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.18, 6), new THREE.MeshBasicMaterial({ color: "#CBEAF8" }));
-      torch.rotation.x = Math.PI / 2; torch.position.z = 0.22;
-      const beam = new THREE.Mesh(coneGeo, beamMat);
-      beam.scale.set(1, FP.beamLengthM, 1); beam.rotation.x = -Math.PI / 2 + 0.16; beam.position.z = 0.28;
-      const gl = halo(LC.beamCyan, 0.65, 0.65, 0.85); gl.position.z = 0.31;
-      arm.add(torch, beam, gl); root.add(body, head, hat, legs, arm);
-      const spot = floorWash(LC.beamCyan, 3.0, 1.8, 0.22); spot.position.set(x0, 0.02, -1.2);
-      this.group.add(root, spot);
-      this.guards.push({ root, arm, spot, cfg, x: x0, dir: 1 });
+      const view = new GuardSpriteView(rimHex, ST.standHeightM, ST.perimeterFogK, cfg.phase);
+      const beam = new THREE.Mesh(this.coneGeo, this.beamMat);
+      beam.scale.set(1, FP.beamLengthM, 1);
+      beam.rotation.x = -Math.PI / 2 + 0.16;
+      const gl = halo(LC.beamCyan, 0.65, 0.65, 0.85);
+      const spot = floorWash(LC.beamCyan, 3.0, 1.8, 0.22);
+      spot.position.set(x0, 0.02, -1.2);
+      this.group.add(view.root, beam, gl, spot);
+      this.guards.push({ view, beam, gl, spot, cfg, x: x0, dir: 1 });
     }
 
     const p = FP.pack;
@@ -83,20 +81,24 @@ export class PerimeterPatrolFX {
   }
 
   update(dt: number, time: number, playerX: number, playerY: number, playerGrounded: boolean, crateX: number, audio: AudioFX, env?: PatrolEnv): void {
-    this.updateGuards(dt, time);
+    this.updateGuards(dt, time, env);
     this.updateWolves(dt, time, playerX, playerY, playerGrounded, crateX, audio, env);
   }
 
-  private updateGuards(dt: number, time: number): void {
+  private updateGuards(dt: number, time: number, env?: PatrolEnv): void {
     for (const g of this.guards) {
       g.x += g.dir * g.cfg.speed * dt;
       if (g.x >= g.cfg.xMax) { g.x = g.cfg.xMax; g.dir = -1; }
       if (g.x <= g.cfg.xMin) { g.x = g.cfg.xMin; g.dir = 1; }
-      g.root.position.x = g.x;
-      g.root.position.y = Math.abs(Math.sin(time * 4.2 + g.cfg.phase)) * 0.025;
+      g.view.update({
+        x: g.x, y: 0, z: FP.patrolZ, dir: g.dir, wait: 0, lit: 0,
+        fogColor: env?.fogColor, fogDensity: env?.fogDensity, fogK: ST.perimeterFogK,
+      }, dt);
+      const tp = g.view.getTorchWorldPos(this.tmpV);
       const sweepRad = THREE.MathUtils.degToRad(g.cfg.sweepCenterDeg + Math.sin(time * 0.85 + g.cfg.phase) * g.cfg.sweepAmpDeg);
-      g.root.rotation.y = g.dir > 0 ? 0.25 : -0.25;
-      g.arm.rotation.y = sweepRad - g.root.rotation.y;
+      g.beam.position.copy(tp);
+      g.beam.rotation.set(-Math.PI / 2 + 0.16, sweepRad, 0, "YXZ");
+      g.gl.position.set(tp.x, tp.y, tp.z + 0.04);
       const reach = FP.beamLengthM * 0.88;
       g.spot.position.x = g.x + Math.sin(sweepRad) * reach;
       g.spot.position.z = FP.patrolZ - Math.cos(sweepRad) * reach;
@@ -234,5 +236,10 @@ export class PerimeterPatrolFX {
     }
   }
 
-  dispose(): void { this.wolves.forEach((w) => w.view.dispose()); }
+  dispose(): void {
+    this.guards.forEach((g) => g.view.dispose());
+    this.wolves.forEach((w) => w.view.dispose());
+    this.coneGeo.dispose();
+    this.beamMat.dispose();
+  }
 }

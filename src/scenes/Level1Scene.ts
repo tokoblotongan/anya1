@@ -3,12 +3,13 @@ import * as THREE from "three";
 import { CAMERA_TUNE, RENDER_TUNE, TERRAIN_TUNE } from "../levels/levelConfig";
 import { LIGHT_COLORS, LIGHT_TUNE } from "../levels/lightTune";
 import { type LoadedLevel, loadLevel } from "../levels/LevelLoader";
+import { AmbientPatrols } from "./AmbientPatrols";
 import { AnyaActorSlot } from "./AnyaActorSlot";
 import { AtmosphereFX } from "./AtmosphereFX";
 import type { AudioFX } from "./AudioFX";
 import { CameraFeel } from "./CameraFeel";
 import { ActorBlobs, resetContactShadows } from "./ContactShadows";
-import { isHidden, searchlightSpotX, sentryEye } from "./Detection";
+import { isHidden, searchlightSpotX, sentryEye, sentrySees } from "./Detection";
 import type { InputControls } from "./InputControls";
 import { Level1Logic } from "./Level1Logic";
 import { InsidePostFX, postFxWanted } from "./InsidePostFX";
@@ -16,11 +17,13 @@ import { anyaLightSample, FlashlightRig, SearchlightRig } from "./LightRigs";
 import { ListenerBag } from "./ListenerBag";
 import { LookFX } from "./LookFX";
 import { PerimeterPatrolFX } from "./PerimeterPatrolFX";
-import { type ActorPose, buildSentry, DogProxy } from "./ProxyActors";
+import { GuardSpriteView } from "./GuardSpriteView";
+import { type ActorPose, DogProxy } from "./ProxyActors";
 import { disposeScene } from "./SceneDispose";
 import type { ViewInfo } from "./SegmentLook";
 import { applyRendererShadows, setShadows } from "./ShadowKit";
 import { type SpotSpec, SpotPool } from "./SpotPool";
+import { urlParam } from "./UrlFlags";
 import { ViewPolish } from "./ViewPolish";
 
 export type SceneHooks = { setFade(v: number): void; setLit(v: number): void; onEnd(): void };
@@ -38,9 +41,10 @@ export class Level1Scene {
   private feel: CameraFeel;
   private polish: ViewPolish;
   private perimeter: PerimeterPatrolFX;
+  private ambient: AmbientPatrols | null = null;
   private anya: AnyaActorSlot;
   private dog: DogProxy;
-  private sentryViews: THREE.Group[] = [];
+  private sentryViews: GuardSpriteView[] = [];
   private searchRigs: SearchlightRig[] = [];
   private flashRigs: FlashlightRig[] = [];
   private specs: SpotSpec[] = [];
@@ -76,6 +80,9 @@ export class Level1Scene {
     this.feel = new CameraFeel(data.spawn.x, data.spawn.y);
     this.polish = new ViewPolish(this.scene, data);
     this.perimeter = new PerimeterPatrolFX(this.scene, pal.rimLightBlueHex);
+    if (urlParam("ambient") !== "off" && data.ambient?.enabled !== false) {
+      this.ambient = new AmbientPatrols(this.scene, pal.rimLightBlueHex);
+    }
     this.pool = new SpotPool(this.scene, LIGHT_TUNE.maxSpotLights);
     this.blobs = new ActorBlobs(this.scene, data.sentries.length, this.logic.terrain);
 
@@ -92,13 +99,12 @@ export class Level1Scene {
       this.scene.add(rig.group);
     }
     for (const s of data.sentries) {
-      const v = buildSentry(pal.rimLightBlueHex);
-      setShadows(v, true, false);
+      const v = new GuardSpriteView(pal.rimLightBlueHex);
       this.sentryViews.push(v);
       const f = new FlashlightRig(s, pal.keyLightColdHex);
       this.flashRigs.push(f);
       this.specs.push(f.spec);
-      this.scene.add(v, f.group);
+      this.scene.add(v.root, f.group);
     }
     this.camX = data.spawn.x;
     this.camY = data.spawn.y;
@@ -191,6 +197,7 @@ export class Level1Scene {
     this.perimeter.update(dt, L.time, L.player.x, L.player.y, L.player.grounded, crateX, this.audio, {
       camX: this.camera.position.x, camZ: this.camera.position.z, fogColor: fog?.color, fogDensity: fog?.density ?? 0,
     });
+    this.ambient?.update(dt, { camX: this.camera.position.x, camZ: this.camera.position.z, fogColor: fog?.color, fogDensity: fog?.density ?? 0 });
     this.look.update(dt, this.camera, L.time, this.camX, L.lightOn);
     this.polish.update(dt, L.time, this.camX, L.player.x);
     const cage = this.loaded.data.props.find((p) => p.interactable === "rescueDog")!;
@@ -271,10 +278,11 @@ export class Level1Scene {
     this.loaded.data.searchlights.forEach((l, i) => this.searchRigs[i].update(searchlightSpotX(l, L.time), L.lightOn[l.id], dt));
     L.sentries.forEach((s, i) => {
       const v = this.sentryViews[i];
-      const walking = s.wait <= 0;
-      v.position.set(s.x, s.def.walkwayY + (walking ? Math.abs(Math.sin(L.time * 5)) * 0.03 : 0), -0.4);
-      v.rotation.y += ((s.dir > 0 ? Math.PI / 2 : -Math.PI / 2) - v.rotation.y) * Math.min(1, dt * 6);
-      this.flashRigs[i].update(sentryEye(s), s.dir, Math.min(1, L.lit));
+      v.update({
+        x: s.x, y: s.def.walkwayY, z: -0.4, dir: s.dir, wait: s.wait, lit: L.lit,
+        alertActive: sentrySees(s, p, poseH, L.hidden), fogColor: fog?.color, fogDensity: fog?.density ?? 0,
+      }, dt);
+      this.flashRigs[i].update(sentryEye(s), s.dir, Math.min(1, L.lit), v.getTorchWorldPos(this.tmpV));
       this.blobs.sentry(i, s.x, s.def.walkwayY);
     });
   }
@@ -305,8 +313,10 @@ export class Level1Scene {
     this.polish.dispose();
     this.blobs.dispose();
     this.perimeter.dispose();
+    this.ambient?.dispose(); this.ambient = null;
     this.audio.dispose();
     this.anya.dispose();
+    this.sentryViews.forEach((v) => v.dispose());
     disposeScene(this.scene);
     resetContactShadows();
     this.renderer.dispose();

@@ -129,20 +129,27 @@ void main() {
 export class AnyaBatch {
   readonly mesh: THREE.Mesh;
   readonly material: THREE.RawShaderMaterial;
+  private maxQuads: number;
   private geo: THREE.BufferGeometry;
   private dummyTex: THREE.DataTexture;
-  private pos = new Float32Array(MAX_QUADS * 4 * 3);
-  private uv = new Float32Array(MAX_QUADS * 4 * 2);
-  private ink = new Float32Array(MAX_QUADS * 4);
-  private shd = new Float32Array(MAX_QUADS * 4);
-  private tint = new Float32Array(MAX_QUADS * 4 * 4);
+  private pos: Float32Array;
+  private uv: Float32Array;
+  private ink: Float32Array;
+  private shd: Float32Array;
+  private tint: Float32Array;
   private count = 0;
   private tmpCol = new THREE.Color();
 
-  constructor(rimHex = "#5E88B5") {
+  constructor(rimHex = "#5E88B5", maxQuads = MAX_QUADS) {
+    this.maxQuads = Math.max(1, maxQuads);
+    this.pos = new Float32Array(this.maxQuads * 4 * 3);
+    this.uv = new Float32Array(this.maxQuads * 4 * 2);
+    this.ink = new Float32Array(this.maxQuads * 4);
+    this.shd = new Float32Array(this.maxQuads * 4);
+    this.tint = new Float32Array(this.maxQuads * 4 * 4);
     this.geo = new THREE.BufferGeometry();
-    const idx = new Uint16Array(MAX_QUADS * 6);
-    for (let i = 0; i < MAX_QUADS; i++) {
+    const idx = new Uint16Array(this.maxQuads * 6);
+    for (let i = 0; i < this.maxQuads; i++) {
       const v = i * 4;
       idx.set([v, v + 1, v + 2, v, v + 2, v + 3], i * 6);
     }
@@ -200,7 +207,7 @@ export class AnyaBatch {
   begin(): void { this.count = 0; }
 
   put(d: SpriteDraw): void {
-    if (this.count >= MAX_QUADS) return;
+    if (this.count >= this.maxQuads) return;
     const hw = d.w * 0.5, h = d.h, rx = d.rightX ?? 1, rz = d.rightZ ?? 0;
     const theta = d.theta ?? d.leanRad ?? 0;
     const c = Math.cos(theta), s = Math.sin(theta), z = d.z ?? 0;
@@ -223,7 +230,7 @@ export class AnyaBatch {
   }
 
   putShadow(cx: number, groundY: number, w: number, h: number, slopeRad = 0, lightX = 0.75, alpha = 0.55, z = -0.02): void {
-    if (this.count >= MAX_QUADS) return;
+    if (this.count >= this.maxQuads) return;
     const sw = w * 1.45, sh = Math.max(0.09, h * 0.16), skew = -lightX * h * 0.32;
     const c = Math.cos(slopeRad), s = Math.sin(slopeRad), xL = -sw * 0.5, xR = sw * 0.5;
     this.pushQuad([

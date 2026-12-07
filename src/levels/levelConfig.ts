@@ -226,5 +226,6 @@ export const WOLF_SPRITE_TUNE = {
   rimHex: TUNE("#5E88B5"),
 };
 
+export { SENTRY_SPRITE_TUNE } from "./guardTune";
 export { LIGHT_TUNE, LIGHT_COLORS } from "./lightTune";
 export { TERRAIN_TUNE } from "./terrainTune";
