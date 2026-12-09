@@ -155,7 +155,10 @@ export type LevelMeta = { id?: string; indoor?: boolean };
 export type LevelWeather = { rain?: boolean; puddles?: boolean };
 export type LevelPressurePlate = { id: string; x: number; y: number; w?: number; targetDoorId?: string; by?: "anya" | "boku" | "both" };
 export type LevelDoor = { id: string; x: number; y: number; w: number; h: number; sequence?: string[]; openDurationSec?: number; plateIds?: string[] };
-export type LevelScanner = { id: string; x: number; y: number; rangeM?: number; collarReact?: boolean };
+export type LevelScanner = {
+  id: string; x?: number; y?: number; x0?: number; x1?: number;
+  periodSec?: number; endPauseSec?: number; halfWidthM?: number; rangeM?: number; collarReact?: boolean;
+};
 export type LevelSmallGap = {
   id: string; x: number; y: number; w: number; h: number;
   wallH?: number; wallX0?: number; wallX1?: number; doorId?: string; targetPlateId?: string; forActor?: "boku" | "anya";

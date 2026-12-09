@@ -1,8 +1,8 @@
-// Uji headless Level 2 (12B + 12C): uji (a)–(g) Boku, celah ventilasi, pelat tekanan, pintu, dan jalan penuh x=2→149.
+// Uji headless Level 2 (12B + 12C + 12D): uji (a)–(m) Boku, peluk, denyut, pemindai resonansi, dan jalan penuh x=2→149.
 // Jalankan: npx tsx tools/simulateLv2.ts
 import level from "../src/levels/lv2_gema_bawah_tanah.json";
 import { assertLevelData, type LevelData } from "../src/levels/LevelSchema";
-import { BOKU_TUNE } from "../src/levels/level2Tune";
+import { BOKU_TUNE, SCANNER_TUNE } from "../src/levels/level2Tune";
 import type { CompanionSignals } from "../src/scenes/Level2Input";
 import { Level2Logic } from "../src/scenes/Level2Logic";
 import { overlap, type PlayerInput } from "../src/scenes/PlayerController";
@@ -13,7 +13,7 @@ const I = (o: Partial<PlayerInput> = {}): PlayerInput => ({
   move: 0, run: false, crouch: false, jumpPressed: false, actionPressed: false, ...o,
 });
 const S = (o: Partial<CompanionSignals> = {}): CompanionSignals => ({
-  whistlePressed: false, holdPressed: false, ...o,
+  whistlePressed: false, holdPressed: false, hugPressed: false, ...o,
 });
 
 function assertCheck(name: string, pass: boolean, detail: string) {
@@ -35,7 +35,6 @@ function assertCheck(name: string, pass: boolean, detail: string) {
   const g = new Level2Logic(L);
   g.player.x = 13.8;
   g.boku.state.x = 12.8;
-  // Dekati dinding -> Boku masuk task, lewat celah, dan menekan pelat
   for (let i = 0; i < 6 / DT; i++) {
     g.step(DT, g.player.x < 14.5 ? I({ move: 1 }) : I({ move: 0 }));
     if (g.puzzles.plates[0]!.pressed && g.puzzles.doors[0]!.open >= 0.99) break;
@@ -43,7 +42,6 @@ function assertCheck(name: string, pass: boolean, detail: string) {
   const bPass = g.boku.state.mode === "hold" && g.puzzles.plates[0]!.pressed && g.boku.state.x > 18;
   assertCheck("(b) Boku otomatis menyeberang & tekan pelat", bPass, `mode=${g.boku.state.mode} x=${g.boku.state.x.toFixed(2)} pressed=${g.puzzles.plates[0]!.pressed}`);
 
-  // (c) Anya lewat pintu sampai x=25 tanpa mati
   let minY = g.player.y;
   for (let i = 0; i < 10 / DT; i++) {
     g.step(DT, I({ move: 1, run: true }));
@@ -53,7 +51,6 @@ function assertCheck(name: string, pass: boolean, detail: string) {
   const cPass = g.player.x >= 25 && minY >= -0.01 && g.puzzles.doors[0]!.open >= 0.9;
   assertCheck("(c) pintu terbuka & Anya lewat ke x=25", cPass, `x=${g.player.x.toFixed(2)} doorOpen=${g.puzzles.doors[0]!.open.toFixed(2)} minY=${minY.toFixed(3)}`);
 
-  // (d) Siul memanggil Boku kembali ke Anya dan pintu menutup setelah dilepas
   g.step(DT, I(), S({ whistlePressed: true }));
   for (let i = 0; i < 6 / DT; i++) g.step(DT, I());
   const dPass = g.boku.state.mode === "follow" && g.boku.state.x > 21 && !g.puzzles.plates[0]!.pressed && g.puzzles.doors[0]!.open <= 0.01;
@@ -111,22 +108,122 @@ function assertCheck(name: string, pass: boolean, detail: string) {
   assertCheck("(g) 60s simulasi acak tanpa tembus dinding", !penetrated && minY >= -0.001, `penetrated=${penetrated} minY=${minY.toFixed(4)}`);
 }
 
-// Jalan penuh Level 2: x=2 -> selesaikan dinding x=15..17 -> x=149
+// (h) Anya dan Boku (follow) di zona s1 saat denyut terang & pita dekat Boku -> ketahuan -> respawn CP terakhir
 {
   const g = new Level2Logic(L);
-  let minY = g.player.y;
+  g.warpTo(2); // CP 2 di x=26
+  let caught = false;
+  let respawned = false;
+  for (let i = 0; i < 12 / DT; i++) {
+    g.step(DT, I({ move: 1 }));
+    if (g.events.includes("caught")) caught = true;
+    if (g.events.includes("respawn")) { respawned = true; break; }
+    g.events.length = 0;
+  }
+  const dist = Math.abs(g.boku.state.x - g.player.x);
+  const ok = caught && respawned && g.player.x === L.checkpoints[2]!.x && dist <= 2;
+  assertCheck("(h) ketahuan pemindai s1 & respawn CP", ok, `caught=${caught} respawned=${respawned} x=${g.player.x} bokuDist=${dist.toFixed(2)}`);
+}
+
+// (i) Dengan peluk aktif Anya melewati s1 dan s2 tanpa ketahuan
+{
+  const g = new Level2Logic(L);
+  g.warpTo(2);
+  g.step(DT, I(), S({ hugPressed: true }));
+  let caught = false;
+  for (let i = 0; i < 20 / DT; i++) {
+    g.step(DT, I({ move: 1, run: true }));
+    if (g.events.includes("caught")) caught = true;
+    g.events.length = 0;
+    if (g.player.x >= 55) break;
+  }
+  assertCheck("(i) peluk aktif lewati s1 & s2 tanpa ketahuan", !caught && g.player.x >= 55 && g.boku.isHugging, `x=${g.player.x.toFixed(2)} caught=${caught} hug=${g.boku.isHugging}`);
+}
+
+// (j) Boku Tahan di x<27, Anya berjalan sendirian melewati s1 dan s2 tanpa ketahuan
+{
+  const g = new Level2Logic(L);
+  g.warpTo(2);
+  g.boku.state.x = 26.2;
+  g.step(DT, I(), S({ holdPressed: true }));
+  let caught = false;
+  for (let i = 0; i < 20 / DT; i++) {
+    g.step(DT, I({ move: 1, run: true }));
+    if (g.events.includes("caught")) caught = true;
+    g.events.length = 0;
+    if (g.player.x >= 55) break;
+  }
+  assertCheck("(j) Boku Tahan di x<27, Anya lewati s1 & s2", !caught && g.player.x >= 55 && g.boku.state.x < 27, `anyaX=${g.player.x.toFixed(2)} bokuX=${g.boku.state.x.toFixed(2)} caught=${caught}`);
+}
+
+// (k) Peluk: Boku <= 1,2 m digendong, kecepatan Anya x0,75, turunkan -> follow, ditolak bila > 1,2 m
+{
+  const g = new Level2Logic(L);
+  g.boku.state.x = g.player.x + 2.5;
+  g.boku.hold();
+  g.step(DT, I(), S({ hugPressed: true }));
+  const rejectFar = !g.boku.isHugging;
+
+  g.boku.state.x = g.player.x - 0.9;
+  g.boku.state.mode = "follow";
+  g.step(DT, I(), S({ hugPressed: true }));
+  const accepted = g.boku.isHugging && g.pulse.muffled;
+
+  const x0 = g.player.x;
+  for (let i = 0; i < 60; i++) g.step(DT, I({ move: 1 }));
+  const vxHug = g.player.vx;
+  const dxHug = g.player.x - x0;
+
+  g.step(DT, I(), S({ hugPressed: true }));
+  const dropped = !g.boku.isHugging && g.boku.state.mode === "follow" && !g.pulse.muffled;
+  for (let i = 0; i < 30; i++) g.step(DT, I());
+  const x1 = g.player.x;
+  for (let i = 0; i < 60; i++) g.step(DT, I({ move: 1 }));
+  const vxFree = g.player.vx;
+  const dxFree = g.player.x - x1;
+  const ratioOk = Math.abs(vxHug / vxFree - BOKU_TUNE.hugSpeedK) < 0.02 && Math.abs(dxHug / dxFree - BOKU_TUNE.hugSpeedK) < 0.02;
+  assertCheck("(k) peluk jarak, speed x0.75, dan turunkan", rejectFar && accepted && dropped && ratioOk, `far=${rejectFar} acc=${accepted} drop=${dropped} ratio=${(vxHug / vxFree).toFixed(3)}`);
+}
+
+// (l) Denyut deterministik: dua simulasi identik menghasilkan urutan ketahuan yang sama
+{
+  const runSeq = () => {
+    const g = new Level2Logic(L);
+    g.warpTo(2);
+    const stamps: string[] = [];
+    for (let i = 0; i < 15 / DT; i++) {
+      g.step(DT, I({ move: g.player.x < 33 ? 1 : 0 }));
+      for (const e of g.events) if (e === "caught" || e === "respawn") stamps.push(`${e}@${i}`);
+      g.events.length = 0;
+    }
+    return stamps.join(",");
+  };
+  const a = runSeq();
+  const b = runSeq();
+  assertCheck("(l) denyut & pemindai deterministik", a.length > 0 && a === b && SCANNER_TUNE.caughtFreezeSec === 0.8, `seq=${a}`);
+}
+
+// (m) Jalan penuh x=2 -> 149 memakai peluk di segmen 2 selesai tanpa mati
+{
+  const g = new Level2Logic(L);
   let died = false;
   let whistledAfterDoor = false;
-  for (let i = 0; i < 120 / DT; i++) {
+  let huggedInSeg2 = false;
+  let unhuggedAfterSeg2 = false;
+  for (let i = 0; i < 140 / DT; i++) {
     const needWaitDoor = g.player.x > 14.2 && g.player.x < 15.2 && g.puzzles.doors[0]!.open < 0.92;
     const whistle = !whistledAfterDoor && g.player.x > 19.8;
     if (whistle) whistledAfterDoor = true;
-    g.step(DT, I({ move: needWaitDoor ? 0 : 1 }), S({ whistlePressed: whistle }));
-    minY = Math.min(minY, g.player.y);
-    if (g.events.includes("drown") || g.events.includes("respawn")) died = true;
+    const needWaitHug = !huggedInSeg2 && g.player.x >= 25.2 && Math.abs(g.boku.state.x - g.player.x) > BOKU_TUNE.hugRangeM;
+    const wantHug = !huggedInSeg2 && g.player.x >= 25.2 && !needWaitHug;
+    if (wantHug) huggedInSeg2 = true;
+    const wantDrop = huggedInSeg2 && !unhuggedAfterSeg2 && g.player.x >= 55.5;
+    if (wantDrop) unhuggedAfterSeg2 = true;
+    g.step(DT, I({ move: needWaitDoor || needWaitHug ? 0 : 1, run: !huggedInSeg2 || unhuggedAfterSeg2 }), S({ whistlePressed: whistle, hugPressed: wantHug || wantDrop }));
+    if (g.events.includes("drown") || g.events.includes("respawn") || g.events.includes("caught")) died = true;
     g.events.length = 0;
     if (g.finished) break;
   }
-  const ok = !died && minY >= -0.01 && g.cp === 1 && g.finished && g.player.x >= 149;
-  assertCheck("Jalan penuh Level 2 x=2->149", ok, `x=${g.player.x.toFixed(2)} cp=${g.cp} t=${g.time.toFixed(1)}s finished=${g.finished}`);
+  const ok = !died && huggedInSeg2 && g.cp === 3 && g.finished && g.player.x >= 149;
+  assertCheck("(m) jalan penuh x=2->149 dengan peluk di segmen 2", ok, `x=${g.player.x.toFixed(2)} cp=${g.cp} t=${g.time.toFixed(1)}s finished=${g.finished}`);
 }

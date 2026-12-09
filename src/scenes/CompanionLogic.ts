@@ -1,9 +1,10 @@
-// Logika pendamping Boku (murni, tanpa Three.js): AABB + gravitasi, follow/hold/task, melewati celah smallGaps.
+// Logika pendamping Boku (murni, tanpa Three.js): AABB + gravitasi, follow/hold/task/hug, melewati celah smallGaps.
 import type { LevelData, LevelSmallGap } from "../levels/LevelSchema";
-import { BOKU_TUNE } from "../levels/level2Tune";
+import { BOKU_TUNE, LV2_PUZZLE_TUNE } from "../levels/level2Tune";
+import type { CompanionSignals } from "./Level2Input";
 import { type Box, overlap, type PlayerState } from "./PlayerController";
 
-export type BokuMode = "follow" | "hold" | "task";
+export type BokuMode = "follow" | "hold" | "task" | "hug";
 
 export type BokuState = {
   x: number;
@@ -30,21 +31,79 @@ export class CompanionLogic {
     };
   }
 
+  get isHugging(): boolean {
+    return this.state.mode === "hug";
+  }
+
   box(x = this.state.x, y = this.state.y): Box {
     const hw = BOKU_TUNE.lengthM / 2;
     return { id: "boku", x0: x - hw, y0: y, x1: x + hw, y1: y + BOKU_TUNE.heightM };
   }
 
   whistle(anya: PlayerState): void {
+    if (this.state.mode === "hug") this.dropNearAnya(anya);
     this.state.mode = "follow";
     this.state.taskPlateId = null;
     if (this.findAutoTask(anya)) this.taskLatch = true;
   }
 
   hold(): void {
+    if (this.state.mode === "hug") return;
     this.state.mode = "hold";
     this.state.taskPlateId = null;
     this.state.vx = 0;
+  }
+
+  toggleHug(anya: PlayerState): boolean {
+    if (this.state.mode === "hug") {
+      this.dropNearAnya(anya);
+      this.state.mode = "follow";
+      return false;
+    }
+    if (this.state.mode === "task") return false;
+    if (this.state.mode === "hold" && this.isOnPressurePlate()) return false;
+    const dist = Math.hypot(this.state.x - anya.x, this.state.y - anya.y);
+    if (dist > BOKU_TUNE.hugRangeM) return false;
+    this.state.mode = "hug";
+    this.state.taskPlateId = null;
+    this.state.vx = 0;
+    this.state.vy = 0;
+    this.state.grounded = false;
+    this.syncCarriedPose(anya);
+    return true;
+  }
+
+  syncCarriedPose(anya: PlayerState): void {
+    if (this.state.mode !== "hug") return;
+    const hw = BOKU_TUNE.lengthM / 2;
+    const rawX = anya.x + anya.facing * BOKU_TUNE.hugOffsetX;
+    this.state.x = Math.max(this.level.bounds.minX + hw, Math.min(this.level.bounds.maxX - hw, rawX));
+    this.state.y = anya.y + BOKU_TUNE.hugOffsetY;
+    this.state.vx = anya.vx;
+    this.state.vy = 0;
+    this.state.facing = anya.facing;
+    this.state.grounded = false;
+  }
+
+  private dropNearAnya(anya: PlayerState): void {
+    const hw = BOKU_TUNE.lengthM / 2;
+    this.state.x = Math.max(this.level.bounds.minX + hw, Math.min(this.level.bounds.maxX - hw, anya.x));
+    this.state.y = anya.y;
+    this.state.vx = 0;
+    this.state.vy = 0;
+    this.state.grounded = anya.grounded;
+  }
+
+  private isOnPressurePlate(): boolean {
+    const bb = this.box();
+    for (const pl of this.level.pressurePlates ?? []) {
+      const box: Box = {
+        id: pl.id, x0: pl.x, y0: pl.y,
+        x1: pl.x + (pl.w ?? 1), y1: pl.y + LV2_PUZZLE_TUNE.plateTouchTolY,
+      };
+      if (overlap(bb, box)) return true;
+    }
+    return false;
   }
 
   respawnNear(x: number, y: number): void {
@@ -60,9 +119,15 @@ export class CompanionLogic {
     this.taskLatch = false;
   }
 
-  step(dt: number, anya: PlayerState, solids: Box[], signal: { whistlePressed: boolean; holdPressed: boolean }): void {
+  step(dt: number, anya: PlayerState, solids: Box[], signal: CompanionSignals): void {
+    if (signal.hugPressed) this.toggleHug(anya);
     if (signal.whistlePressed) this.whistle(anya);
     else if (signal.holdPressed) this.hold();
+
+    if (this.state.mode === "hug") {
+      this.syncCarriedPose(anya);
+      return;
+    }
 
     const task = this.findAutoTask(anya);
     if (!task) this.taskLatch = false;
@@ -100,7 +165,6 @@ export class CompanionLogic {
     if (Math.abs(this.state.vx) > 0.08) this.state.facing = this.state.vx > 0 ? 1 : -1;
     this.state.vy = Math.max(-BOKU_TUNE.maxFallSpeed, this.state.vy - BOKU_TUNE.gravity * dt);
 
-    // Gerak X + tolak benturan solid (kecuali isGround)
     const nx = Math.max(minX, Math.min(maxX, this.state.x + this.state.vx * dt));
     const bx = this.box(nx, this.state.y + 0.01);
     let resolvedX = nx;
@@ -111,7 +175,6 @@ export class CompanionLogic {
     }
     this.state.x = Math.max(minX, Math.min(maxX, resolvedX));
 
-    // Gerak Y + mendarat di lantai/solid
     const ny = this.state.y + this.state.vy * dt;
     const by = this.box(this.state.x, ny);
     this.state.grounded = false;
@@ -132,7 +195,6 @@ export class CompanionLogic {
     this.state.y = Math.max(this.level.bounds.killY, ny);
   }
 
-  /** Cek apakah Anya berada <= 1,8 m menghadap celah ventilasi, Boku <= 3 m, dan ada pelat di seberang celah. */
   private findAutoTask(anya: PlayerState): { plateId: string; plateCenterX: number } | null {
     const gaps = this.level.smallGaps ?? [];
     const plates = this.level.pressurePlates ?? [];
@@ -158,7 +220,6 @@ export class CompanionLogic {
     return null;
   }
 
-  /** Kembalikan rentang X yang boleh dilewati Boku pada tinggi y=0..0,40 m lewat smallGaps. */
   canPassGap(g: LevelSmallGap): boolean {
     return BOKU_TUNE.heightM <= g.h;
   }

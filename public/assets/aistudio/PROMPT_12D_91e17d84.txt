@@ -1,0 +1,1829 @@
+
+src/levels/level2Tune.ts
+```ts
+// Konstanta TUNE Level 2: Boku, peluk, denyut kalung, pemindai resonansi, pelat, pintu, prop visual, panel dev.
+const TUNE = <T>(v: T): T => v;
+
+export const DEV_PANEL = TUNE(true);
+
+export const DEV_PANEL_TUNE = {
+  topPx: TUNE(48),
+  rightPx: TUNE(14),
+  gapPx: TUNE(6),
+  zIndex: TUNE(35),
+  padY: TUNE(6),
+  padX: TUNE(11),
+  radiusPx: TUNE(6),
+  fontPx: TUNE(12),
+};
+
+export const BOKU_TUNE = {
+  lengthM: TUNE(0.55),
+  heightM: TUNE(0.40),
+  walkSpeed: TUNE(1.6),
+  runSpeed: TUNE(3.2),
+  followSpeedMult: TUNE(1.15),
+  followGapM: TUNE(1.0),
+  gravity: TUNE(24),
+  maxFallSpeed: TUNE(18),
+  groundAccel: TUNE(18),
+  stopEpsM: TUNE(0.12),
+  taskTriggerDistM: TUNE(1.8),
+  taskBokuRangeM: TUNE(3.0),
+  respawnOffsetM: TUNE(1.0),
+  hugRangeM: TUNE(1.2),
+  hugOffsetX: TUNE(0.15),
+  hugOffsetY: TUNE(0.75),
+  hugSpeedK: TUNE(0.75),
+  hugPulseScale: TUNE(0.15),
+  pulseIntervalSec: TUNE(3.0),
+  pulseBrightSec: TUNE(0.6),
+  pulseHaloSizeM: TUNE(0.52),
+  collarLocalPos: TUNE<[number, number, number]>([0.05, 0.37, 0.24]),
+  ventPassZ: TUNE(-1.25),
+  normalZ: TUNE(0.25),
+};
+
+export const SCANNER_TUNE = {
+  defaultHalfWidthM: TUNE(0.9),
+  defaultPeriodSec: TUNE(6.0),
+  defaultEndPauseSec: TUNE(0.6),
+  detectBrightThreshold: TUNE(0.5),
+  caughtFreezeSec: TUNE(0.8),
+  alertBlinkHz: TUNE(10),
+  beamHeightM: TUNE(5.4),
+  beamZ: TUNE(0.05),
+  poolLengthM: TUNE(2.4),
+  poolY: TUNE(0.025),
+  beamBaseAlpha: TUNE(0.26),
+  beamPulseBoost: TUNE(0.22),
+  poolBaseAlpha: TUNE(0.48),
+};
+
+export const LV2_PUZZLE_TUNE = {
+  anyaCrawlH: TUNE(0.5),
+  smallGapHeightM: TUNE(0.5 - 0.08),
+  doorOpenSec: TUNE(0.6),
+  doorSolidThreshold: TUNE(0.9),
+  doorSafePadM: TUNE(0.12),
+  plateDepressY: TUNE(0.03),
+  plateTouchTolY: TUNE(0.25),
+  doorWidthM: TUNE(1.2),
+  doorSlideH: TUNE(2.6),
+  wallHeightM: TUNE(5.5),
+};
+
+export const LV2_PROP_TUNE = {
+  wallDepthM: TUNE(2.4),
+  wallZ: TUNE(-0.2),
+  frameSideW: TUNE(0.14),
+  slabInsetW: TUNE(0.16),
+  slabDepthM: TUNE(1.9),
+  slabZ: TUNE(-0.1),
+  ribStepY: TUNE(0.55),
+  ribH: TUNE(0.05),
+  edgeStripW: TUNE(0.045),
+  edgeStripD: TUNE(0.05),
+  edgeFrontZ: TUNE(1.01),
+  beaconW: TUNE(0.14),
+  beaconH: TUNE(0.36),
+  beaconD: TUNE(0.18),
+  beaconZ: TUNE(0.96),
+  ventBarsStepX: TUNE(0.16),
+  ventBarW: TUNE(0.045),
+  ventBarD: TUNE(0.12),
+  ventFrontZ: TUNE(0.88),
+  plateBasePadW: TUNE(0.14),
+  plateBaseH: TUNE(0.04),
+  plateBaseD: TUNE(1.4),
+  platePadH: TUNE(0.045),
+  platePadD: TUNE(1.2),
+  platePadBaseY: TUNE(0.055),
+  pillarW: TUNE(0.46),
+  pillarH: TUNE(5.5),
+  pillarD: TUNE(0.46),
+  pillarZ: TUNE(-1.65),
+};
+
+export const LV2_KEYS = {
+  whistleCode: "KeyV" as const,
+  holdCode: "KeyB" as const,
+  hugCode: "KeyH" as const,
+};
+
+export const LV2_COLORS = {
+  wallFieldHex: "#0E1A26",
+  edgeGlowHex: "#5E819D",
+  doorBodyHex: "#1C2834",
+  doorFrameHex: "#0E1A26",
+  doorClosedHex: "#FF3B35",
+  doorOpenHex: "#4EE0C6",
+  ventSteelHex: "#0E1A26",
+  ventBarsHex: "#263646",
+  plateBaseHex: "#15212C",
+  plateLineIdleHex: "#284452",
+  plateLineActiveHex: "#4EE0C6",
+  pulseHex: "#6FE3FF",
+  scannerBeamHex: "#4EE0C6",
+  scannerAlertHex: "#B82925",
+};
+```
+
+src/levels/LevelSchema.ts
+```ts
+// Skema TypeScript resmi untuk data level game ANYA (2.5D Stealth-Platformer)
+// Tambahan dari versi kontrak: PropKind "footprints" | "warehouse" | "gate" | "bunker"
+// (dibutuhkan untuk jejak kaki, gudang, gerbang hidrolik, dan terowongan Level 1).
+// Tambahan Prompt 1: LevelSegment.look (bingkai depan, kabut, hujan per segmen).
+// Tambahan Prompt 6A: terrain (titik kontrol medan + zona rata eksplisit).
+import { TERRAIN_TUNE } from "./terrainTune";
+import { createTerrainSampler, type FlatZone, type TerrainControlPoint, type TerrainDef } from "./Terrain";
+
+export type { TerrainControlPoint, FlatZone, TerrainDef };
+export type Vec2 = { x: number; y: number };
+
+export type PlayerDimensions = {
+  standH: number;
+  crouchH: number;
+  crawlH: number;
+};
+
+export type FrameKind = "forest" | "pipes" | "industrial" | "bunker";
+export const FRAME_KINDS: readonly FrameKind[] = ["forest", "pipes", "industrial", "bunker"];
+
+/** Tampilan per segmen (opsional): jenis bingkai depan + pengganti kepadatan kabut/hujan. */
+export type SegmentLook = {
+  frame: FrameKind;
+  fogDensity?: number;
+  rainDensity?: number; // 0..1, pengali jumlah tetes bila look.rain aktif
+  puddleDensity?: number; // 0..1, pengali genangan di parit
+  dripRate?: number; // 0..1, pengali tetesan air dari pipa
+  puddleZones?: { x: number; w: number; z?: number; d?: number }[]; // Prompt 5A
+};
+
+export type LevelSegment = {
+  id: string;
+  name: string;
+  x0: number;
+  x1: number;
+  teaches: string[];
+  look?: SegmentLook;
+};
+
+export type PlatformKind = "ground" | "roof" | "catwalk";
+
+export type LevelPlatform = {
+  id: string;
+  kind: PlatformKind;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  hangableLeftEdge?: boolean;
+};
+
+export type LevelHazard = {
+  id: string;
+  kind: "water";
+  x: number;
+  w: number;
+  depth: number;
+  onEnter: "respawn";
+};
+
+export type PropKind =
+  | "poster_post"
+  | "fence_gap"
+  | "cages"
+  | "barrel"
+  | "sack_pile"
+  | "tower"
+  | "crate"
+  | "truck"
+  | "quarantine_cage"
+  | "drain"
+  | "footprints"
+  | "warehouse"
+  | "gate"
+  | "bunker"
+  | (string & {});
+
+export type InteractableAction = "rescueDog" | "unlockGate";
+
+export type LevelProp = {
+  id: string;
+  kind: PropKind;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  hideSpot?: boolean;
+  pushable?: boolean;
+  crawlUnderClearance?: number;
+  blocksSight?: boolean;
+  interactable?: InteractableAction;
+};
+
+export type LevelSearchlight = {
+  id: string;
+  pivot: Vec2;
+  enabled: boolean;
+  aim: { fromX: number; toX: number; groundY: number };
+  sweepPeriodSec: number;
+  endPauseSec: number;
+  spotRadius: number;
+};
+
+export type LevelSentry = {
+  id: string;
+  enabled: boolean;
+  walkwayY: number;
+  patrol: { xMin: number; xMax: number; speed: number; waitSec: number };
+  vision: { rangeM: number; fovDeg: number; aimDownDeg: number };
+};
+
+export type LevelCheckpoint = { id: string; x: number; y: number };
+
+export type LevelTrigger = {
+  id: string;
+  kind: "gateClose" | "levelEnd";
+  x: number;
+  w: number;
+};
+
+export type LevelRules = {
+  caughtAfterLitSec: number;
+  noiseRadiusM: { run: number; walk: number; sneak: number };
+  respawnFadeSec: number;
+  caughtBy: ("light" | "sentry")[];
+};
+
+export type ParallaxLayer = {
+  id: string;
+  role: "fg_silhouette" | "play" | "bg_haze";
+  parallax: number;
+};
+
+export type XFilesPalette = {
+  fgSilhouetteHex: string;
+  playGroundHex: string;
+  bgFogTopHex: string;
+  bgFogHorizonHex: string;
+  keyLightColdHex: string;
+  rimLightBlueHex: string;
+  playerAccentHex: string;
+  hazardAccentHex: string;
+};
+
+export type LevelLook = {
+  layers: ParallaxLayer[];
+  rain: boolean;
+  fogDensity: number;
+  paletteNote?: string;
+  palette: XFilesPalette;
+  cameraFollow: { lookAheadM: number; viewWidthM: number };
+};
+
+export type LevelMeta = { id?: string; indoor?: boolean };
+export type LevelWeather = { rain?: boolean; puddles?: boolean };
+export type LevelPressurePlate = { id: string; x: number; y: number; w?: number; targetDoorId?: string; by?: "anya" | "boku" | "both" };
+export type LevelDoor = { id: string; x: number; y: number; w: number; h: number; sequence?: string[]; openDurationSec?: number; plateIds?: string[] };
+export type LevelScanner = {
+  id: string; x?: number; y?: number; x0?: number; x1?: number;
+  periodSec?: number; endPauseSec?: number; halfWidthM?: number; rangeM?: number; collarReact?: boolean;
+};
+export type LevelSmallGap = {
+  id: string; x: number; y: number; w: number; h: number;
+  wallH?: number; wallX0?: number; wallX1?: number; doorId?: string; targetPlateId?: string; forActor?: "boku" | "anya";
+};
+export type LevelClimbable = { id: string; x: number; y: number; h: number; kind?: "ladder" | "pipe" };
+export type LevelRisingWater = { id: string; x0: number; x1: number; minY: number; maxY: number; rateMps?: number };
+
+export type LevelData = {
+  id: string;
+  name: string;
+  meta?: LevelMeta;
+  weather?: LevelWeather;
+  bounds: { minX: number; maxX: number; killY: number };
+  player: PlayerDimensions;
+  spawn: Vec2;
+  segments: LevelSegment[];
+  platforms: LevelPlatform[];
+  hazards: LevelHazard[];
+  props: LevelProp[];
+  searchlights: LevelSearchlight[];
+  sentries: LevelSentry[];
+  checkpoints: LevelCheckpoint[];
+  triggers: LevelTrigger[];
+  rules: LevelRules;
+  look: LevelLook;
+  terrain?: TerrainDef;
+  ambient?: { enabled?: boolean };
+  pressurePlates?: LevelPressurePlate[];
+  doors?: LevelDoor[];
+  scanners?: LevelScanner[];
+  smallGaps?: LevelSmallGap[];
+  climbables?: LevelClimbable[];
+  risingWater?: LevelRisingWater;
+};
+
+function assertTerrain(d: LevelData): void {
+  const t = d.terrain;
+  if (!t) return;
+  if (!Array.isArray(t.points) || t.points.length < 2) {
+    throw new Error(`Level ${d.id}: terrain.points minimal 2 titik`);
+  }
+  const segId = t.segmentId ?? "s1";
+  const seg = d.segments.find((s) => s.id === segId);
+  if (!seg) throw new Error(`Level ${d.id}: segmen terrain "${segId}" tidak ditemukan`);
+  for (let i = 0; i < t.points.length; i++) {
+    const pt = t.points[i];
+    if (pt.x < seg.x0 || pt.x > seg.x1) {
+      throw new Error(`Level ${d.id}: titik terrain x=${pt.x} di luar segmen "${segId}" [${seg.x0}, ${seg.x1}]`);
+    }
+    if (Math.abs(pt.y) > TERRAIN_TUNE.maxHeightM + 1e-6) {
+      throw new Error(`Level ${d.id}: tinggi terrain |${pt.y}| melebihi maxHeightM (${TERRAIN_TUNE.maxHeightM})`);
+    }
+    if (i > 0 && pt.x <= t.points[i - 1].x) {
+      throw new Error(`Level ${d.id}: titik terrain harus terurut naik pada x`);
+    }
+  }
+  const sampler = createTerrainSampler(d, true);
+  if (Math.abs(sampler.groundY(seg.x0)) > 1e-4 || Math.abs(sampler.groundY(seg.x1)) > 1e-4) {
+    throw new Error(`Level ${d.id}: tepi terrain harus y=0`);
+  }
+  for (let x = seg.x0; x <= seg.x1; x += 0.1) {
+    const y = sampler.groundY(x);
+    if (Math.abs(y) > TERRAIN_TUNE.maxHeightM + 1e-3) {
+      throw new Error(`Level ${d.id}: kurva terrain di x=${x.toFixed(1)} melewati maxHeightM`);
+    }
+    const { deg } = sampler.slopeDegAt(x);
+    if (deg > TERRAIN_TUNE.maxSlopeDeg + 0.5) {
+      throw new Error(`Level ${d.id}: kemiringan ${deg.toFixed(1)}° di x=${x.toFixed(1)} melebihi maxSlopeDeg (${TERRAIN_TUNE.maxSlopeDeg}°)`);
+    }
+  }
+  for (const fz of sampler.flatZones) {
+    for (let x = fz.x0; x <= fz.x1; x += 0.15) {
+      if (Math.abs(sampler.groundY(x)) > 1e-5) {
+        throw new Error(`Level ${d.id}: zona rata [${fz.x0.toFixed(2)}, ${fz.x1.toFixed(2)}] tidak rata di x=${x.toFixed(2)}`);
+      }
+    }
+  }
+}
+
+/** Validasi ringan saat memuat JSON: gagal cepat bila data rusak. */
+export function assertLevelData(d: LevelData): LevelData {
+  const need = ["platforms", "props", "searchlights", "sentries", "checkpoints", "triggers"] as const;
+  for (const k of need) {
+    if (!Array.isArray(d[k])) throw new Error(`Level ${d.id}: field "${k}" harus array`);
+  }
+  if (d.checkpoints.length === 0) throw new Error(`Level ${d.id}: minimal 1 checkpoint`);
+  const ids = new Set<string>();
+  for (const p of [...d.platforms, ...d.props]) {
+    if (ids.has(p.id)) throw new Error(`Level ${d.id}: id ganda "${p.id}"`);
+    ids.add(p.id);
+    if (p.w < 0 || p.h < 0) throw new Error(`Level ${d.id}: ukuran negatif pada "${p.id}"`);
+  }
+  if (Array.isArray(d.segments)) {
+    for (const s of d.segments) {
+      const l = s.look;
+      if (!l) continue;
+      if (!FRAME_KINDS.includes(l.frame)) throw new Error(`Level ${d.id}: segmen "${s.id}" look.frame tidak dikenal "${String(l.frame)}"`);
+      if (l.fogDensity !== undefined && !(l.fogDensity >= 0)) throw new Error(`Level ${d.id}: segmen "${s.id}" fogDensity harus >= 0`);
+      if (l.rainDensity !== undefined && !(l.rainDensity >= 0 && l.rainDensity <= 1)) throw new Error(`Level ${d.id}: segmen "${s.id}" rainDensity harus 0..1`);
+      if (l.puddleDensity !== undefined && !(l.puddleDensity >= 0 && l.puddleDensity <= 1)) throw new Error(`Level ${d.id}: segmen "${s.id}" puddleDensity harus 0..1`);
+      if (l.dripRate !== undefined && !(l.dripRate >= 0 && l.dripRate <= 1)) throw new Error(`Level ${d.id}: segmen "${s.id}" dripRate harus 0..1`);
+    }
+  }
+  assertTerrain(d);
+  return d;
+}
+```
+
+src/levels/lv2_gema_bawah_tanah.json
+```json
+{
+  "id": "lv2",
+  "name": "Gema di Bawah Tanah",
+  "meta": { "id": "lv2", "indoor": true },
+  "weather": { "rain": false, "puddles": false },
+  "bounds": { "minX": 0, "maxX": 150, "killY": -6 },
+  "player": { "standH": 1.36, "crouchH": 0.9, "crawlH": 0.5 },
+  "spawn": { "x": 2, "y": 0 },
+  "segments": [
+    {
+      "id": "s1",
+      "name": "lorong servis",
+      "x0": 0,
+      "x1": 25,
+      "teaches": ["walk", "crawl", "companion", "pressurePlate"],
+      "look": { "frame": "bunker", "fogDensity": 0.018, "rainDensity": 0, "puddleDensity": 0, "dripRate": 0 }
+    },
+    {
+      "id": "s2",
+      "name": "lorong pemindai",
+      "x0": 25,
+      "x1": 55,
+      "teaches": ["hug", "scanner", "hold"],
+      "look": { "frame": "bunker", "fogDensity": 0.018, "rainDensity": 0, "puddleDensity": 0, "dripRate": 0 }
+    },
+    {
+      "id": "s3",
+      "name": "lorong dalam",
+      "x0": 55,
+      "x1": 150,
+      "teaches": ["walk"],
+      "look": { "frame": "bunker", "fogDensity": 0.018, "rainDensity": 0, "puddleDensity": 0, "dripRate": 0 }
+    }
+  ],
+  "platforms": [
+    { "id": "g1", "kind": "ground", "x": 0, "y": -2, "w": 150, "h": 2 },
+    { "id": "wall_l", "kind": "roof", "x": -1, "y": 0, "w": 1, "h": 6.5 },
+    { "id": "wall_r", "kind": "roof", "x": 150, "y": 0, "w": 1, "h": 6.5 },
+    { "id": "ceil1", "kind": "roof", "x": -1, "y": 5.5, "w": 152, "h": 1.0 }
+  ],
+  "doors": [
+    { "id": "door1", "x": 15.0, "y": 0, "w": 1.2, "h": 5.5, "openDurationSec": 0.6, "plateIds": ["plate1"] }
+  ],
+  "smallGaps": [
+    {
+      "id": "vent1",
+      "x": 16.2,
+      "y": 0,
+      "w": 0.8,
+      "h": 0.42,
+      "wallH": 5.5,
+      "wallX0": 15.0,
+      "wallX1": 17.0,
+      "doorId": "door1",
+      "targetPlateId": "plate1",
+      "forActor": "boku"
+    }
+  ],
+  "pressurePlates": [
+    { "id": "plate1", "x": 18.5, "y": 0, "w": 1.0, "targetDoorId": "door1", "by": "both" }
+  ],
+  "scanners": [
+    { "id": "s1", "x0": 28, "x1": 38, "periodSec": 6.0, "endPauseSec": 0.6, "halfWidthM": 0.9 },
+    { "id": "s2", "x0": 42, "x1": 52, "periodSec": 8.0, "endPauseSec": 0.6, "halfWidthM": 0.9 }
+  ],
+  "hazards": [],
+  "props": [
+    { "id": "col_s2_1", "kind": "lv2_pillar", "x": 27.2, "y": 0, "w": 0.46, "h": 5.5 },
+    { "id": "col_s2_2", "kind": "lv2_pillar", "x": 34.0, "y": 0, "w": 0.46, "h": 5.5 },
+    { "id": "col_s2_3", "kind": "lv2_pillar", "x": 40.8, "y": 0, "w": 0.46, "h": 5.5 },
+    { "id": "col_s2_4", "kind": "lv2_pillar", "x": 47.6, "y": 0, "w": 0.46, "h": 5.5 },
+    { "id": "col_s2_5", "kind": "lv2_pillar", "x": 54.0, "y": 0, "w": 0.46, "h": 5.5 }
+  ],
+  "searchlights": [],
+  "sentries": [],
+  "checkpoints": [
+    { "id": "cp0", "x": 2, "y": 0 },
+    { "id": "cp1", "x": 18, "y": 0 },
+    { "id": "cp2", "x": 26, "y": 0 },
+    { "id": "cp3", "x": 40, "y": 0 }
+  ],
+  "triggers": [
+    { "id": "t_end", "kind": "levelEnd", "x": 149, "w": 1 }
+  ],
+  "rules": {
+    "caughtAfterLitSec": 0.4,
+    "noiseRadiusM": { "run": 6, "walk": 2.5, "sneak": 0.8 },
+    "respawnFadeSec": 1.2,
+    "caughtBy": []
+  },
+  "look": {
+    "layers": [
+      { "id": "fg", "role": "fg_silhouette", "parallax": 1.25 },
+      { "id": "play", "role": "play", "parallax": 1.0 },
+      { "id": "bg", "role": "bg_haze", "parallax": 0.4 }
+    ],
+    "rain": false,
+    "fogDensity": 0.018,
+    "paletteNote": "Koridor bawah tanah gelap biru-malam dengan aksen neon cyan-hijau redup.",
+    "palette": {
+      "fgSilhouetteHex": "#040910",
+      "playGroundHex": "#0E1A26",
+      "bgFogTopHex": "#040910",
+      "bgFogHorizonHex": "#233B52",
+      "keyLightColdHex": "#52A89C",
+      "rimLightBlueHex": "#233B52",
+      "playerAccentHex": "#8C3632",
+      "hazardAccentHex": "#3E998D"
+    },
+    "cameraFollow": { "lookAheadM": 2.2, "viewWidthM": 15 }
+  }
+}
+```
+
+src/levels/PropBuildersLv2.ts
+```ts
+// Pembangun prop visual Level 2 (didaftarkan lewat registerPropBuilder): pintu hidrolik, jeruji ventilasi, pelat, pilar.
+import * as THREE from "three";
+import { registerPropBuilder } from "./LevelLoader";
+import type { LevelProp } from "./LevelSchema";
+import { LV2_COLORS as C, LV2_PROP_TUNE as P, LV2_PUZZLE_TUNE as T } from "./level2Tune";
+import { toon } from "../scenes/ToonKit";
+
+function box(w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z);
+  return m;
+}
+
+export function buildLv2Door(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const frameMat = toon(C.doorFrameHex, 0.35, C.edgeGlowHex);
+  const slabMat = toon(C.doorBodyHex, 0.45, C.edgeGlowHex);
+  const edgeMat = new THREE.MeshBasicMaterial({ color: C.edgeGlowHex });
+  const doorH = T.doorSlideH;
+  const topH = Math.max(P.frameSideW, p.h - doorH);
+
+  g.add(box(P.frameSideW, p.h, P.wallDepthM, frameMat, P.frameSideW / 2, p.h / 2, P.wallZ));
+  g.add(box(P.frameSideW, p.h, P.wallDepthM, frameMat, p.w - P.frameSideW / 2, p.h / 2, P.wallZ));
+  g.add(box(p.w, topH, P.wallDepthM, frameMat, p.w / 2, doorH + topH / 2, P.wallZ));
+
+  g.add(box(P.edgeStripW, p.h, P.edgeStripD, edgeMat, P.edgeStripW / 2, p.h / 2, P.edgeFrontZ));
+  g.add(box(P.edgeStripW, p.h, P.edgeStripD, edgeMat, p.w - P.edgeStripW / 2, p.h / 2, P.edgeFrontZ));
+  g.add(box(p.w, P.edgeStripW, P.edgeStripD, edgeMat, p.w / 2, doorH, P.edgeFrontZ));
+
+  const slab = new THREE.Group();
+  const slabW = p.w - P.slabInsetW;
+  slab.add(box(slabW, doorH, P.slabDepthM, slabMat, p.w / 2, doorH / 2, P.slabZ));
+  slab.add(box(P.edgeStripW, doorH, P.edgeStripD, edgeMat, P.slabInsetW / 2, doorH / 2, P.edgeFrontZ - P.edgeStripD));
+  slab.add(box(P.edgeStripW, doorH, P.edgeStripD, edgeMat, p.w - P.slabInsetW / 2, doorH / 2, P.edgeFrontZ - P.edgeStripD));
+  slab.add(box(slabW, P.edgeStripW, P.edgeStripD, edgeMat, p.w / 2, P.edgeStripW / 2, P.edgeFrontZ - P.edgeStripD));
+  for (let y = P.ribStepY; y < doorH; y += P.ribStepY) {
+    slab.add(box(slabW, P.ribH, P.slabDepthM + P.edgeStripD, frameMat, p.w / 2, y, P.slabZ));
+  }
+  g.add(slab);
+
+  const statusMat = new THREE.MeshBasicMaterial({ color: C.doorClosedHex });
+  g.add(box(P.beaconW, P.beaconH, P.beaconD, statusMat, -P.beaconW / 2, doorH + P.beaconH, P.beaconZ));
+  g.add(box(P.beaconW, P.beaconH, P.beaconD, statusMat, p.w + P.beaconW / 2, doorH + P.beaconH, P.beaconZ));
+
+  g.userData.slab = slab;
+  g.userData.statusMat = statusMat;
+  g.userData.slideH = doorH - P.slabInsetW;
+  return g;
+}
+
+export function buildLv2Vent(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const wallMat = toon(C.ventSteelHex, 0.35, C.edgeGlowHex);
+  const barMat = toon(C.ventBarsHex, 0.45, C.edgeGlowHex);
+  const edgeMat = new THREE.MeshBasicMaterial({ color: C.edgeGlowHex });
+  const gapH = p.crawlUnderClearance ?? T.smallGapHeightM;
+  const grilleH = Math.max(P.frameSideW, T.doorSlideH - gapH);
+  const ventTop = gapH + grilleH;
+  const wallAboveH = Math.max(P.frameSideW, p.h - ventTop);
+
+  g.add(box(p.w, wallAboveH, P.wallDepthM, wallMat, p.w / 2, ventTop + wallAboveH / 2, P.wallZ));
+  g.add(box(P.frameSideW, grilleH, P.wallDepthM, wallMat, P.frameSideW / 2, gapH + grilleH / 2, P.wallZ));
+  g.add(box(P.frameSideW, grilleH, P.wallDepthM, wallMat, p.w - P.frameSideW / 2, gapH + grilleH / 2, P.wallZ));
+
+  g.add(box(p.w, P.edgeStripW, P.edgeStripD, edgeMat, p.w / 2, gapH, P.edgeFrontZ));
+  g.add(box(p.w, P.edgeStripW, P.edgeStripD, edgeMat, p.w / 2, ventTop, P.edgeFrontZ));
+  g.add(box(P.edgeStripW, p.h, P.edgeStripD, edgeMat, p.w - P.edgeStripW / 2, p.h / 2, P.edgeFrontZ));
+
+  for (let x = P.ventBarsStepX; x < p.w - P.frameSideW; x += P.ventBarsStepX) {
+    g.add(box(P.ventBarW, grilleH, P.ventBarD, barMat, x, gapH + grilleH / 2, P.ventFrontZ));
+    g.add(box(P.edgeStripW / 2, grilleH, P.edgeStripD / 2, edgeMat, x, gapH + grilleH / 2, P.ventFrontZ + P.ventBarD / 2));
+  }
+  return g;
+}
+
+export function buildLv2Plate(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const baseMat = toon(C.plateBaseHex, 0.3, C.edgeGlowHex);
+  const glowMat = new THREE.MeshBasicMaterial({ color: C.plateLineIdleHex });
+
+  g.add(box(p.w + P.plateBasePadW, P.plateBaseH, P.plateBaseD, baseMat, p.w / 2, P.plateBaseH / 2, 0));
+  const pad = new THREE.Group();
+  pad.position.y = P.platePadBaseY;
+  pad.add(box(p.w, P.platePadH, P.platePadD, toon(C.ventBarsHex, 0.45, C.edgeGlowHex), p.w / 2, 0, 0));
+  pad.add(box(p.w - P.edgeStripW * 2, P.edgeStripW / 2, P.edgeStripD, glowMat, p.w / 2, P.platePadH / 2, P.platePadD / 2 - P.edgeStripD));
+  pad.add(box(p.w - P.edgeStripW * 2, P.edgeStripW / 2, P.edgeStripD, glowMat, p.w / 2, P.platePadH / 2, -P.platePadD / 2 + P.edgeStripD));
+  g.add(pad);
+
+  g.userData.pad = pad;
+  g.userData.glowMat = glowMat;
+  g.userData.baseY = P.platePadBaseY;
+  return g;
+}
+
+export function buildLv2Pillar(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const bodyMat = toon(C.wallFieldHex, 0.3, C.edgeGlowHex);
+  const edgeMat = new THREE.MeshBasicMaterial({ color: C.edgeGlowHex });
+  const w = p.w || P.pillarW;
+  const h = p.h || P.pillarH;
+  g.add(box(w, h, P.pillarD, bodyMat, w / 2, h / 2, P.pillarZ));
+  g.add(box(P.edgeStripW, h, P.edgeStripD, edgeMat, w / 2, h / 2, P.pillarZ + P.pillarD / 2));
+  return g;
+}
+
+let registered = false;
+export function registerLv2PropBuilders(): void {
+  if (registered) return;
+  registered = true;
+  registerPropBuilder("lv2_door", (p) => buildLv2Door(p));
+  registerPropBuilder("lv2_vent", (p) => buildLv2Vent(p));
+  registerPropBuilder("lv2_plate", (p) => buildLv2Plate(p));
+  registerPropBuilder("lv2_pillar", (p) => buildLv2Pillar(p));
+}
+```
+
+src/scenes/ResonancePulse.ts
+```ts
+// Keadaan denyut kalung Boku yang deterministik terhadap waktu simulasi (dipakai BokuPulse & ResonanceScanner).
+import { BOKU_TUNE } from "../levels/level2Tune";
+
+export class ResonancePulse {
+  muffled = false;
+  private lastTimeSec = 0;
+
+  update(timeSec: number): void {
+    this.lastTimeSec = timeSec;
+  }
+
+  rawBright(timeSec = this.lastTimeSec): number {
+    const interval = BOKU_TUNE.pulseIntervalSec;
+    const brightSec = BOKU_TUNE.pulseBrightSec;
+    const phase = ((timeSec % interval) + interval) % interval;
+    if (phase >= brightSec) return 0;
+    return Math.sin((Math.PI * phase) / brightSec);
+  }
+
+  bright(timeSec = this.lastTimeSec): number {
+    const raw = this.rawBright(timeSec);
+    return this.muffled ? raw * BOKU_TUNE.hugPulseScale : raw;
+  }
+}
+```
+
+src/scenes/BokuPulse.ts
+```ts
+// Halo denyut kalung Boku: mesh aditif kecil (bukan lampu) mengikuti ResonancePulse dan posisi kalung.
+import * as THREE from "three";
+import { BOKU_TUNE, LV2_COLORS } from "../levels/level2Tune";
+import { rgba } from "./GlowKit";
+import type { ResonancePulse } from "./ResonancePulse";
+import { radialTexture } from "./ToonKit";
+
+export class BokuPulse {
+  private anchor = new THREE.Object3D();
+  private mesh: THREE.Mesh;
+  private mat: THREE.MeshBasicMaterial;
+  private tex: THREE.Texture;
+  private worldPos = new THREE.Vector3();
+
+  constructor(scene: THREE.Scene, dogRoot: THREE.Object3D) {
+    this.anchor.position.set(...BOKU_TUNE.collarLocalPos);
+    dogRoot.add(this.anchor);
+    this.tex = radialTexture(rgba(LV2_COLORS.pulseHex, 0.95));
+    this.mat = new THREE.MeshBasicMaterial({
+      map: this.tex,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0,
+      fog: false,
+    });
+    this.mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(BOKU_TUNE.pulseHaloSizeM, BOKU_TUNE.pulseHaloSizeM),
+      this.mat,
+    );
+    this.mesh.renderOrder = 4;
+    this.mesh.frustumCulled = false;
+    scene.add(this.mesh);
+  }
+
+  update(pulse: ResonancePulse): void {
+    this.anchor.getWorldPosition(this.worldPos);
+    this.mesh.position.copy(this.worldPos);
+    const k = pulse.bright();
+    if (k > 0) {
+      this.mat.opacity = 0.85 * k;
+      this.mesh.scale.setScalar(0.75 + 0.55 * k);
+    } else {
+      this.mat.opacity = 0;
+    }
+  }
+
+  dispose(): void {
+    this.mesh.removeFromParent();
+    this.mesh.geometry.dispose();
+    this.mat.dispose();
+    this.tex.dispose();
+  }
+}
+```
+
+src/scenes/ResonanceScanner.ts
+```ts
+// Pemindai resonansi Level 2 (murni, tanpa Three.js): pita bergerak bolak-balik deterministik, deteksi denyut kalung Boku.
+import type { LevelData, LevelScanner } from "../levels/LevelSchema";
+import { SCANNER_TUNE as T } from "../levels/level2Tune";
+import type { ResonancePulse } from "./ResonancePulse";
+
+export type ScannerRuntime = {
+  def: LevelScanner;
+  x0: number;
+  x1: number;
+  periodSec: number;
+  endPauseSec: number;
+  halfWidthM: number;
+  x: number;
+  triggered: boolean;
+};
+
+export function scannerBandX(s: { x0: number; x1: number; periodSec: number; endPauseSec: number }, timeSec: number): number {
+  const half = s.periodSec / 2;
+  const travel = Math.max(0.01, half - s.endPauseSec);
+  const ph = ((timeSec % s.periodSec) + s.periodSec) % s.periodSec;
+  const forward = ph < half;
+  const local = forward ? ph : ph - half;
+  const k = Math.min(1, local / travel);
+  const e = 0.5 - 0.5 * Math.cos(Math.PI * k);
+  const u = forward ? e : 1 - e;
+  return s.x0 + (s.x1 - s.x0) * u;
+}
+
+export class ResonanceScanner {
+  readonly items: ScannerRuntime[];
+
+  constructor(level: LevelData) {
+    this.items = (level.scanners ?? []).map((def) => {
+      const x0 = def.x0 ?? def.x ?? 0;
+      const x1 = def.x1 ?? def.x ?? x0;
+      return {
+        def,
+        x0,
+        x1,
+        periodSec: def.periodSec ?? T.defaultPeriodSec,
+        endPauseSec: def.endPauseSec ?? T.defaultEndPauseSec,
+        halfWidthM: def.halfWidthM ?? T.defaultHalfWidthM,
+        x: x0,
+        triggered: false,
+      };
+    });
+  }
+
+  update(timeSec: number, bokuX: number, pulse: ResonancePulse): boolean {
+    let detected = false;
+    const activePulse = !pulse.muffled && pulse.bright(timeSec) > T.detectBrightThreshold;
+    for (const s of this.items) {
+      s.x = scannerBandX(s, timeSec);
+      s.triggered = activePulse && Math.abs(s.x - bokuX) <= s.halfWidthM;
+      if (s.triggered) detected = true;
+    }
+    return detected;
+  }
+
+  clearAlert(): void {
+    for (const s of this.items) s.triggered = false;
+  }
+}
+```
+
+src/scenes/ScannerView.ts
+```ts
+// Tampilan visual pemindai resonansi Level 2: pita vertikal translucent aditif + kolam cahaya lantai (tanpa lampu).
+import * as THREE from "three";
+import { LV2_COLORS as C, SCANNER_TUNE as T } from "../levels/level2Tune";
+import { rgba } from "./GlowKit";
+import type { ResonancePulse } from "./ResonancePulse";
+import type { ScannerRuntime } from "./ResonanceScanner";
+import { radialTexture } from "./ToonKit";
+
+type BandMesh = {
+  beam: THREE.Mesh;
+  beamMat: THREE.MeshBasicMaterial;
+  pool: THREE.Mesh;
+  poolMat: THREE.MeshBasicMaterial;
+};
+
+export class ScannerView {
+  private group = new THREE.Group();
+  private bands: BandMesh[] = [];
+  private beamGeo: THREE.PlaneGeometry;
+  private poolTex: THREE.Texture;
+
+  constructor(scene: THREE.Scene, scanners: readonly ScannerRuntime[]) {
+    this.beamGeo = new THREE.PlaneGeometry(1, T.beamHeightM);
+    this.poolTex = radialTexture(rgba("#FFFFFF", 0.9));
+    for (const s of scanners) {
+      const width = s.halfWidthM * 2;
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: C.scannerBeamHex,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        opacity: T.beamBaseAlpha,
+        fog: false,
+      });
+      const beam = new THREE.Mesh(this.beamGeo, beamMat);
+      beam.scale.set(width, 1, 1);
+      beam.position.set(s.x, T.beamHeightM / 2, T.beamZ);
+      beam.renderOrder = 3;
+
+      const poolMat = new THREE.MeshBasicMaterial({
+        map: this.poolTex,
+        color: C.scannerBeamHex,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        depthWrite: false,
+        opacity: T.poolBaseAlpha,
+        fog: false,
+      });
+      const pool = new THREE.Mesh(new THREE.PlaneGeometry(width, T.poolLengthM), poolMat);
+      pool.rotation.x = -Math.PI / 2;
+      pool.position.set(s.x, T.poolY, T.beamZ);
+      pool.renderOrder = 3;
+
+      this.group.add(beam, pool);
+      this.bands.push({ beam, beamMat, pool, poolMat });
+    }
+    scene.add(this.group);
+  }
+
+  update(scanners: readonly ScannerRuntime[], pulse: ResonancePulse, alertTimeSec: number): void {
+    const bright = pulse.bright();
+    const blinkOn = alertTimeSec >= 0 && Math.floor(alertTimeSec * T.alertBlinkHz) % 2 === 0;
+    for (let i = 0; i < scanners.length; i++) {
+      const s = scanners[i]!;
+      const b = this.bands[i];
+      if (!b) continue;
+      b.beam.position.x = s.x;
+      b.pool.position.x = s.x;
+      if (s.triggered) {
+        b.beamMat.color.set(blinkOn ? C.scannerAlertHex : C.scannerBeamHex);
+        b.poolMat.color.set(blinkOn ? C.scannerAlertHex : C.scannerBeamHex);
+        b.beamMat.opacity = blinkOn ? T.beamBaseAlpha + T.beamPulseBoost : T.beamBaseAlpha * 0.5;
+        b.poolMat.opacity = blinkOn ? T.poolBaseAlpha : T.poolBaseAlpha * 0.4;
+      } else {
+        b.beamMat.color.set(C.scannerBeamHex);
+        b.poolMat.color.set(C.scannerBeamHex);
+        b.beamMat.opacity = T.beamBaseAlpha + bright * T.beamPulseBoost;
+        b.poolMat.opacity = T.poolBaseAlpha + bright * T.beamPulseBoost;
+      }
+    }
+  }
+
+  dispose(): void {
+    for (const b of this.bands) {
+      b.pool.geometry.dispose();
+      b.poolMat.dispose();
+      b.beamMat.dispose();
+    }
+    this.bands.length = 0;
+    this.beamGeo.dispose();
+    this.poolTex.dispose();
+    this.group.removeFromParent();
+  }
+}
+```
+
+src/scenes/Level2Input.ts
+```ts
+// Input isyarat pendamping Level 2 (Siul = KeyV, Tahan = KeyB, Peluk = KeyH) + 3 tombol ikon sentuh tanpa teks.
+import { LV2_KEYS } from "../levels/level2Tune";
+import { ListenerBag } from "./ListenerBag";
+
+export type CompanionSignals = { whistlePressed: boolean; holdPressed: boolean; hugPressed: boolean };
+
+export class Level2Input {
+  private whistleLatch = false;
+  private holdLatch = false;
+  private hugLatch = false;
+  private bag = new ListenerBag();
+  private addedBtns: HTMLElement[] = [];
+
+  constructor(host: HTMLElement) {
+    this.bag.on(window, "keydown", (ev) => {
+      const e = ev as KeyboardEvent;
+      if (e.repeat) return;
+      if (e.code === LV2_KEYS.whistleCode) this.whistleLatch = true;
+      else if (e.code === LV2_KEYS.holdCode) this.holdLatch = true;
+      else if (e.code === LV2_KEYS.hugCode) this.hugLatch = true;
+    });
+    const ui = host.querySelector(".touch-ui");
+    if (ui) this.attachTouchButtons(ui);
+  }
+
+  private attachTouchButtons(ui: Element): void {
+    const svg = (d: string) =>
+      `<svg viewBox="0 0 24 24" width="24" height="24"><path d="${d}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    const mk = (aria: string, icon: string, rightPx: number, bottomPx: number, onTrigger: () => void) => {
+      const el = document.createElement("button");
+      el.className = "tbtn";
+      el.style.cssText = `right:calc(max(16px, env(safe-area-inset-right)) + ${rightPx}px);bottom:calc(${bottomPx}px + env(safe-area-inset-bottom));width:52px;height:52px;`;
+      el.setAttribute("aria-label", aria);
+      el.innerHTML = icon;
+      this.bag.on(el, "pointerdown", (ev) => { ev.preventDefault(); el.classList.add("on"); onTrigger(); });
+      const up = (ev: Event) => { ev.preventDefault(); el.classList.remove("on"); };
+      this.bag.on(el, "pointerup", up);
+      this.bag.on(el, "pointercancel", up);
+      this.bag.on(el, "pointerleave", up);
+      this.bag.on(el, "contextmenu", (ev) => ev.preventDefault());
+      ui.appendChild(el);
+      this.addedBtns.push(el);
+    };
+    mk("siul", svg("M3 11h5l4-4v10l-4-4H3zM16 9a4 4 0 010 6M19 7a7 7 0 010 10"), 14, 184, () => (this.whistleLatch = true));
+    mk("tahan", svg("M6 5v14M10 4v12M14 4v12M18 7v9a4 4 0 01-4 4H9a3 3 0 01-3-3"), 76, 184, () => (this.holdLatch = true));
+    mk("peluk", svg("M12 20s-7-4.5-7-10a4 4 0 017-2.6A4 4 0 0119 10c0 5.5-7 10-7 10z"), 138, 184, () => (this.hugLatch = true));
+  }
+
+  readSignals(): CompanionSignals {
+    const out = { whistlePressed: this.whistleLatch, holdPressed: this.holdLatch, hugPressed: this.hugLatch };
+    this.whistleLatch = false;
+    this.holdLatch = false;
+    this.hugLatch = false;
+    return out;
+  }
+
+  dispose(): void {
+    this.bag.removeAll();
+    for (const el of this.addedBtns) el.remove();
+    this.addedBtns.length = 0;
+  }
+}
+```
+
+src/scenes/CompanionLogic.ts
+```ts
+// Logika pendamping Boku (murni, tanpa Three.js): AABB + gravitasi, follow/hold/task/hug, melewati celah smallGaps.
+import type { LevelData, LevelSmallGap } from "../levels/LevelSchema";
+import { BOKU_TUNE, LV2_PUZZLE_TUNE } from "../levels/level2Tune";
+import type { CompanionSignals } from "./Level2Input";
+import { type Box, overlap, type PlayerState } from "./PlayerController";
+
+export type BokuMode = "follow" | "hold" | "task" | "hug";
+
+export type BokuState = {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: 1 | -1;
+  grounded: boolean;
+  mode: BokuMode;
+  taskTargetX: number;
+  taskPlateId: string | null;
+};
+
+export class CompanionLogic {
+  readonly state: BokuState;
+  private taskLatch = false;
+
+  constructor(private level: LevelData) {
+    const hw = BOKU_TUNE.lengthM / 2;
+    const x = Math.max(level.bounds.minX + hw, level.spawn.x - BOKU_TUNE.followGapM);
+    this.state = {
+      x, y: level.spawn.y, vx: 0, vy: 0, facing: 1, grounded: true,
+      mode: "follow", taskTargetX: x, taskPlateId: null,
+    };
+  }
+
+  get isHugging(): boolean {
+    return this.state.mode === "hug";
+  }
+
+  box(x = this.state.x, y = this.state.y): Box {
+    const hw = BOKU_TUNE.lengthM / 2;
+    return { id: "boku", x0: x - hw, y0: y, x1: x + hw, y1: y + BOKU_TUNE.heightM };
+  }
+
+  whistle(anya: PlayerState): void {
+    if (this.state.mode === "hug") this.dropNearAnya(anya);
+    this.state.mode = "follow";
+    this.state.taskPlateId = null;
+    if (this.findAutoTask(anya)) this.taskLatch = true;
+  }
+
+  hold(): void {
+    if (this.state.mode === "hug") return;
+    this.state.mode = "hold";
+    this.state.taskPlateId = null;
+    this.state.vx = 0;
+  }
+
+  toggleHug(anya: PlayerState): boolean {
+    if (this.state.mode === "hug") {
+      this.dropNearAnya(anya);
+      this.state.mode = "follow";
+      return false;
+    }
+    if (this.state.mode === "task") return false;
+    if (this.state.mode === "hold" && this.isOnPressurePlate()) return false;
+    const dist = Math.hypot(this.state.x - anya.x, this.state.y - anya.y);
+    if (dist > BOKU_TUNE.hugRangeM) return false;
+    this.state.mode = "hug";
+    this.state.taskPlateId = null;
+    this.state.vx = 0;
+    this.state.vy = 0;
+    this.state.grounded = false;
+    this.syncCarriedPose(anya);
+    return true;
+  }
+
+  syncCarriedPose(anya: PlayerState): void {
+    if (this.state.mode !== "hug") return;
+    const hw = BOKU_TUNE.lengthM / 2;
+    const rawX = anya.x + anya.facing * BOKU_TUNE.hugOffsetX;
+    this.state.x = Math.max(this.level.bounds.minX + hw, Math.min(this.level.bounds.maxX - hw, rawX));
+    this.state.y = anya.y + BOKU_TUNE.hugOffsetY;
+    this.state.vx = anya.vx;
+    this.state.vy = 0;
+    this.state.facing = anya.facing;
+    this.state.grounded = false;
+  }
+
+  private dropNearAnya(anya: PlayerState): void {
+    const hw = BOKU_TUNE.lengthM / 2;
+    this.state.x = Math.max(this.level.bounds.minX + hw, Math.min(this.level.bounds.maxX - hw, anya.x));
+    this.state.y = anya.y;
+    this.state.vx = 0;
+    this.state.vy = 0;
+    this.state.grounded = anya.grounded;
+  }
+
+  private isOnPressurePlate(): boolean {
+    const bb = this.box();
+    for (const pl of this.level.pressurePlates ?? []) {
+      const box: Box = {
+        id: pl.id, x0: pl.x, y0: pl.y,
+        x1: pl.x + (pl.w ?? 1), y1: pl.y + LV2_PUZZLE_TUNE.plateTouchTolY,
+      };
+      if (overlap(bb, box)) return true;
+    }
+    return false;
+  }
+
+  respawnNear(x: number, y: number): void {
+    const hw = BOKU_TUNE.lengthM / 2;
+    const bx = Math.max(this.level.bounds.minX + hw, Math.min(this.level.bounds.maxX - hw, x - BOKU_TUNE.respawnOffsetM));
+    this.state.x = bx;
+    this.state.y = y;
+    this.state.vx = 0;
+    this.state.vy = 0;
+    this.state.grounded = true;
+    this.state.mode = "follow";
+    this.state.taskPlateId = null;
+    this.taskLatch = false;
+  }
+
+  step(dt: number, anya: PlayerState, solids: Box[], signal: CompanionSignals): void {
+    if (signal.hugPressed) this.toggleHug(anya);
+    if (signal.whistlePressed) this.whistle(anya);
+    else if (signal.holdPressed) this.hold();
+
+    if (this.state.mode === "hug") {
+      this.syncCarriedPose(anya);
+      return;
+    }
+
+    const task = this.findAutoTask(anya);
+    if (!task) this.taskLatch = false;
+    else if (this.state.mode === "follow" && !this.taskLatch) {
+      this.state.mode = "task";
+      this.state.taskTargetX = task.plateCenterX;
+      this.state.taskPlateId = task.plateId;
+    }
+
+    const hw = BOKU_TUNE.lengthM / 2;
+    const minX = this.level.bounds.minX + hw;
+    const maxX = this.level.bounds.maxX - hw;
+    let targetVx = 0;
+
+    if (this.state.mode === "task") {
+      const diff = this.state.taskTargetX - this.state.x;
+      if (Math.abs(diff) <= BOKU_TUNE.stopEpsM) {
+        this.state.x = Math.max(minX, Math.min(maxX, this.state.taskTargetX));
+        this.state.vx = 0;
+        this.state.mode = "hold";
+      } else {
+        targetVx = Math.sign(diff) * BOKU_TUNE.runSpeed;
+      }
+    } else if (this.state.mode === "follow") {
+      const tx = Math.max(minX, Math.min(maxX, anya.x - anya.facing * BOKU_TUNE.followGapM));
+      const diff = tx - this.state.x;
+      if (Math.abs(diff) > BOKU_TUNE.stopEpsM) {
+        const cap = Math.min(BOKU_TUNE.runSpeed, Math.max(BOKU_TUNE.walkSpeed, Math.abs(anya.vx) * BOKU_TUNE.followSpeedMult));
+        targetVx = Math.sign(diff) * Math.min(cap, Math.abs(diff) * 4);
+      }
+    }
+
+    const acc = BOKU_TUNE.groundAccel * dt;
+    this.state.vx += Math.max(-acc, Math.min(acc, targetVx - this.state.vx));
+    if (Math.abs(this.state.vx) > 0.08) this.state.facing = this.state.vx > 0 ? 1 : -1;
+    this.state.vy = Math.max(-BOKU_TUNE.maxFallSpeed, this.state.vy - BOKU_TUNE.gravity * dt);
+
+    const nx = Math.max(minX, Math.min(maxX, this.state.x + this.state.vx * dt));
+    const bx = this.box(nx, this.state.y + 0.01);
+    let resolvedX = nx;
+    for (const s of solids) {
+      if (s.isGround || !overlap(bx, s)) continue;
+      resolvedX = nx > this.state.x ? Math.min(resolvedX, s.x0 - hw - 1e-4) : Math.max(resolvedX, s.x1 + hw + 1e-4);
+      this.state.vx = 0;
+    }
+    this.state.x = Math.max(minX, Math.min(maxX, resolvedX));
+
+    const ny = this.state.y + this.state.vy * dt;
+    const by = this.box(this.state.x, ny);
+    this.state.grounded = false;
+    for (const s of solids) {
+      if (!overlap(by, s)) continue;
+      if (this.state.vy <= 0 && this.state.y >= s.y1 - 0.08) {
+        this.state.y = s.y1;
+        this.state.vy = 0;
+        this.state.grounded = true;
+        return;
+      }
+      if (this.state.vy > 0) {
+        this.state.y = s.y0 - BOKU_TUNE.heightM - 1e-4;
+        this.state.vy = 0;
+        return;
+      }
+    }
+    this.state.y = Math.max(this.level.bounds.killY, ny);
+  }
+
+  private findAutoTask(anya: PlayerState): { plateId: string; plateCenterX: number } | null {
+    const gaps = this.level.smallGaps ?? [];
+    const plates = this.level.pressurePlates ?? [];
+    if (!gaps.length || !plates.length) return null;
+    if (Math.abs(this.state.x - anya.x) > BOKU_TUNE.taskBokuRangeM) return null;
+
+    for (const g of gaps) {
+      if (BOKU_TUNE.heightM > g.h) continue;
+      const gx0 = g.wallX0 ?? g.x;
+      const gx1 = g.wallX1 ?? (g.x + g.w);
+      const mid = (gx0 + gx1) / 2;
+      const dist = anya.x < gx0 ? gx0 - anya.x : anya.x > gx1 ? anya.x - gx1 : 0;
+      const facingGap = (anya.x < gx0 && anya.facing === 1) || (anya.x > gx1 && anya.facing === -1);
+      if (dist > BOKU_TUNE.taskTriggerDistM || !facingGap) continue;
+
+      const plate = plates.find((pl) => {
+        if (g.targetPlateId && pl.id !== g.targetPlateId) return false;
+        const pc = pl.x + (pl.w ?? 1) / 2;
+        return (pc - mid) * (anya.x - mid) < 0;
+      });
+      if (plate) return { plateId: plate.id, plateCenterX: plate.x + (plate.w ?? 1) / 2 };
+    }
+    return null;
+  }
+
+  canPassGap(g: LevelSmallGap): boolean {
+    return BOKU_TUNE.heightM <= g.h;
+  }
+}
+```
+
+src/scenes/Level2Logic.ts
+```ts
+// Simulasi alur Level 2 (murni, tanpa Three.js): Anya, Boku (peluk), denyut kalung, pemindai, pelat, pintu, checkpoint.
+import type { LevelData } from "../levels/LevelSchema";
+import { BOKU_TUNE, LV2_PUZZLE_TUNE, SCANNER_TUNE } from "../levels/level2Tune";
+import { createTerrainSampler, type TerrainSampler } from "../levels/Terrain";
+import { CompanionLogic } from "./CompanionLogic";
+import type { CompanionSignals } from "./Level2Input";
+import { Level2Puzzles } from "./Level2Puzzles";
+import { type Box, createPlayer, PlayerController, type PlayerInput, type PlayerState, type Pushable } from "./PlayerController";
+import { ResonancePulse } from "./ResonancePulse";
+import { ResonanceScanner } from "./ResonanceScanner";
+
+export type Level2Event = "checkpoint" | "levelEnd" | "jump" | "land" | "respawn" | "drown" | "caught";
+
+const NO_SIG: CompanionSignals = { whistlePressed: false, holdPressed: false, hugPressed: false };
+
+export class Level2Logic {
+  readonly ctrl: PlayerController;
+  readonly terrain: TerrainSampler;
+  readonly boku: CompanionLogic;
+  readonly pulse: ResonancePulse;
+  readonly scanners: ResonanceScanner;
+  readonly puzzles: Level2Puzzles;
+  player: PlayerState;
+  crates: Pushable[] = [];
+  time = 0;
+  cp = -1;
+  fade = 0;
+  finished = false;
+  caughtT = -1;
+  events: Level2Event[] = [];
+  private fadeT = -1;
+  private solidsStatic: Box[];
+
+  constructor(readonly level: LevelData) {
+    this.terrain = createTerrainSampler(level);
+    this.ctrl = new PlayerController(level.player, this.terrain);
+    this.player = createPlayer(level.spawn.x, level.spawn.y);
+    this.boku = new CompanionLogic(level);
+    this.pulse = new ResonancePulse();
+    this.scanners = new ResonanceScanner(level);
+    this.puzzles = new Level2Puzzles(level);
+    this.solidsStatic = buildSolids(level);
+    this.scanners.update(0, this.boku.state.x, this.pulse);
+  }
+
+  solids(): Box[] {
+    const out = this.solidsStatic.slice();
+    for (const d of this.puzzles.doors) {
+      if (this.puzzles.isDoorSolid(d)) {
+        out.push({ id: d.def.id, x0: d.def.x, y0: d.def.y, x1: d.def.x + d.def.w, y1: d.def.y + d.def.h });
+      }
+    }
+    for (const g of this.level.smallGaps ?? []) {
+      const door = g.doorId ? this.puzzles.doors.find((d) => d.def.id === g.doorId) : undefined;
+      if (!door || this.puzzles.isDoorSolid(door)) {
+        out.push({
+          id: g.id,
+          x0: g.wallX0 ?? g.x,
+          y0: g.y + g.h,
+          x1: g.wallX1 ?? (g.x + g.w),
+          y1: g.y + (g.wallH ?? LV2_PUZZLE_TUNE.wallHeightM),
+        });
+      }
+    }
+    return out;
+  }
+
+  solidsForBoku(): Box[] {
+    const out = this.solidsStatic.slice();
+    const gaps = this.level.smallGaps ?? [];
+    for (const g of gaps) {
+      const y0 = this.boku.canPassGap(g) ? g.y + g.h : g.y;
+      out.push({
+        id: g.id,
+        x0: g.wallX0 ?? g.x,
+        y0,
+        x1: g.wallX1 ?? (g.x + g.w),
+        y1: g.y + (g.wallH ?? LV2_PUZZLE_TUNE.wallHeightM),
+      });
+    }
+    for (const d of this.puzzles.doors) {
+      if (!this.puzzles.isDoorSolid(d)) continue;
+      const bypassed = gaps.some((g) => g.doorId === d.def.id && this.boku.canPassGap(g));
+      if (!bypassed) out.push({ id: d.def.id, x0: d.def.x, y0: d.def.y, x1: d.def.x + d.def.w, y1: d.def.y + d.def.h });
+    }
+    return out;
+  }
+
+  step(dt: number, inp: PlayerInput, signals: CompanionSignals = NO_SIG): void {
+    if (this.finished) return;
+    if (this.caughtT >= 0) {
+      this.caughtT += dt;
+      if (this.caughtT >= SCANNER_TUNE.caughtFreezeSec) {
+        this.caughtT = -1;
+        this.respawn();
+      }
+      return;
+    }
+    this.time += dt;
+    this.pulse.update(this.time);
+    if (this.fadeT >= 0) return this.stepFade(dt);
+
+    const p = this.player;
+    const prevX = p.x;
+    const wasGrounded = p.grounded;
+    if (inp.jumpPressed && p.grounded) this.events.push("jump");
+    this.ctrl.step(p, inp, dt, this.solids(), this.crates, this.level.bounds);
+    if (!wasGrounded && p.grounded) this.events.push("land");
+
+    if (this.boku.isHugging) {
+      p.vx *= BOKU_TUNE.hugSpeedK;
+      const moved = p.x - prevX;
+      if (!p.climb && moved !== 0) {
+        p.x = Math.max(this.level.bounds.minX, Math.min(this.level.bounds.maxX, prevX + moved * BOKU_TUNE.hugSpeedK));
+      }
+    }
+
+    this.boku.step(dt, p, this.solidsForBoku(), signals);
+    this.pulse.muffled = this.boku.isHugging;
+    this.puzzles.step(dt, p, this.ctrl.height(p.pose), this.boku.state, this.crates);
+
+    if (this.scanners.update(this.time, this.boku.state.x, this.pulse)) {
+      this.caughtT = 0;
+      this.events.push("caught");
+      return;
+    }
+
+    this.stepCheckpoints();
+    this.stepTriggers();
+    if (p.y < this.level.bounds.killY) {
+      this.events.push("drown");
+      this.fadeT = 0;
+    }
+  }
+
+  private stepCheckpoints(): void {
+    const p = this.player;
+    const cps = this.level.checkpoints;
+    for (let i = this.cp + 1; i < cps.length; i++) {
+      if (p.x >= cps[i].x && p.grounded && Math.abs(p.y - cps[i].y) < 0.6) {
+        this.cp = i;
+        this.events.push("checkpoint");
+      }
+    }
+  }
+
+  private stepTriggers(): void {
+    const p = this.player;
+    for (const t of this.level.triggers) {
+      if (t.kind === "levelEnd" && p.x >= t.x && !this.finished) {
+        this.finished = true;
+        this.events.push("levelEnd");
+      }
+    }
+  }
+
+  private stepFade(dt: number): void {
+    const dur = this.level.rules.respawnFadeSec;
+    const before = this.fadeT;
+    this.fadeT += dt;
+    if (before < dur / 2 && this.fadeT >= dur / 2) this.respawn();
+    this.fade = this.fadeT < dur / 2 ? this.fadeT / (dur / 2) : Math.max(0, 1 - (this.fadeT - dur / 2) / (dur / 2));
+    if (this.fadeT >= dur) {
+      this.fadeT = -1;
+      this.fade = 0;
+    }
+  }
+
+  respawn(): void {
+    const c = this.level.checkpoints[Math.max(0, this.cp)];
+    Object.assign(this.player, createPlayer(c.x, c.y));
+    this.boku.respawnNear(c.x, c.y);
+    this.pulse.muffled = false;
+    this.caughtT = -1;
+    this.scanners.clearAlert();
+    this.events.push("respawn");
+  }
+
+  warpTo(cpIndex: number): void {
+    this.cp = Math.max(0, Math.min(this.level.checkpoints.length - 1, cpIndex));
+    this.respawn();
+  }
+}
+
+function buildSolids(level: LevelData): Box[] {
+  const out: Box[] = [];
+  for (const pl of level.platforms) {
+    if (pl.kind === "catwalk") continue;
+    out.push({
+      id: pl.id, x0: pl.x, y0: pl.y, x1: pl.x + pl.w, y1: pl.y + pl.h,
+      hangLeft: pl.hangableLeftEdge, isGround: pl.kind === "ground",
+    });
+  }
+  return out;
+}
+```
+
+src/scenes/Level2Scene.ts
+```ts
+// Orkestrator Level 2: kamera, Anya sprite 2D, Boku (DogProxy + peluk + denyut kalung), pemindai, puzzle, dispose penuh.
+import * as THREE from "three";
+import { CAMERA_TUNE, RENDER_TUNE } from "../levels/levelConfig";
+import { LIGHT_TUNE } from "../levels/lightTune";
+import { POLISH_TUNE } from "../levels/polishTune";
+import { type LoadedLevel, loadLevel } from "../levels/LevelLoader";
+import { registerLv2PropBuilders } from "../levels/PropBuildersLv2";
+import { AnyaActorSlot } from "./AnyaActorSlot";
+import { AtmosphereFX } from "./AtmosphereFX";
+import type { AudioFX } from "./AudioFX";
+import { BokuPulse } from "./BokuPulse";
+import { CameraFeel } from "./CameraFeel";
+import { blob, resetContactShadows } from "./ContactShadows";
+import { ensureFilmOverlay } from "./FilmOverlay";
+import type { InputControls } from "./InputControls";
+import { InsidePostFX, postFxWanted } from "./InsidePostFX";
+import { bokuVentZ, buildLevel2AnyaPose, buildLevel2Tunnel, initLevel2Renderer, syncLevel2Blobs, syncLevel2Puzzles } from "./Level2Build";
+import { Level2Input } from "./Level2Input";
+import { Level2Lights } from "./Level2Lights";
+import { Level2Logic } from "./Level2Logic";
+import type { SceneHooks } from "./Level1Scene";
+import { ListenerBag } from "./ListenerBag";
+import { DogProxy } from "./ProxyActors";
+import { ScannerView } from "./ScannerView";
+import { disposeScene } from "./SceneDispose";
+import { blendedLook, segmentWeights, type ViewInfo } from "./SegmentLook";
+import { applyRendererShadows, setShadows, shadowTier } from "./ShadowKit";
+
+const STEP = 1 / 120;
+
+export class Level2Scene {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(30, 1, 0.5, 400);
+  readonly logic: Level2Logic;
+  private loaded: LoadedLevel;
+  private atmo: AtmosphereFX;
+  private lights: Level2Lights;
+  private feel: CameraFeel;
+  private anya: AnyaActorSlot;
+  private dog: DogProxy;
+  private pulse: BokuPulse;
+  private scannerView: ScannerView;
+  private anyaBlob: THREE.Mesh;
+  private bokuBlob: THREE.Mesh;
+  private lv2Input: Level2Input;
+  private camX: number; private camY: number; private viewH = 8;
+  private acc = 0; private last = 0; private stepDist = 0;
+  private running = false; private endFade = -1;
+  private fx: InsidePostFX | null = null;
+  private w: number[] = [];
+  private view: ViewInfo = { camX: 0, camY: 0, playerX: 0, tanHalfW: 0.37, time: 0, bottomSlope: -0.286 };
+  private listeners = new ListenerBag();
+  private disposed = false;
+
+  constructor(private host: HTMLElement, levelJson: unknown, private input: InputControls, private audio: AudioFX, private hooks: SceneHooks) {
+    this.renderer = initLevel2Renderer(host, RENDER_TUNE.maxPixelRatio);
+    applyRendererShadows(this.renderer);
+    registerLv2PropBuilders();
+    this.loaded = loadLevel(levelJson);
+    const data = this.loaded.data, pal = data.look.palette;
+    this.logic = new Level2Logic(data);
+    this.scene.add(this.loaded.root);
+    this.atmo = new AtmosphereFX(this.scene, data, { depthStack: false, softRays: false, drips: false, alarmXs: null });
+    this.feel = new CameraFeel(data.spawn.x, data.spawn.y);
+    buildLevel2Tunnel(this.scene, data.bounds.minX, data.bounds.maxX);
+    this.lights = new Level2Lights(this.scene);
+    ensureFilmOverlay(host);
+    this.lv2Input = new Level2Input(host);
+    this.anyaBlob = blob(LIGHT_TUNE.anyaBlob[0], LIGHT_TUNE.anyaBlob[1]);
+    this.bokuBlob = blob(LIGHT_TUNE.dogBlob[0], LIGHT_TUNE.dogBlob[1]);
+    this.scene.add(this.anyaBlob, this.bokuBlob);
+    this.anya = new AnyaActorSlot(this.scene, pal.playerAccentHex, pal.rimLightBlueHex, data.player, () => {
+      if (!this.running && !this.disposed) { this.syncVisuals(0); this.renderStill(); }
+    });
+    this.anya.setLeashVisible(false);
+    this.dog = new DogProxy(pal.rimLightBlueHex);
+    setShadows(this.dog.root, true, false);
+    this.scene.add(this.dog.root);
+    this.pulse = new BokuPulse(this.scene, this.dog.root);
+    this.scannerView = new ScannerView(this.scene, this.logic.scanners.items);
+    this.camX = data.spawn.x; this.camY = data.spawn.y;
+    this.listeners.on(window, "resize", () => this.resize());
+    this.resize(); this.updateCamera(0); this.syncVisuals(0);
+    if (postFxWanted()) {
+      const w = host.clientWidth || innerWidth, h = host.clientHeight || innerHeight;
+      InsidePostFX.create(this.renderer, this.scene, this.camera, w, h).then((f) => (this.disposed ? f?.dispose() : (this.fx = f)));
+    }
+  }
+
+  resize(): void {
+    const w = this.host.clientWidth || innerWidth, h = this.host.clientHeight || innerHeight;
+    this.renderer.setSize(w, h); this.fx?.setSize(w, h);
+    const aspect = w / h;
+    this.viewH = Math.min(this.loaded.data.look.cameraFollow.viewWidthM / aspect, CAMERA_TUNE.maxViewHeightM);
+    this.camera.aspect = aspect;
+    this.camera.fov = (2 * Math.atan(this.viewH / 2 / CAMERA_TUNE.distance) * 180) / Math.PI;
+    this.camera.updateProjectionMatrix();
+  }
+
+  start(): void {
+    if (this.running || this.disposed) return;
+    this.running = true; this.last = performance.now();
+    const loop = (t: number) => {
+      if (!this.running || this.disposed) return;
+      const dt = Math.min(0.05, (t - this.last) / 1000);
+      this.last = t; this.frame(dt); requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+
+  renderStill(): void {
+    if (this.disposed) return;
+    this.updateCamera(1); this.syncVisuals(0);
+    const p = this.logic.player;
+    this.atmo.follow(p.x, p.y); this.lights.assign(p.x);
+    this.atmo.update(0.016, this.camX, this.camY + 2, performance.now() / 1000, false, this.updateView());
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private updateView(): ViewInfo {
+    const c = this.camera, v = this.view;
+    c.updateMatrixWorld();
+    v.camX = c.position.x; v.camY = c.position.y; v.playerX = this.logic.player.x;
+    v.tanHalfW = Math.tan(THREE.MathUtils.degToRad(c.fov / 2)) * c.aspect; v.time = this.logic.time;
+    return v;
+  }
+
+  private frame(dt: number): void {
+    let inp = this.input.read();
+    let sig = this.lv2Input.readSignals();
+    this.acc += dt;
+    while (this.acc >= STEP) {
+      this.logic.step(STEP, inp, sig);
+      inp = { ...inp, jumpPressed: false, actionPressed: false };
+      sig = { whistlePressed: false, holdPressed: false, hugPressed: false };
+      this.acc -= STEP;
+    }
+    this.handleEvents(inp.run); this.updateCamera(dt); this.syncVisuals(dt);
+    const p = this.logic.player;
+    this.atmo.follow(p.x, p.y); this.lights.assign(p.x);
+    this.atmo.update(dt, this.camX, this.camY + 2, this.logic.time, false, this.updateView());
+    this.hooks.setLit(0);
+    if (this.endFade >= 0) {
+      this.endFade += dt / 2.5; this.hooks.setFade(Math.min(1, this.endFade));
+      if (this.endFade >= 1.2) { this.running = false; this.hooks.onEnd(); }
+    } else this.hooks.setFade(this.logic.fade);
+    if (this.fx) this.fx.render(); else this.renderer.render(this.scene, this.camera);
+  }
+
+  private handleEvents(run: boolean): void {
+    const L = this.logic;
+    for (const e of L.events) {
+      if (e === "checkpoint") this.audio.checkpoint();
+      else if (e === "drown") this.audio.splash();
+      else if (e === "levelEnd") this.endFade = 0;
+      else if (e === "land") this.audio.step(false);
+    }
+    L.events.length = 0;
+    const p = L.player;
+    if (p.grounded && !p.climb && L.caughtT < 0) {
+      this.stepDist += Math.abs(p.vx) / 60;
+      const stride = p.pose === "stand" ? (run ? 0.75 : 0.55) : 0.45;
+      if (this.stepDist > stride) { this.stepDist = 0; this.audio.step(p.pose !== "stand"); }
+    }
+  }
+
+  private syncVisuals(dt: number): void {
+    const p = this.logic.player, b = this.logic.boku.state, fog = this.scene.fog as THREE.FogExp2 | null;
+    if (fog) fog.density = blendedLook(this.loaded.data, segmentWeights(this.loaded.data, p.x, this.w)).fog;
+    this.anya.update(buildLevel2AnyaPose(p, this.camera.position.x, this.camera.position.z, fog, LIGHT_TUNE.actorFogK), dt);
+    const bz = b.mode === "hug" ? 0 : bokuVentZ(this.loaded, this.logic.puzzles, b.x);
+    this.dog.update({
+      x: b.x, y: b.y, vx: b.vx, facing: b.facing, pose: bz < 0 ? "crawl" : "stand",
+      grounded: b.grounded, pushing: false, climbing: false, frozen: b.mode === "hold" || b.mode === "hug",
+    }, dt);
+    this.dog.root.position.z = bz;
+    this.dog.root.updateMatrixWorld(true);
+    this.pulse.update(this.logic.pulse);
+    this.scannerView.update(this.logic.scanners.items, this.logic.pulse, this.logic.caughtT);
+    syncLevel2Puzzles(this.loaded, this.logic.puzzles);
+    syncLevel2Blobs(
+      this.anyaBlob, this.bokuBlob, shadowTier() !== "off", p.x, p.y, p.pose === "crawl",
+      b.x, b.y, bz, LIGHT_TUNE.anyaBlob, LIGHT_TUNE.jumpFadeM, LIGHT_TUNE.jumpShrink,
+    );
+    if (b.mode === "hug") this.bokuBlob.visible = false;
+  }
+
+  private updateCamera(dt: number): void {
+    const p = this.logic.player, cf = this.loaded.data.look.cameraFollow;
+    this.feel.update(dt, p.x, p.y, p.vx, p.facing, cf.lookAheadM);
+    this.camX = this.feel.x; this.camY = this.feel.y; this.feel.breath(this.logic.time);
+    const { minX, maxX } = this.loaded.data.bounds;
+    const cx = Math.max(minX + 5, Math.min(maxX - 5, this.camX)) + this.feel.bx;
+    const lookY = this.camY + CAMERA_TUNE.lookAtAbovePlayer + this.feel.by;
+    const sh = CAMERA_TUNE.lookAtAbovePlayer - (POLISH_TUNE.footScreenFrac - 0.5) * this.viewH;
+    this.camera.position.set(cx, this.camY + CAMERA_TUNE.heightAbovePlayer + 0.4 + this.feel.by - sh, CAMERA_TUNE.distance);
+    this.camera.lookAt(cx, lookY - sh, 0);
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true; this.running = false;
+    this.listeners.removeAll(); this.lv2Input.dispose();
+    this.pulse.dispose(); this.scannerView.dispose();
+    this.fx?.dispose(); this.fx = null;
+    this.audio.dispose(); this.anya.dispose();
+    disposeScene(this.scene); resetContactShadows();
+    this.renderer.dispose(); this.renderer.forceContextLoss(); this.renderer.domElement.remove();
+  }
+}
+```
+
+tools/simulateLv2.ts
+```ts
+// Uji headless Level 2 (12B + 12C + 12D): uji (a)–(m) Boku, peluk, denyut, pemindai resonansi, dan jalan penuh x=2→149.
+// Jalankan: npx tsx tools/simulateLv2.ts
+import level from "../src/levels/lv2_gema_bawah_tanah.json";
+import { assertLevelData, type LevelData } from "../src/levels/LevelSchema";
+import { BOKU_TUNE, SCANNER_TUNE } from "../src/levels/level2Tune";
+import type { CompanionSignals } from "../src/scenes/Level2Input";
+import { Level2Logic } from "../src/scenes/Level2Logic";
+import { overlap, type PlayerInput } from "../src/scenes/PlayerController";
+
+const L = assertLevelData(level as LevelData);
+const DT = 1 / 120;
+const I = (o: Partial<PlayerInput> = {}): PlayerInput => ({
+  move: 0, run: false, crouch: false, jumpPressed: false, actionPressed: false, ...o,
+});
+const S = (o: Partial<CompanionSignals> = {}): CompanionSignals => ({
+  whistlePressed: false, holdPressed: false, hugPressed: false, ...o,
+});
+
+function assertCheck(name: string, pass: boolean, detail: string) {
+  console.log(`${pass ? "✔" : "✘"} ${name}: ${detail}`);
+  if (!pass) process.exitCode = 1;
+}
+
+// (a) Anya merangkak ke celah ventilasi DITOLAK (x tidak melewati 15)
+{
+  const g = new Level2Logic(L);
+  g.boku.hold();
+  g.player.x = 13.0;
+  for (let i = 0; i < 6 / DT; i++) g.step(DT, I({ move: 1, crouch: true }));
+  assertCheck("(a) Anya merangkak ditolak celah", g.player.x < 15 && g.player.x > 14.5, `x=${g.player.x.toFixed(3)}`);
+}
+
+// (b)–(d) Boku menyeberang otomatis, tekan pelat, pintu terbuka, Anya lewat ke x=25, lalu Siul -> Boku kembali & pintu menutup
+{
+  const g = new Level2Logic(L);
+  g.player.x = 13.8;
+  g.boku.state.x = 12.8;
+  for (let i = 0; i < 6 / DT; i++) {
+    g.step(DT, g.player.x < 14.5 ? I({ move: 1 }) : I({ move: 0 }));
+    if (g.puzzles.plates[0]!.pressed && g.puzzles.doors[0]!.open >= 0.99) break;
+  }
+  const bPass = g.boku.state.mode === "hold" && g.puzzles.plates[0]!.pressed && g.boku.state.x > 18;
+  assertCheck("(b) Boku otomatis menyeberang & tekan pelat", bPass, `mode=${g.boku.state.mode} x=${g.boku.state.x.toFixed(2)} pressed=${g.puzzles.plates[0]!.pressed}`);
+
+  let minY = g.player.y;
+  for (let i = 0; i < 10 / DT; i++) {
+    g.step(DT, I({ move: 1, run: true }));
+    minY = Math.min(minY, g.player.y);
+    if (g.player.x >= 25) break;
+  }
+  const cPass = g.player.x >= 25 && minY >= -0.01 && g.puzzles.doors[0]!.open >= 0.9;
+  assertCheck("(c) pintu terbuka & Anya lewat ke x=25", cPass, `x=${g.player.x.toFixed(2)} doorOpen=${g.puzzles.doors[0]!.open.toFixed(2)} minY=${minY.toFixed(3)}`);
+
+  g.step(DT, I(), S({ whistlePressed: true }));
+  for (let i = 0; i < 6 / DT; i++) g.step(DT, I());
+  const dPass = g.boku.state.mode === "follow" && g.boku.state.x > 21 && !g.puzzles.plates[0]!.pressed && g.puzzles.doors[0]!.open <= 0.01;
+  assertCheck("(d) Siul kembalikan Boku & pintu menutup", dPass, `bokuX=${g.boku.state.x.toFixed(2)} doorOpen=${g.puzzles.doors[0]!.open.toFixed(2)}`);
+}
+
+// (e) Tidak ada softlock: Boku di sisi B, Anya di sisi A dengan pintu tertutup, Boku tetap bisa kembali lewat celah
+{
+  const g = new Level2Logic(L);
+  g.player.x = 13.2;
+  g.player.facing = 1;
+  g.boku.state.x = 19.0;
+  g.boku.hold();
+  g.puzzles.doors[0]!.open = 0;
+  g.step(DT, I(), S({ whistlePressed: true }));
+  for (let i = 0; i < 6 / DT; i++) g.step(DT, I());
+  assertCheck("(e) anti-softlock Boku kembali lewat celah", g.boku.state.x < 15 && g.puzzles.doors[0]!.open === 0, `bokuX=${g.boku.state.x.toFixed(2)} doorOpen=${g.puzzles.doors[0]!.open.toFixed(2)}`);
+}
+
+// (f) Setelah respawn / warpTo tiap checkpoint, Anya di tanah pada x checkpoint, tidak mati, dan Boku <= 2 m
+{
+  const g = new Level2Logic(L);
+  for (let idx = 0; idx < L.checkpoints.length; idx++) {
+    const cp = L.checkpoints[idx]!;
+    g.player.x = cp.x + 7;
+    g.player.y = cp.y + 1.5;
+    g.boku.state.x = cp.x - 10;
+    g.boku.hold();
+    g.warpTo(idx);
+    const dist = Math.abs(g.boku.state.x - g.player.x);
+    const alive = g.player.y >= L.bounds.killY && g.player.vy === 0 && g.player.grounded;
+    const ok = alive && g.player.x === cp.x && g.player.y === cp.y && dist <= 2;
+    assertCheck(`(f) warpTo CP ${idx}`, ok, `anya=(${g.player.x},${g.player.y}) grounded=${g.player.grounded} bokuX=${g.boku.state.x} dist=${dist.toFixed(2)}`);
+  }
+}
+
+// (g) Boku tidak menembus dinding selama 60 detik simulasi acak
+{
+  const g = new Level2Logic(L);
+  let seed = 1337;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  let penetrated = false;
+  let minY = g.boku.state.y;
+  const solids = g.solidsForBoku().filter((s) => !s.isGround);
+  for (let i = 0; i < 60 / DT; i++) {
+    const stepIdx = i % 90 === 0;
+    const inp = I({ move: stepIdx ? (rnd() < 0.5 ? 1 : -1) : (i % 180 < 90 ? 1 : -1), run: rnd() > 0.4, crouch: rnd() > 0.7 });
+    const sig = S({ whistlePressed: i % 360 === 120, holdPressed: i % 360 === 240 });
+    g.step(DT, inp, sig);
+    minY = Math.min(minY, g.boku.state.y);
+    const bb = g.boku.box();
+    if (g.boku.state.x < L.bounds.minX + BOKU_TUNE.lengthM / 2 - 1e-3 || g.boku.state.x > L.bounds.maxX - BOKU_TUNE.lengthM / 2 + 1e-3) penetrated = true;
+    for (const s of solids) if (overlap({ ...bb, x0: bb.x0 + 2e-3, x1: bb.x1 - 2e-3, y0: bb.y0 + 2e-3, y1: bb.y1 - 2e-3 }, s)) penetrated = true;
+  }
+  assertCheck("(g) 60s simulasi acak tanpa tembus dinding", !penetrated && minY >= -0.001, `penetrated=${penetrated} minY=${minY.toFixed(4)}`);
+}
+
+// (h) Anya dan Boku (follow) di zona s1 saat denyut terang & pita dekat Boku -> ketahuan -> respawn CP terakhir
+{
+  const g = new Level2Logic(L);
+  g.warpTo(2); // CP 2 di x=26
+  let caught = false;
+  let respawned = false;
+  for (let i = 0; i < 12 / DT; i++) {
+    g.step(DT, I({ move: 1 }));
+    if (g.events.includes("caught")) caught = true;
+    if (g.events.includes("respawn")) { respawned = true; break; }
+    g.events.length = 0;
+  }
+  const dist = Math.abs(g.boku.state.x - g.player.x);
+  const ok = caught && respawned && g.player.x === L.checkpoints[2]!.x && dist <= 2;
+  assertCheck("(h) ketahuan pemindai s1 & respawn CP", ok, `caught=${caught} respawned=${respawned} x=${g.player.x} bokuDist=${dist.toFixed(2)}`);
+}
+
+// (i) Dengan peluk aktif Anya melewati s1 dan s2 tanpa ketahuan
+{
+  const g = new Level2Logic(L);
+  g.warpTo(2);
+  g.step(DT, I(), S({ hugPressed: true }));
+  let caught = false;
+  for (let i = 0; i < 20 / DT; i++) {
+    g.step(DT, I({ move: 1, run: true }));
+    if (g.events.includes("caught")) caught = true;
+    g.events.length = 0;
+    if (g.player.x >= 55) break;
+  }
+  assertCheck("(i) peluk aktif lewati s1 & s2 tanpa ketahuan", !caught && g.player.x >= 55 && g.boku.isHugging, `x=${g.player.x.toFixed(2)} caught=${caught} hug=${g.boku.isHugging}`);
+}
+
+// (j) Boku Tahan di x<27, Anya berjalan sendirian melewati s1 dan s2 tanpa ketahuan
+{
+  const g = new Level2Logic(L);
+  g.warpTo(2);
+  g.boku.state.x = 26.2;
+  g.step(DT, I(), S({ holdPressed: true }));
+  let caught = false;
+  for (let i = 0; i < 20 / DT; i++) {
+    g.step(DT, I({ move: 1, run: true }));
+    if (g.events.includes("caught")) caught = true;
+    g.events.length = 0;
+    if (g.player.x >= 55) break;
+  }
+  assertCheck("(j) Boku Tahan di x<27, Anya lewati s1 & s2", !caught && g.player.x >= 55 && g.boku.state.x < 27, `anyaX=${g.player.x.toFixed(2)} bokuX=${g.boku.state.x.toFixed(2)} caught=${caught}`);
+}
+
+// (k) Peluk: Boku <= 1,2 m digendong, kecepatan Anya x0,75, turunkan -> follow, ditolak bila > 1,2 m
+{
+  const g = new Level2Logic(L);
+  g.boku.state.x = g.player.x + 2.5;
+  g.boku.hold();
+  g.step(DT, I(), S({ hugPressed: true }));
+  const rejectFar = !g.boku.isHugging;
+
+  g.boku.state.x = g.player.x - 0.9;
+  g.boku.state.mode = "follow";
+  g.step(DT, I(), S({ hugPressed: true }));
+  const accepted = g.boku.isHugging && g.pulse.muffled;
+
+  const x0 = g.player.x;
+  for (let i = 0; i < 60; i++) g.step(DT, I({ move: 1 }));
+  const vxHug = g.player.vx;
+  const dxHug = g.player.x - x0;
+
+  g.step(DT, I(), S({ hugPressed: true }));
+  const dropped = !g.boku.isHugging && g.boku.state.mode === "follow" && !g.pulse.muffled;
+  const x1 = g.player.x;
+  for (let i = 0; i < 60; i++) g.step(DT, I({ move: 1 }));
+  const vxFree = g.player.vx;
+  const dxFree = g.player.x - x1;
+  const ratioOk = Math.abs(vxHug / vxFree - BOKU_TUNE.hugSpeedK) < 0.02 && Math.abs(dxHug / dxFree - BOKU_TUNE.hugSpeedK) < 0.02;
+  assertCheck("(k) peluk jarak, speed x0.75, dan turunkan", rejectFar && accepted && dropped && ratioOk, `far=${rejectFar} acc=${accepted} drop=${dropped} ratio=${(vxHug / vxFree).toFixed(3)}`);
+}
+
+// (l) Denyut deterministik: dua simulasi identik menghasilkan urutan ketahuan yang sama
+{
+  const runSeq = () => {
+    const g = new Level2Logic(L);
+    g.warpTo(2);
+    const stamps: string[] = [];
+    for (let i = 0; i < 15 / DT; i++) {
+      g.step(DT, I({ move: g.player.x < 33 ? 1 : 0 }));
+      for (const e of g.events) if (e === "caught" || e === "respawn") stamps.push(`${e}@${i}`);
+      g.events.length = 0;
+    }
+    return stamps.join(",");
+  };
+  const a = runSeq();
+  const b = runSeq();
+  assertCheck("(l) denyut & pemindai deterministik", a.length > 0 && a === b && SCANNER_TUNE.caughtFreezeSec === 0.8, `seq=${a}`);
+}
+
+// (m) Jalan penuh x=2 -> 149 memakai peluk di segmen 2 selesai tanpa mati
+{
+  const g = new Level2Logic(L);
+  let died = false;
+  let whistledAfterDoor = false;
+  let huggedInSeg2 = false;
+  let unhuggedAfterSeg2 = false;
+  for (let i = 0; i < 140 / DT; i++) {
+    const needWaitDoor = g.player.x > 14.2 && g.player.x < 15.2 && g.puzzles.doors[0]!.open < 0.92;
+    const whistle = !whistledAfterDoor && g.player.x > 19.8;
+    if (whistle) whistledAfterDoor = true;
+    const wantHug = !huggedInSeg2 && g.player.x >= 25.2 && Math.abs(g.boku.state.x - g.player.x) <= BOKU_TUNE.hugRangeM;
+    if (wantHug) huggedInSeg2 = true;
+    const wantDrop = huggedInSeg2 && !unhuggedAfterSeg2 && g.player.x >= 55.5;
+    if (wantDrop) unhuggedAfterSeg2 = true;
+    g.step(DT, I({ move: needWaitDoor ? 0 : 1, run: !huggedInSeg2 || unhuggedAfterSeg2 }), S({ whistlePressed: whistle, hugPressed: wantHug || wantDrop }));
+    if (g.events.includes("drown") || g.events.includes("respawn") || g.events.includes("caught")) died = true;
+    g.events.length = 0;
+    if (g.finished) break;
+  }
+  const ok = !died && huggedInSeg2 && g.cp === 3 && g.finished && g.player.x >= 149;
+  assertCheck("(m) jalan penuh x=2->149 dengan peluk di segmen 2", ok, `x=${g.player.x.toFixed(2)} cp=${g.cp} t=${g.time.toFixed(1)}s finished=${g.finished}`);
+}
+```
+

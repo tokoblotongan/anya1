@@ -1,12 +1,13 @@
-// Input isyarat pendamping Level 2 (Siul = KeyV, Tahan = KeyB) + 2 tombol ikon sentuh tanpa teks, lewat ListenerBag.
+// Input isyarat pendamping Level 2 (Siul = KeyV, Tahan = KeyB, Peluk = KeyH) + 3 tombol ikon sentuh tanpa teks.
 import { LV2_KEYS } from "../levels/level2Tune";
 import { ListenerBag } from "./ListenerBag";
 
-export type CompanionSignals = { whistlePressed: boolean; holdPressed: boolean };
+export type CompanionSignals = { whistlePressed: boolean; holdPressed: boolean; hugPressed: boolean };
 
 export class Level2Input {
   private whistleLatch = false;
   private holdLatch = false;
+  private hugLatch = false;
   private bag = new ListenerBag();
   private addedBtns: HTMLElement[] = [];
 
@@ -16,6 +17,7 @@ export class Level2Input {
       if (e.repeat) return;
       if (e.code === LV2_KEYS.whistleCode) this.whistleLatch = true;
       else if (e.code === LV2_KEYS.holdCode) this.holdLatch = true;
+      else if (e.code === LV2_KEYS.hugCode) this.hugLatch = true;
     });
     const ui = host.querySelector(".touch-ui");
     if (ui) this.attachTouchButtons(ui);
@@ -41,12 +43,14 @@ export class Level2Input {
     };
     mk("siul", svg("M3 11h5l4-4v10l-4-4H3zM16 9a4 4 0 010 6M19 7a7 7 0 010 10"), 14, 184, () => (this.whistleLatch = true));
     mk("tahan", svg("M6 5v14M10 4v12M14 4v12M18 7v9a4 4 0 01-4 4H9a3 3 0 01-3-3"), 76, 184, () => (this.holdLatch = true));
+    mk("peluk", svg("M12 20s-7-4.5-7-10a4 4 0 017-2.6A4 4 0 0119 10c0 5.5-7 10-7 10z"), 138, 184, () => (this.hugLatch = true));
   }
 
   readSignals(): CompanionSignals {
-    const out = { whistlePressed: this.whistleLatch, holdPressed: this.holdLatch };
+    const out = { whistlePressed: this.whistleLatch, holdPressed: this.holdLatch, hugPressed: this.hugLatch };
     this.whistleLatch = false;
     this.holdLatch = false;
+    this.hugLatch = false;
     return out;
   }
 

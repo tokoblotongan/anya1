@@ -1,8 +1,8 @@
-// Pembangun prop visual Level 2 (didaftarkan lewat registerPropBuilder): pintu hidrolik, jeruji ventilasi, pelat lantai.
+// Pembangun prop visual Level 2 (didaftarkan lewat registerPropBuilder): pintu hidrolik, jeruji ventilasi, pelat, pilar.
 import * as THREE from "three";
 import { registerPropBuilder } from "./LevelLoader";
 import type { LevelProp } from "./LevelSchema";
-import { LV2_COLORS as C, LV2_PUZZLE_TUNE as T } from "./level2Tune";
+import { LV2_COLORS as C, LV2_PROP_TUNE as P, LV2_PUZZLE_TUNE as T } from "./level2Tune";
 import { toon } from "../scenes/ToonKit";
 
 function box(w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number): THREE.Mesh {
@@ -13,77 +13,93 @@ function box(w: number, h: number, d: number, mat: THREE.Material, x: number, y:
 
 export function buildLv2Door(p: LevelProp): THREE.Object3D {
   const g = new THREE.Group();
-  const frameMat = toon(C.doorFrameHex, 0.25);
-  const slabMat = toon(C.doorBodyHex, 0.4);
+  const frameMat = toon(C.doorFrameHex, 0.35, C.edgeGlowHex);
+  const slabMat = toon(C.doorBodyHex, 0.45, C.edgeGlowHex);
+  const edgeMat = new THREE.MeshBasicMaterial({ color: C.edgeGlowHex });
   const doorH = T.doorSlideH;
-  const topH = Math.max(0.2, p.h - doorH);
+  const topH = Math.max(P.frameSideW, p.h - doorH);
 
-  // Bingkai pintu dan sekat atas penuh
-  g.add(box(0.14, p.h, 2.4, frameMat, 0.07, p.h / 2, -0.2));
-  g.add(box(0.14, p.h, 2.4, frameMat, p.w - 0.07, p.h / 2, -0.2));
-  g.add(box(p.w, topH, 2.4, frameMat, p.w / 2, doorH + topH / 2, -0.2));
+  g.add(box(P.frameSideW, p.h, P.wallDepthM, frameMat, P.frameSideW / 2, p.h / 2, P.wallZ));
+  g.add(box(P.frameSideW, p.h, P.wallDepthM, frameMat, p.w - P.frameSideW / 2, p.h / 2, P.wallZ));
+  g.add(box(p.w, topH, P.wallDepthM, frameMat, p.w / 2, doorH + topH / 2, P.wallZ));
 
-  // Daun pintu baja gelap yang bergeser ke atas saat terbuka
+  g.add(box(P.edgeStripW, p.h, P.edgeStripD, edgeMat, P.edgeStripW / 2, p.h / 2, P.edgeFrontZ));
+  g.add(box(P.edgeStripW, p.h, P.edgeStripD, edgeMat, p.w - P.edgeStripW / 2, p.h / 2, P.edgeFrontZ));
+  g.add(box(p.w, P.edgeStripW, P.edgeStripD, edgeMat, p.w / 2, doorH, P.edgeFrontZ));
+
   const slab = new THREE.Group();
-  slab.add(box(p.w - 0.16, doorH, 1.9, slabMat, p.w / 2, doorH / 2, -0.1));
-  for (let y = 0.45; y < doorH; y += 0.55) {
-    slab.add(box(p.w - 0.12, 0.05, 1.94, frameMat, p.w / 2, y, -0.1));
+  const slabW = p.w - P.slabInsetW;
+  slab.add(box(slabW, doorH, P.slabDepthM, slabMat, p.w / 2, doorH / 2, P.slabZ));
+  slab.add(box(P.edgeStripW, doorH, P.edgeStripD, edgeMat, P.slabInsetW / 2, doorH / 2, P.edgeFrontZ - P.edgeStripD));
+  slab.add(box(P.edgeStripW, doorH, P.edgeStripD, edgeMat, p.w - P.slabInsetW / 2, doorH / 2, P.edgeFrontZ - P.edgeStripD));
+  slab.add(box(slabW, P.edgeStripW, P.edgeStripD, edgeMat, p.w / 2, P.edgeStripW / 2, P.edgeFrontZ - P.edgeStripD));
+  for (let y = P.ribStepY; y < doorH; y += P.ribStepY) {
+    slab.add(box(slabW, P.ribH, P.slabDepthM + P.edgeStripD, frameMat, p.w / 2, y, P.slabZ));
   }
   g.add(slab);
 
-  // Lampu status bahan menyala biasa (tanpa lampu dinamis)
   const statusMat = new THREE.MeshBasicMaterial({ color: C.doorClosedHex });
-  const beaconL = box(0.08, 0.22, 0.14, statusMat, -0.04, doorH + 0.22, 0.92);
-  const beaconR = box(0.08, 0.22, 0.14, statusMat, p.w + 0.04, doorH + 0.22, 0.92);
-  g.add(beaconL, beaconR);
+  g.add(box(P.beaconW, P.beaconH, P.beaconD, statusMat, -P.beaconW / 2, doorH + P.beaconH, P.beaconZ));
+  g.add(box(P.beaconW, P.beaconH, P.beaconD, statusMat, p.w + P.beaconW / 2, doorH + P.beaconH, P.beaconZ));
 
   g.userData.slab = slab;
   g.userData.statusMat = statusMat;
-  g.userData.slideH = doorH - 0.15;
+  g.userData.slideH = doorH - P.slabInsetW;
   return g;
 }
 
 export function buildLv2Vent(p: LevelProp): THREE.Object3D {
   const g = new THREE.Group();
-  const steelMat = toon(C.ventSteelHex, 0.25);
-  const barMat = toon(C.ventBarsHex, 0.35);
+  const wallMat = toon(C.ventSteelHex, 0.35, C.edgeGlowHex);
+  const barMat = toon(C.ventBarsHex, 0.45, C.edgeGlowHex);
+  const edgeMat = new THREE.MeshBasicMaterial({ color: C.edgeGlowHex });
   const gapH = p.crawlUnderClearance ?? T.smallGapHeightM;
-  const upperH = Math.max(0.2, p.h - gapH);
-  const ventTop = gapH + 1.05;
-  const wallAboveH = Math.max(0.2, p.h - ventTop);
+  const grilleH = Math.max(P.frameSideW, T.doorSlideH - gapH);
+  const ventTop = gapH + grilleH;
+  const wallAboveH = Math.max(P.frameSideW, p.h - ventTop);
 
-  // Dinding atas di atas bukaan ventilasi + bingkai jeruji di area belakang koridor
-  g.add(box(p.w, wallAboveH, 1.8, steelMat, p.w / 2, ventTop + wallAboveH / 2, -1.55));
-  g.add(box(p.w, 0.08, 1.8, barMat, p.w / 2, gapH + 0.04, -1.55));
-  g.add(box(p.w, 0.08, 1.8, barMat, p.w / 2, ventTop - 0.04, -1.55));
+  g.add(box(p.w, wallAboveH, P.wallDepthM, wallMat, p.w / 2, ventTop + wallAboveH / 2, P.wallZ));
+  g.add(box(P.frameSideW, grilleH, P.wallDepthM, wallMat, P.frameSideW / 2, gapH + grilleH / 2, P.wallZ));
+  g.add(box(P.frameSideW, grilleH, P.wallDepthM, wallMat, p.w - P.frameSideW / 2, gapH + grilleH / 2, P.wallZ));
 
-  // Kisi jeruji vertikal (di atas celah 0,42 m)
-  const grilleH = Math.max(0.2, Math.min(upperH, ventTop - gapH));
-  for (let x = 0.12; x < p.w - 0.06; x += 0.18) {
-    g.add(box(0.04, grilleH, 0.08, barMat, x, gapH + grilleH / 2, -0.72));
+  g.add(box(p.w, P.edgeStripW, P.edgeStripD, edgeMat, p.w / 2, gapH, P.edgeFrontZ));
+  g.add(box(p.w, P.edgeStripW, P.edgeStripD, edgeMat, p.w / 2, ventTop, P.edgeFrontZ));
+  g.add(box(P.edgeStripW, p.h, P.edgeStripD, edgeMat, p.w - P.edgeStripW / 2, p.h / 2, P.edgeFrontZ));
+
+  for (let x = P.ventBarsStepX; x < p.w - P.frameSideW; x += P.ventBarsStepX) {
+    g.add(box(P.ventBarW, grilleH, P.ventBarD, barMat, x, gapH + grilleH / 2, P.ventFrontZ));
+    g.add(box(P.edgeStripW / 2, grilleH, P.edgeStripD / 2, edgeMat, x, gapH + grilleH / 2, P.ventFrontZ + P.ventBarD / 2));
   }
-  // Penopang tepi di z belakang agar celah bawah 0,42 m tampak jelas untuk Boku
-  g.add(box(0.08, gapH, 1.6, steelMat, p.w - 0.04, gapH / 2, -1.55));
   return g;
 }
 
 export function buildLv2Plate(p: LevelProp): THREE.Object3D {
   const g = new THREE.Group();
-  const baseMat = toon(C.plateBaseHex, 0.3);
+  const baseMat = toon(C.plateBaseHex, 0.3, C.edgeGlowHex);
   const glowMat = new THREE.MeshBasicMaterial({ color: C.plateLineIdleHex });
 
-  g.add(box(p.w + 0.14, 0.04, 1.4, baseMat, p.w / 2, 0.02, 0));
+  g.add(box(p.w + P.plateBasePadW, P.plateBaseH, P.plateBaseD, baseMat, p.w / 2, P.plateBaseH / 2, 0));
   const pad = new THREE.Group();
-  const padY = 0.055;
-  pad.position.y = padY;
-  pad.add(box(p.w, 0.045, 1.2, toon(C.ventBarsHex, 0.45), p.w / 2, 0, 0));
-  pad.add(box(p.w - 0.08, 0.015, 0.08, glowMat, p.w / 2, 0.026, 0.56));
-  pad.add(box(p.w - 0.08, 0.015, 0.08, glowMat, p.w / 2, 0.026, -0.56));
+  pad.position.y = P.platePadBaseY;
+  pad.add(box(p.w, P.platePadH, P.platePadD, toon(C.ventBarsHex, 0.45, C.edgeGlowHex), p.w / 2, 0, 0));
+  pad.add(box(p.w - P.edgeStripW * 2, P.edgeStripW / 2, P.edgeStripD, glowMat, p.w / 2, P.platePadH / 2, P.platePadD / 2 - P.edgeStripD));
+  pad.add(box(p.w - P.edgeStripW * 2, P.edgeStripW / 2, P.edgeStripD, glowMat, p.w / 2, P.platePadH / 2, -P.platePadD / 2 + P.edgeStripD));
   g.add(pad);
 
   g.userData.pad = pad;
   g.userData.glowMat = glowMat;
-  g.userData.baseY = padY;
+  g.userData.baseY = P.platePadBaseY;
+  return g;
+}
+
+export function buildLv2Pillar(p: LevelProp): THREE.Object3D {
+  const g = new THREE.Group();
+  const bodyMat = toon(C.wallFieldHex, 0.3, C.edgeGlowHex);
+  const edgeMat = new THREE.MeshBasicMaterial({ color: C.edgeGlowHex });
+  const w = p.w || P.pillarW;
+  const h = p.h || P.pillarH;
+  g.add(box(w, h, P.pillarD, bodyMat, w / 2, h / 2, P.pillarZ));
+  g.add(box(P.edgeStripW, h, P.edgeStripD, edgeMat, w / 2, h / 2, P.pillarZ + P.pillarD / 2));
   return g;
 }
 
@@ -94,4 +110,5 @@ export function registerLv2PropBuilders(): void {
   registerPropBuilder("lv2_door", (p) => buildLv2Door(p));
   registerPropBuilder("lv2_vent", (p) => buildLv2Vent(p));
   registerPropBuilder("lv2_plate", (p) => buildLv2Plate(p));
+  registerPropBuilder("lv2_pillar", (p) => buildLv2Pillar(p));
 }

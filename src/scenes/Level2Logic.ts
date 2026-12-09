@@ -1,18 +1,24 @@
-// Simulasi alur Level 2 (murni, tanpa Three.js): Anya, Boku, pelat tekanan, pintu hidrolik, checkpoint, respawn.
+// Simulasi alur Level 2 (murni, tanpa Three.js): Anya, Boku (peluk), denyut kalung, pemindai, pelat, pintu, checkpoint.
 import type { LevelData } from "../levels/LevelSchema";
-import { LV2_PUZZLE_TUNE } from "../levels/level2Tune";
+import { BOKU_TUNE, LV2_PUZZLE_TUNE, SCANNER_TUNE } from "../levels/level2Tune";
 import { createTerrainSampler, type TerrainSampler } from "../levels/Terrain";
 import { CompanionLogic } from "./CompanionLogic";
 import type { CompanionSignals } from "./Level2Input";
 import { Level2Puzzles } from "./Level2Puzzles";
 import { type Box, createPlayer, PlayerController, type PlayerInput, type PlayerState, type Pushable } from "./PlayerController";
+import { ResonancePulse } from "./ResonancePulse";
+import { ResonanceScanner } from "./ResonanceScanner";
 
-export type Level2Event = "checkpoint" | "levelEnd" | "jump" | "land" | "respawn" | "drown";
+export type Level2Event = "checkpoint" | "levelEnd" | "jump" | "land" | "respawn" | "drown" | "caught";
+
+const NO_SIG: CompanionSignals = { whistlePressed: false, holdPressed: false, hugPressed: false };
 
 export class Level2Logic {
   readonly ctrl: PlayerController;
   readonly terrain: TerrainSampler;
   readonly boku: CompanionLogic;
+  readonly pulse: ResonancePulse;
+  readonly scanners: ResonanceScanner;
   readonly puzzles: Level2Puzzles;
   player: PlayerState;
   crates: Pushable[] = [];
@@ -20,6 +26,7 @@ export class Level2Logic {
   cp = -1;
   fade = 0;
   finished = false;
+  caughtT = -1;
   events: Level2Event[] = [];
   private fadeT = -1;
   private solidsStatic: Box[];
@@ -29,8 +36,11 @@ export class Level2Logic {
     this.ctrl = new PlayerController(level.player, this.terrain);
     this.player = createPlayer(level.spawn.x, level.spawn.y);
     this.boku = new CompanionLogic(level);
+    this.pulse = new ResonancePulse();
+    this.scanners = new ResonanceScanner(level);
     this.puzzles = new Level2Puzzles(level);
     this.solidsStatic = buildSolids(level);
+    this.scanners.update(0, this.boku.state.x, this.pulse);
   }
 
   solids(): Box[] {
@@ -76,17 +86,48 @@ export class Level2Logic {
     return out;
   }
 
-  step(dt: number, inp: PlayerInput, signals: CompanionSignals = { whistlePressed: false, holdPressed: false }): void {
-    this.time += dt;
+  step(dt: number, inp: PlayerInput, signals: CompanionSignals = NO_SIG): void {
     if (this.finished) return;
+    if (this.caughtT >= 0) {
+      this.caughtT += dt;
+      if (this.caughtT >= SCANNER_TUNE.caughtFreezeSec) {
+        this.caughtT = -1;
+        this.respawn();
+      }
+      return;
+    }
+    this.time += dt;
+    this.pulse.update(this.time);
     if (this.fadeT >= 0) return this.stepFade(dt);
+
     const p = this.player;
+    const prevX = p.x;
     const wasGrounded = p.grounded;
+    const hugging = this.boku.isHugging;
+    if (hugging) p.vx /= BOKU_TUNE.hugSpeedK;
     if (inp.jumpPressed && p.grounded) this.events.push("jump");
     this.ctrl.step(p, inp, dt, this.solids(), this.crates, this.level.bounds);
     if (!wasGrounded && p.grounded) this.events.push("land");
+
+    if (hugging) {
+      p.vx *= BOKU_TUNE.hugSpeedK;
+      const moved = p.x - prevX;
+      if (!p.climb && moved !== 0) {
+        p.x = Math.max(this.level.bounds.minX, Math.min(this.level.bounds.maxX, prevX + moved * BOKU_TUNE.hugSpeedK));
+      }
+    }
+
     this.boku.step(dt, p, this.solidsForBoku(), signals);
+    if (!hugging && this.boku.isHugging) p.vx *= BOKU_TUNE.hugSpeedK;
+    this.pulse.muffled = this.boku.isHugging;
     this.puzzles.step(dt, p, this.ctrl.height(p.pose), this.boku.state, this.crates);
+
+    if (this.scanners.update(this.time, this.boku.state.x, this.pulse)) {
+      this.caughtT = 0;
+      this.events.push("caught");
+      return;
+    }
+
     this.stepCheckpoints();
     this.stepTriggers();
     if (p.y < this.level.bounds.killY) {
@@ -128,16 +169,20 @@ export class Level2Logic {
     }
   }
 
-  respawn(): void {
+  respawn(emit = true): void {
     const c = this.level.checkpoints[Math.max(0, this.cp)];
     Object.assign(this.player, createPlayer(c.x, c.y));
     this.boku.respawnNear(c.x, c.y);
-    this.events.push("respawn");
+    this.pulse.muffled = false;
+    this.caughtT = -1;
+    this.scanners.clearAlert();
+    if (emit) this.events.push("respawn");
   }
 
   warpTo(cpIndex: number): void {
     this.cp = Math.max(0, Math.min(this.level.checkpoints.length - 1, cpIndex));
-    this.respawn();
+    this.events.length = 0;
+    this.respawn(false);
   }
 }
 

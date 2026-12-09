@@ -11,8 +11,24 @@
       "id": "s1",
       "name": "lorong servis",
       "x0": 0,
-      "x1": 150,
+      "x1": 25,
       "teaches": ["walk", "crawl", "companion", "pressurePlate"],
+      "look": { "frame": "bunker", "fogDensity": 0.018, "rainDensity": 0, "puddleDensity": 0, "dripRate": 0 }
+    },
+    {
+      "id": "s2",
+      "name": "lorong pemindai",
+      "x0": 25,
+      "x1": 55,
+      "teaches": ["hug", "scanner", "hold"],
+      "look": { "frame": "bunker", "fogDensity": 0.018, "rainDensity": 0, "puddleDensity": 0, "dripRate": 0 }
+    },
+    {
+      "id": "s3",
+      "name": "lorong dalam",
+      "x0": 55,
+      "x1": 150,
+      "teaches": ["walk"],
       "look": { "frame": "bunker", "fogDensity": 0.018, "rainDensity": 0, "puddleDensity": 0, "dripRate": 0 }
     }
   ],
@@ -43,13 +59,25 @@
   "pressurePlates": [
     { "id": "plate1", "x": 18.5, "y": 0, "w": 1.0, "targetDoorId": "door1", "by": "both" }
   ],
+  "scanners": [
+    { "id": "s1", "x0": 28, "x1": 38, "periodSec": 4.8, "endPauseSec": 0.6, "halfWidthM": 0.9 },
+    { "id": "s2", "x0": 42, "x1": 52, "periodSec": 8.0, "endPauseSec": 0.6, "halfWidthM": 0.9 }
+  ],
   "hazards": [],
-  "props": [],
+  "props": [
+    { "id": "col_s2_1", "kind": "lv2_pillar", "x": 27.2, "y": 0, "w": 0.46, "h": 5.5 },
+    { "id": "col_s2_2", "kind": "lv2_pillar", "x": 34.0, "y": 0, "w": 0.46, "h": 5.5 },
+    { "id": "col_s2_3", "kind": "lv2_pillar", "x": 40.8, "y": 0, "w": 0.46, "h": 5.5 },
+    { "id": "col_s2_4", "kind": "lv2_pillar", "x": 47.6, "y": 0, "w": 0.46, "h": 5.5 },
+    { "id": "col_s2_5", "kind": "lv2_pillar", "x": 54.0, "y": 0, "w": 0.46, "h": 5.5 }
+  ],
   "searchlights": [],
   "sentries": [],
   "checkpoints": [
     { "id": "cp0", "x": 2, "y": 0 },
-    { "id": "cp1", "x": 18, "y": 0 }
+    { "id": "cp1", "x": 18, "y": 0 },
+    { "id": "cp2", "x": 26, "y": 0 },
+    { "id": "cp3", "x": 40, "y": 0 }
   ],
   "triggers": [
     { "id": "t_end", "kind": "levelEnd", "x": 149, "w": 1 }

@@ -1,4 +1,4 @@
-// Orkestrator Level 2: kamera, Anya sprite 2D, Boku (DogProxy + denyut kalung), puzzle pelat/pintu, dispose penuh.
+// Orkestrator Level 2: kamera, Anya sprite 2D, Boku (DogProxy + peluk + denyut kalung), pemindai, puzzle, dispose penuh.
 import * as THREE from "three";
 import { CAMERA_TUNE, RENDER_TUNE } from "../levels/levelConfig";
 import { LIGHT_TUNE } from "../levels/lightTune";
@@ -21,6 +21,7 @@ import { Level2Logic } from "./Level2Logic";
 import type { SceneHooks } from "./Level1Scene";
 import { ListenerBag } from "./ListenerBag";
 import { DogProxy } from "./ProxyActors";
+import { ScannerView } from "./ScannerView";
 import { disposeScene } from "./SceneDispose";
 import { blendedLook, segmentWeights, type ViewInfo } from "./SegmentLook";
 import { applyRendererShadows, setShadows, shadowTier } from "./ShadowKit";
@@ -39,6 +40,7 @@ export class Level2Scene {
   private anya: AnyaActorSlot;
   private dog: DogProxy;
   private pulse: BokuPulse;
+  private scannerView: ScannerView;
   private anyaBlob: THREE.Mesh;
   private bokuBlob: THREE.Mesh;
   private lv2Input: Level2Input;
@@ -76,6 +78,7 @@ export class Level2Scene {
     setShadows(this.dog.root, true, false);
     this.scene.add(this.dog.root);
     this.pulse = new BokuPulse(this.scene, this.dog.root);
+    this.scannerView = new ScannerView(this.scene, this.logic.scanners.items);
     this.camX = data.spawn.x; this.camY = data.spawn.y;
     this.listeners.on(window, "resize", () => this.resize());
     this.resize(); this.updateCamera(0); this.syncVisuals(0);
@@ -130,7 +133,7 @@ export class Level2Scene {
     while (this.acc >= STEP) {
       this.logic.step(STEP, inp, sig);
       inp = { ...inp, jumpPressed: false, actionPressed: false };
-      sig = { whistlePressed: false, holdPressed: false };
+      sig = { whistlePressed: false, holdPressed: false, hugPressed: false };
       this.acc -= STEP;
     }
     this.handleEvents(inp.run); this.updateCamera(dt); this.syncVisuals(dt);
@@ -155,7 +158,7 @@ export class Level2Scene {
     }
     L.events.length = 0;
     const p = L.player;
-    if (p.grounded && !p.climb) {
+    if (p.grounded && !p.climb && L.caughtT < 0) {
       this.stepDist += Math.abs(p.vx) / 60;
       const stride = p.pose === "stand" ? (run ? 0.75 : 0.55) : 0.45;
       if (this.stepDist > stride) { this.stepDist = 0; this.audio.step(p.pose !== "stand"); }
@@ -166,19 +169,21 @@ export class Level2Scene {
     const p = this.logic.player, b = this.logic.boku.state, fog = this.scene.fog as THREE.FogExp2 | null;
     if (fog) fog.density = blendedLook(this.loaded.data, segmentWeights(this.loaded.data, p.x, this.w)).fog;
     this.anya.update(buildLevel2AnyaPose(p, this.camera.position.x, this.camera.position.z, fog, LIGHT_TUNE.actorFogK), dt);
-    const bz = bokuVentZ(this.loaded, this.logic.puzzles, b.x);
+    const bz = b.mode === "hug" ? 0 : bokuVentZ(this.loaded, this.logic.puzzles, b.x);
     this.dog.update({
       x: b.x, y: b.y, vx: b.vx, facing: b.facing, pose: bz < 0 ? "crawl" : "stand",
-      grounded: b.grounded, pushing: false, climbing: false, frozen: b.mode === "hold",
+      grounded: b.grounded, pushing: false, climbing: false, frozen: b.mode === "hold" || b.mode === "hug",
     }, dt);
     this.dog.root.position.z = bz;
     this.dog.root.updateMatrixWorld(true);
-    this.pulse.update(this.logic.time);
+    this.pulse.update(this.logic.pulse);
+    this.scannerView.update(this.logic.scanners.items, this.logic.pulse, this.logic.caughtT);
     syncLevel2Puzzles(this.loaded, this.logic.puzzles);
     syncLevel2Blobs(
       this.anyaBlob, this.bokuBlob, shadowTier() !== "off", p.x, p.y, p.pose === "crawl",
       b.x, b.y, bz, LIGHT_TUNE.anyaBlob, LIGHT_TUNE.jumpFadeM, LIGHT_TUNE.jumpShrink,
     );
+    if (b.mode === "hug") this.bokuBlob.visible = false;
   }
 
   private updateCamera(dt: number): void {
@@ -197,6 +202,7 @@ export class Level2Scene {
     if (this.disposed) return;
     this.disposed = true; this.running = false;
     this.listeners.removeAll(); this.lv2Input.dispose();
+    this.pulse.dispose(); this.scannerView.dispose();
     this.fx?.dispose(); this.fx = null;
     this.audio.dispose(); this.anya.dispose();
     disposeScene(this.scene); resetContactShadows();
