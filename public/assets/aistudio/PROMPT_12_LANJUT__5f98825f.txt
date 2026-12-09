@@ -1,0 +1,667 @@
+
+src/levels/level2Tune.ts
+```ts
+// Konstanta TUNE Level 2: ukuran & gerak Boku, celah ventilasi, pelat tekanan, pintu, denyut kalung, tombol isyarat, panel dev.
+const TUNE = <T>(v: T): T => v;
+
+export const DEV_PANEL = TUNE(true);
+
+export const DEV_PANEL_TUNE = {
+  topPx: TUNE(48),
+  rightPx: TUNE(14),
+  gapPx: TUNE(6),
+  zIndex: TUNE(35),
+  padY: TUNE(6),
+  padX: TUNE(11),
+  radiusPx: TUNE(6),
+  fontPx: TUNE(12),
+};
+
+export const BOKU_TUNE = {
+  lengthM: TUNE(0.55),
+  heightM: TUNE(0.40),
+  walkSpeed: TUNE(1.6),
+  runSpeed: TUNE(3.2),
+  followSpeedMult: TUNE(1.15),
+  followGapM: TUNE(1.0),
+  gravity: TUNE(24),
+  maxFallSpeed: TUNE(18),
+  groundAccel: TUNE(18),
+  stopEpsM: TUNE(0.12),
+  taskTriggerDistM: TUNE(1.8),
+  taskBokuRangeM: TUNE(3.0),
+  respawnOffsetM: TUNE(1.0),
+  pulseIntervalSec: TUNE(3.0),
+  pulseDurationSec: TUNE(0.65),
+  pulseHaloSizeM: TUNE(0.52),
+  collarLocalPos: TUNE<[number, number, number]>([0.05, 0.37, 0.24]),
+  ventPassZ: TUNE(-1.25),
+  normalZ: TUNE(0.25),
+};
+
+export const LV2_PUZZLE_TUNE = {
+  anyaCrawlH: TUNE(0.5),
+  smallGapHeightM: TUNE(0.5 - 0.08), // 0.42 m (= crawlH Anya - 0.08 m)
+  doorOpenSec: TUNE(0.6),
+  doorSolidThreshold: TUNE(0.9),
+  doorSafePadM: TUNE(0.12),
+  plateDepressY: TUNE(0.03),
+  plateTouchTolY: TUNE(0.25),
+  doorWidthM: TUNE(1.2),
+  doorSlideH: TUNE(2.6),
+  wallHeightM: TUNE(5.5),
+};
+
+export const LV2_KEYS = {
+  whistleCode: "KeyV" as const,
+  holdCode: "KeyB" as const,
+};
+
+export const LV2_COLORS = {
+  doorBodyHex: "#1C2834",
+  doorFrameHex: "#111922",
+  doorClosedHex: "#B82925",
+  doorOpenHex: "#3D9E90",
+  ventSteelHex: "#17222D",
+  ventBarsHex: "#263646",
+  plateBaseHex: "#15212C",
+  plateLineIdleHex: "#284452",
+  plateLineActiveHex: "#4EE0C6",
+  pulseHex: "#6FE3FF",
+};
+```
+
+src/scenes/DevPanel.ts
+```ts
+// Panel dev kecil di pojok kanan atas: pilih Level 1 / Level 2 dan tombol checkpoint otomatis di Level 2.
+import type { LevelCheckpoint } from "../levels/LevelSchema";
+import { DEV_PANEL, DEV_PANEL_TUNE as T } from "../levels/level2Tune";
+import { ListenerBag } from "./ListenerBag";
+
+export type DevPanelOptions = {
+  isLevel2: boolean;
+  checkpoints?: readonly LevelCheckpoint[];
+  onWarp?: (cpIndex: number) => void;
+};
+
+export class DevPanel {
+  private box: HTMLDivElement | null = null;
+  private bag = new ListenerBag();
+  private allowed = false;
+
+  constructor(opts: DevPanelOptions) {
+    const params = new URLSearchParams(location.search);
+    this.allowed = DEV_PANEL && params.get("dev") !== "0";
+    if (!this.allowed) return;
+
+    const box = document.createElement("div");
+    box.style.cssText = [
+      "position:fixed",
+      `top:${T.topPx}px`,
+      `right:${T.rightPx}px`,
+      `z-index:${T.zIndex}`,
+      "display:flex",
+      "flex-wrap:wrap",
+      "justify-content:flex-end",
+      `gap:${T.gapPx}px`,
+      "pointer-events:auto",
+    ].join(";");
+
+    const btnCss = [
+      "cursor:pointer",
+      `padding:${T.padY}px ${T.padX}px`,
+      `border-radius:${T.radiusPx}px`,
+      `font:600 ${T.fontPx}px/1.2 system-ui,sans-serif`,
+      "background:rgba(4,9,16,.82)",
+      "color:#CBEAF8",
+      "border:1px solid rgba(127,180,224,.45)",
+      "backdrop-filter:blur(6px)",
+    ].join(";");
+
+    const addBtn = (label: string, active: boolean, onClick: () => void) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.tabIndex = -1;
+      btn.textContent = label;
+      btn.style.cssText = btnCss;
+      if (active) btn.style.borderColor = "#CBEAF8";
+      this.bag.on(btn, "pointerdown", (e) => e.stopPropagation());
+      this.bag.on(btn, "click", (e) => {
+        e.stopPropagation();
+        btn.blur();
+        onClick();
+      });
+      box.appendChild(btn);
+    };
+
+    const goLevel = (lvl: "1" | "2") => {
+      const u = new URL(location.href);
+      u.searchParams.set("level", lvl);
+      u.searchParams.delete("lab");
+      location.href = u.toString();
+    };
+
+    addBtn("[Level 1]", !opts.isLevel2, () => goLevel("1"));
+    addBtn("[Level 2]", opts.isLevel2, () => goLevel("2"));
+
+    if (opts.isLevel2 && opts.checkpoints) {
+      opts.checkpoints.forEach((_, idx) => {
+        addBtn(`[CP ${idx}]`, false, () => opts.onWarp?.(idx));
+      });
+    }
+
+    document.body.appendChild(box);
+    this.box = box;
+  }
+
+  setVisible(visible: boolean): void {
+    if (this.box) this.box.style.display = visible && this.allowed ? "flex" : "none";
+  }
+
+  dispose(): void {
+    this.bag.removeAll();
+    this.box?.remove();
+    this.box = null;
+  }
+}
+```
+
+src/scenes/Level2Scene.ts
+```ts
+// Orkestrator Level 2: kamera, Anya sprite 2D, Boku (DogProxy + denyut kalung), puzzle pelat/pintu, dispose penuh.
+import * as THREE from "three";
+import { CAMERA_TUNE, RENDER_TUNE } from "../levels/levelConfig";
+import { LIGHT_TUNE } from "../levels/lightTune";
+import { POLISH_TUNE } from "../levels/polishTune";
+import { type LoadedLevel, loadLevel } from "../levels/LevelLoader";
+import { registerLv2PropBuilders } from "../levels/PropBuildersLv2";
+import { AnyaActorSlot } from "./AnyaActorSlot";
+import { AtmosphereFX } from "./AtmosphereFX";
+import type { AudioFX } from "./AudioFX";
+import { BokuPulse } from "./BokuPulse";
+import { CameraFeel } from "./CameraFeel";
+import { blob, resetContactShadows } from "./ContactShadows";
+import { ensureFilmOverlay } from "./FilmOverlay";
+import type { InputControls } from "./InputControls";
+import { InsidePostFX, postFxWanted } from "./InsidePostFX";
+import { bokuVentZ, buildLevel2AnyaPose, buildLevel2Tunnel, initLevel2Renderer, syncLevel2Blobs, syncLevel2Puzzles } from "./Level2Build";
+import { Level2Input } from "./Level2Input";
+import { Level2Lights } from "./Level2Lights";
+import { Level2Logic } from "./Level2Logic";
+import type { SceneHooks } from "./Level1Scene";
+import { ListenerBag } from "./ListenerBag";
+import { DogProxy } from "./ProxyActors";
+import { disposeScene } from "./SceneDispose";
+import { blendedLook, segmentWeights, type ViewInfo } from "./SegmentLook";
+import { applyRendererShadows, setShadows, shadowTier } from "./ShadowKit";
+
+const STEP = 1 / 120;
+
+export class Level2Scene {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(30, 1, 0.5, 400);
+  readonly logic: Level2Logic;
+  private loaded: LoadedLevel;
+  private atmo: AtmosphereFX;
+  private lights: Level2Lights;
+  private feel: CameraFeel;
+  private anya: AnyaActorSlot;
+  private dog: DogProxy;
+  private pulse: BokuPulse;
+  private anyaBlob: THREE.Mesh;
+  private bokuBlob: THREE.Mesh;
+  private lv2Input: Level2Input;
+  private camX: number; private camY: number; private viewH = 8;
+  private acc = 0; private last = 0; private stepDist = 0;
+  private running = false; private endFade = -1;
+  private fx: InsidePostFX | null = null;
+  private w: number[] = [];
+  private view: ViewInfo = { camX: 0, camY: 0, playerX: 0, tanHalfW: 0.37, time: 0, bottomSlope: -0.286 };
+  private listeners = new ListenerBag();
+  private disposed = false;
+
+  constructor(private host: HTMLElement, levelJson: unknown, private input: InputControls, private audio: AudioFX, private hooks: SceneHooks) {
+    this.renderer = initLevel2Renderer(host, RENDER_TUNE.maxPixelRatio);
+    applyRendererShadows(this.renderer);
+    registerLv2PropBuilders();
+    this.loaded = loadLevel(levelJson);
+    const data = this.loaded.data, pal = data.look.palette;
+    this.logic = new Level2Logic(data);
+    this.scene.add(this.loaded.root);
+    this.atmo = new AtmosphereFX(this.scene, data, { depthStack: false, softRays: false, drips: false, alarmXs: null });
+    this.feel = new CameraFeel(data.spawn.x, data.spawn.y);
+    buildLevel2Tunnel(this.scene, data.bounds.minX, data.bounds.maxX);
+    this.lights = new Level2Lights(this.scene);
+    ensureFilmOverlay(host);
+    this.lv2Input = new Level2Input(host);
+    this.anyaBlob = blob(LIGHT_TUNE.anyaBlob[0], LIGHT_TUNE.anyaBlob[1]);
+    this.bokuBlob = blob(LIGHT_TUNE.dogBlob[0], LIGHT_TUNE.dogBlob[1]);
+    this.scene.add(this.anyaBlob, this.bokuBlob);
+    this.anya = new AnyaActorSlot(this.scene, pal.playerAccentHex, pal.rimLightBlueHex, data.player, () => {
+      if (!this.running && !this.disposed) { this.syncVisuals(0); this.renderStill(); }
+    });
+    this.anya.setLeashVisible(false);
+    this.dog = new DogProxy(pal.rimLightBlueHex);
+    setShadows(this.dog.root, true, false);
+    this.scene.add(this.dog.root);
+    this.pulse = new BokuPulse(this.scene, this.dog.root);
+    this.camX = data.spawn.x; this.camY = data.spawn.y;
+    this.listeners.on(window, "resize", () => this.resize());
+    this.resize(); this.updateCamera(0); this.syncVisuals(0);
+    if (postFxWanted()) {
+      const w = host.clientWidth || innerWidth, h = host.clientHeight || innerHeight;
+      InsidePostFX.create(this.renderer, this.scene, this.camera, w, h).then((f) => (this.disposed ? f?.dispose() : (this.fx = f)));
+    }
+  }
+
+  resize(): void {
+    const w = this.host.clientWidth || innerWidth, h = this.host.clientHeight || innerHeight;
+    this.renderer.setSize(w, h); this.fx?.setSize(w, h);
+    const aspect = w / h;
+    this.viewH = Math.min(this.loaded.data.look.cameraFollow.viewWidthM / aspect, CAMERA_TUNE.maxViewHeightM);
+    this.camera.aspect = aspect;
+    this.camera.fov = (2 * Math.atan(this.viewH / 2 / CAMERA_TUNE.distance) * 180) / Math.PI;
+    this.camera.updateProjectionMatrix();
+  }
+
+  start(): void {
+    if (this.running || this.disposed) return;
+    this.running = true; this.last = performance.now();
+    const loop = (t: number) => {
+      if (!this.running || this.disposed) return;
+      const dt = Math.min(0.05, (t - this.last) / 1000);
+      this.last = t; this.frame(dt); requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+
+  renderStill(): void {
+    if (this.disposed) return;
+    this.updateCamera(1); this.syncVisuals(0);
+    const p = this.logic.player;
+    this.atmo.follow(p.x, p.y); this.lights.assign(p.x);
+    this.atmo.update(0.016, this.camX, this.camY + 2, performance.now() / 1000, false, this.updateView());
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private updateView(): ViewInfo {
+    const c = this.camera, v = this.view;
+    c.updateMatrixWorld();
+    v.camX = c.position.x; v.camY = c.position.y; v.playerX = this.logic.player.x;
+    v.tanHalfW = Math.tan(THREE.MathUtils.degToRad(c.fov / 2)) * c.aspect; v.time = this.logic.time;
+    return v;
+  }
+
+  private frame(dt: number): void {
+    let inp = this.input.read();
+    let sig = this.lv2Input.readSignals();
+    this.acc += dt;
+    while (this.acc >= STEP) {
+      this.logic.step(STEP, inp, sig);
+      inp = { ...inp, jumpPressed: false, actionPressed: false };
+      sig = { whistlePressed: false, holdPressed: false };
+      this.acc -= STEP;
+    }
+    this.handleEvents(inp.run); this.updateCamera(dt); this.syncVisuals(dt);
+    const p = this.logic.player;
+    this.atmo.follow(p.x, p.y); this.lights.assign(p.x);
+    this.atmo.update(dt, this.camX, this.camY + 2, this.logic.time, false, this.updateView());
+    this.hooks.setLit(0);
+    if (this.endFade >= 0) {
+      this.endFade += dt / 2.5; this.hooks.setFade(Math.min(1, this.endFade));
+      if (this.endFade >= 1.2) { this.running = false; this.hooks.onEnd(); }
+    } else this.hooks.setFade(this.logic.fade);
+    if (this.fx) this.fx.render(); else this.renderer.render(this.scene, this.camera);
+  }
+
+  private handleEvents(run: boolean): void {
+    const L = this.logic;
+    for (const e of L.events) {
+      if (e === "checkpoint") this.audio.checkpoint();
+      else if (e === "drown") this.audio.splash();
+      else if (e === "levelEnd") this.endFade = 0;
+      else if (e === "land") this.audio.step(false);
+    }
+    L.events.length = 0;
+    const p = L.player;
+    if (p.grounded && !p.climb) {
+      this.stepDist += Math.abs(p.vx) / 60;
+      const stride = p.pose === "stand" ? (run ? 0.75 : 0.55) : 0.45;
+      if (this.stepDist > stride) { this.stepDist = 0; this.audio.step(p.pose !== "stand"); }
+    }
+  }
+
+  private syncVisuals(dt: number): void {
+    const p = this.logic.player, b = this.logic.boku.state, fog = this.scene.fog as THREE.FogExp2 | null;
+    if (fog) fog.density = blendedLook(this.loaded.data, segmentWeights(this.loaded.data, p.x, this.w)).fog;
+    this.anya.update(buildLevel2AnyaPose(p, this.camera.position.x, this.camera.position.z, fog, LIGHT_TUNE.actorFogK), dt);
+    const bz = bokuVentZ(this.loaded, this.logic.puzzles, b.x);
+    this.dog.update({
+      x: b.x, y: b.y, vx: b.vx, facing: b.facing, pose: bz < 0 ? "crawl" : "stand",
+      grounded: b.grounded, pushing: false, climbing: false, frozen: b.mode === "hold",
+    }, dt);
+    this.dog.root.position.z = bz;
+    this.dog.root.updateMatrixWorld(true);
+    this.pulse.update(this.logic.time);
+    syncLevel2Puzzles(this.loaded, this.logic.puzzles);
+    syncLevel2Blobs(
+      this.anyaBlob, this.bokuBlob, shadowTier() !== "off", p.x, p.y, p.pose === "crawl",
+      b.x, b.y, bz, LIGHT_TUNE.anyaBlob, LIGHT_TUNE.jumpFadeM, LIGHT_TUNE.jumpShrink,
+    );
+  }
+
+  private updateCamera(dt: number): void {
+    const p = this.logic.player, cf = this.loaded.data.look.cameraFollow;
+    this.feel.update(dt, p.x, p.y, p.vx, p.facing, cf.lookAheadM);
+    this.camX = this.feel.x; this.camY = this.feel.y; this.feel.breath(this.logic.time);
+    const { minX, maxX } = this.loaded.data.bounds;
+    const cx = Math.max(minX + 5, Math.min(maxX - 5, this.camX)) + this.feel.bx;
+    const lookY = this.camY + CAMERA_TUNE.lookAtAbovePlayer + this.feel.by;
+    const sh = CAMERA_TUNE.lookAtAbovePlayer - (POLISH_TUNE.footScreenFrac - 0.5) * this.viewH;
+    this.camera.position.set(cx, this.camY + CAMERA_TUNE.heightAbovePlayer + 0.4 + this.feel.by - sh, CAMERA_TUNE.distance);
+    this.camera.lookAt(cx, lookY - sh, 0);
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true; this.running = false;
+    this.listeners.removeAll(); this.lv2Input.dispose();
+    this.fx?.dispose(); this.fx = null;
+    this.audio.dispose(); this.anya.dispose();
+    disposeScene(this.scene); resetContactShadows();
+    this.renderer.dispose(); this.renderer.forceContextLoss(); this.renderer.domElement.remove();
+  }
+}
+```
+
+src/main.ts
+```ts
+// Bootstrap prototipe: layar judul → Level 1 atau Level 2 (?level=2) → kartu akhir, plus sakelar Character Lab (?lab=1).
+import lv1 from "./levels/lv1_hujan_di_pagar.json";
+import lv2 from "./levels/lv2_gema_bawah_tanah.json";
+import { AudioFX } from "./scenes/AudioFX";
+import { DevPanel } from "./scenes/DevPanel";
+import { InputControls } from "./scenes/InputControls";
+import { Level1Scene } from "./scenes/Level1Scene";
+import { Level2Scene } from "./scenes/Level2Scene";
+
+type GameScene = Level1Scene | Level2Scene;
+
+const host = document.getElementById("game")!;
+const fadeEl = document.getElementById("fade")!;
+const litEl = document.getElementById("lit")!;
+const vigEl = document.getElementById("vignette")!;
+const title = document.getElementById("title")!;
+const endCard = document.getElementById("end")!;
+
+const params = new URLSearchParams(location.search);
+const isLevel2 = params.get("level") === "2";
+if (isLevel2) {
+  const sub = title.querySelector(".sub");
+  if (sub) sub.textContent = "GEMA DI BAWAH TANAH";
+}
+
+const input = new InputControls(host);
+const audio = new AudioFX(isLevel2 ? { rainUrl: null, wolves: false } : {});
+let scene: GameScene | null = null;
+let labUnmount: (() => void) | null = null;
+let labActive = false;
+let wasPlaying = false;
+
+const isDevPreview =
+  import.meta.env.DEV ||
+  params.has("lab") ||
+  /localhost|127\.0\.0\.1|ais-|run\.app/i.test(location.hostname);
+
+const labBtn = document.createElement("button");
+labBtn.textContent = "[Lab Karakter]";
+labBtn.style.cssText = [
+  "position:fixed", "top:14px", "right:14px", "z-index:35", "cursor:pointer",
+  "padding:6px 11px", "border-radius:6px", "font:600 12px/1.2 system-ui,sans-serif",
+  "background:rgba(4,9,16,.82)", "color:#CBEAF8", "border:1px solid rgba(127,180,224,.45)",
+  "backdrop-filter:blur(6px)",
+].join(";");
+if (isDevPreview) document.body.appendChild(labBtn);
+
+const devPanel = new DevPanel({
+  isLevel2,
+  checkpoints: isLevel2 ? lv2.checkpoints : undefined,
+  onWarp: (idx) => {
+    if (scene instanceof Level2Scene) {
+      scene.logic.warpTo(idx);
+      scene.renderStill();
+    }
+  },
+});
+
+function setGameChrome(visible: boolean) {
+  const disp = visible ? "" : "none";
+  vigEl.style.display = disp;
+  litEl.style.display = disp;
+  fadeEl.style.display = disp;
+  title.style.display = disp;
+  endCard.style.display = disp;
+  labBtn.style.display = visible && isDevPreview ? "" : "none";
+  devPanel.setVisible(visible);
+}
+
+function boot(): GameScene {
+  host.querySelector("canvas")?.remove();
+  const hooks = {
+    setFade: (v: number) => (fadeEl.style.opacity = String(v)),
+    setLit: (v: number) => (litEl.style.opacity = String(v * 0.9)),
+    onEnd: () => endCard.classList.add("show"),
+  };
+  const s: GameScene = isLevel2
+    ? new Level2Scene(host, structuredClone(lv2), input, audio, hooks)
+    : new Level1Scene(host, structuredClone(lv1), input, audio, hooks);
+  scene = s;
+  (window as unknown as { anya: GameScene | null }).anya = s; // debug: anya.logic.warpTo(n)
+  return s;
+}
+
+async function enterLab() {
+  if (labActive) return;
+  labActive = true;
+  wasPlaying = !title.classList.contains("show") && !endCard.classList.contains("show");
+  title.classList.remove("show");
+  endCard.classList.remove("show");
+  audio.setPaused(true);
+  scene?.dispose();
+  scene = null;
+  setGameChrome(false);
+  const { mountCharacterLab } = await import("../character-lab/labMain");
+  if (!labActive) return;
+  labUnmount = mountCharacterLab(host, { onExit: exitLab });
+}
+
+function exitLab() {
+  if (!labActive) return;
+  labActive = false;
+  labUnmount?.();
+  labUnmount = null;
+  if (new URLSearchParams(location.search).has("lab")) {
+    const u = new URL(location.href);
+    u.searchParams.delete("lab");
+    history.replaceState(null, "", u.pathname + u.search + u.hash);
+  }
+  setGameChrome(true);
+  const s = boot();
+  if (wasPlaying) {
+    audio.setPaused(false);
+    audio.start();
+    s.start();
+  } else {
+    title.classList.add("show");
+    s.renderStill();
+  }
+}
+
+labBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+labBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  void enterLab();
+});
+
+if (params.get("lab") === "1") {
+  void enterLab();
+} else {
+  boot().renderStill();
+}
+
+function begin() {
+  if (labActive || !title.classList.contains("show")) return;
+  title.classList.remove("show");
+  audio.setPaused(false);
+  audio.start();
+  scene?.start();
+}
+title.addEventListener("pointerdown", begin);
+addEventListener("keydown", (e) => { if (e.key !== "Shift") begin(); });
+
+document.getElementById("replay")!.addEventListener("click", () => {
+  if (labActive) return;
+  endCard.classList.remove("show");
+  scene?.dispose();
+  boot();
+  scene?.start();
+});
+```
+
+tools/simulateLv2.ts
+```ts
+// Uji headless Level 2 (12B + 12C): uji (a)–(g) Boku, celah ventilasi, pelat tekanan, pintu, dan jalan penuh x=2→149.
+// Jalankan: npx tsx tools/simulateLv2.ts
+import level from "../src/levels/lv2_gema_bawah_tanah.json";
+import { assertLevelData, type LevelData } from "../src/levels/LevelSchema";
+import { BOKU_TUNE } from "../src/levels/level2Tune";
+import type { CompanionSignals } from "../src/scenes/Level2Input";
+import { Level2Logic } from "../src/scenes/Level2Logic";
+import { overlap, type PlayerInput } from "../src/scenes/PlayerController";
+
+const L = assertLevelData(level as LevelData);
+const DT = 1 / 120;
+const I = (o: Partial<PlayerInput> = {}): PlayerInput => ({
+  move: 0, run: false, crouch: false, jumpPressed: false, actionPressed: false, ...o,
+});
+const S = (o: Partial<CompanionSignals> = {}): CompanionSignals => ({
+  whistlePressed: false, holdPressed: false, ...o,
+});
+
+function assertCheck(name: string, pass: boolean, detail: string) {
+  console.log(`${pass ? "✔" : "✘"} ${name}: ${detail}`);
+  if (!pass) process.exitCode = 1;
+}
+
+// (a) Anya merangkak ke celah ventilasi DITOLAK (x tidak melewati 15)
+{
+  const g = new Level2Logic(L);
+  g.boku.hold();
+  g.player.x = 13.0;
+  for (let i = 0; i < 6 / DT; i++) g.step(DT, I({ move: 1, crouch: true }));
+  assertCheck("(a) Anya merangkak ditolak celah", g.player.x < 15 && g.player.x > 14.5, `x=${g.player.x.toFixed(3)}`);
+}
+
+// (b)–(d) Boku menyeberang otomatis, tekan pelat, pintu terbuka, Anya lewat ke x=25, lalu Siul -> Boku kembali & pintu menutup
+{
+  const g = new Level2Logic(L);
+  g.player.x = 13.8;
+  g.boku.state.x = 12.8;
+  // Dekati dinding -> Boku masuk task, lewat celah, dan menekan pelat
+  for (let i = 0; i < 6 / DT; i++) {
+    g.step(DT, g.player.x < 14.5 ? I({ move: 1 }) : I({ move: 0 }));
+    if (g.puzzles.plates[0]!.pressed && g.puzzles.doors[0]!.open >= 0.99) break;
+  }
+  const bPass = g.boku.state.mode === "hold" && g.puzzles.plates[0]!.pressed && g.boku.state.x > 18;
+  assertCheck("(b) Boku otomatis menyeberang & tekan pelat", bPass, `mode=${g.boku.state.mode} x=${g.boku.state.x.toFixed(2)} pressed=${g.puzzles.plates[0]!.pressed}`);
+
+  // (c) Anya lewat pintu sampai x=25 tanpa mati
+  let minY = g.player.y;
+  for (let i = 0; i < 10 / DT; i++) {
+    g.step(DT, I({ move: 1, run: true }));
+    minY = Math.min(minY, g.player.y);
+    if (g.player.x >= 25) break;
+  }
+  const cPass = g.player.x >= 25 && minY >= -0.01 && g.puzzles.doors[0]!.open >= 0.9;
+  assertCheck("(c) pintu terbuka & Anya lewat ke x=25", cPass, `x=${g.player.x.toFixed(2)} doorOpen=${g.puzzles.doors[0]!.open.toFixed(2)} minY=${minY.toFixed(3)}`);
+
+  // (d) Siul memanggil Boku kembali ke Anya dan pintu menutup setelah dilepas
+  g.step(DT, I(), S({ whistlePressed: true }));
+  for (let i = 0; i < 6 / DT; i++) g.step(DT, I());
+  const dPass = g.boku.state.mode === "follow" && g.boku.state.x > 21 && !g.puzzles.plates[0]!.pressed && g.puzzles.doors[0]!.open <= 0.01;
+  assertCheck("(d) Siul kembalikan Boku & pintu menutup", dPass, `bokuX=${g.boku.state.x.toFixed(2)} doorOpen=${g.puzzles.doors[0]!.open.toFixed(2)}`);
+}
+
+// (e) Tidak ada softlock: Boku di sisi B, Anya di sisi A dengan pintu tertutup, Boku tetap bisa kembali lewat celah
+{
+  const g = new Level2Logic(L);
+  g.player.x = 13.2;
+  g.player.facing = 1;
+  g.boku.state.x = 19.0;
+  g.boku.hold();
+  g.puzzles.doors[0]!.open = 0;
+  g.step(DT, I(), S({ whistlePressed: true }));
+  for (let i = 0; i < 6 / DT; i++) g.step(DT, I());
+  assertCheck("(e) anti-softlock Boku kembali lewat celah", g.boku.state.x < 15 && g.puzzles.doors[0]!.open === 0, `bokuX=${g.boku.state.x.toFixed(2)} doorOpen=${g.puzzles.doors[0]!.open.toFixed(2)}`);
+}
+
+// (f) Setelah respawn / warpTo tiap checkpoint, Anya di tanah pada x checkpoint, tidak mati, dan Boku <= 2 m
+{
+  const g = new Level2Logic(L);
+  for (let idx = 0; idx < L.checkpoints.length; idx++) {
+    const cp = L.checkpoints[idx]!;
+    g.player.x = cp.x + 7;
+    g.player.y = cp.y + 1.5;
+    g.boku.state.x = cp.x - 10;
+    g.boku.hold();
+    g.warpTo(idx);
+    const dist = Math.abs(g.boku.state.x - g.player.x);
+    const alive = g.player.y >= L.bounds.killY && g.player.vy === 0 && g.player.grounded;
+    const ok = alive && g.player.x === cp.x && g.player.y === cp.y && dist <= 2;
+    assertCheck(`(f) warpTo CP ${idx}`, ok, `anya=(${g.player.x},${g.player.y}) grounded=${g.player.grounded} bokuX=${g.boku.state.x} dist=${dist.toFixed(2)}`);
+  }
+}
+
+// (g) Boku tidak menembus dinding selama 60 detik simulasi acak
+{
+  const g = new Level2Logic(L);
+  let seed = 1337;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  let penetrated = false;
+  let minY = g.boku.state.y;
+  const solids = g.solidsForBoku().filter((s) => !s.isGround);
+  for (let i = 0; i < 60 / DT; i++) {
+    const stepIdx = i % 90 === 0;
+    const inp = I({ move: stepIdx ? (rnd() < 0.5 ? 1 : -1) : (i % 180 < 90 ? 1 : -1), run: rnd() > 0.4, crouch: rnd() > 0.7 });
+    const sig = S({ whistlePressed: i % 360 === 120, holdPressed: i % 360 === 240 });
+    g.step(DT, inp, sig);
+    minY = Math.min(minY, g.boku.state.y);
+    const bb = g.boku.box();
+    if (g.boku.state.x < L.bounds.minX + BOKU_TUNE.lengthM / 2 - 1e-3 || g.boku.state.x > L.bounds.maxX - BOKU_TUNE.lengthM / 2 + 1e-3) penetrated = true;
+    for (const s of solids) if (overlap({ ...bb, x0: bb.x0 + 2e-3, x1: bb.x1 - 2e-3, y0: bb.y0 + 2e-3, y1: bb.y1 - 2e-3 }, s)) penetrated = true;
+  }
+  assertCheck("(g) 60s simulasi acak tanpa tembus dinding", !penetrated && minY >= -0.001, `penetrated=${penetrated} minY=${minY.toFixed(4)}`);
+}
+
+// Jalan penuh Level 2: x=2 -> selesaikan dinding x=15..17 -> x=149
+{
+  const g = new Level2Logic(L);
+  let minY = g.player.y;
+  let died = false;
+  let whistledAfterDoor = false;
+  for (let i = 0; i < 120 / DT; i++) {
+    const needWaitDoor = g.player.x > 14.2 && g.player.x < 15.2 && g.puzzles.doors[0]!.open < 0.92;
+    const whistle = !whistledAfterDoor && g.player.x > 19.8;
+    if (whistle) whistledAfterDoor = true;
+    g.step(DT, I({ move: needWaitDoor ? 0 : 1 }), S({ whistlePressed: whistle }));
+    minY = Math.min(minY, g.player.y);
+    if (g.events.includes("drown") || g.events.includes("respawn")) died = true;
+    g.events.length = 0;
+    if (g.finished) break;
+  }
+  const ok = !died && minY >= -0.01 && g.cp === 1 && g.finished && g.player.x >= 149;
+  assertCheck("Jalan penuh Level 2 x=2->149", ok, `x=${g.player.x.toFixed(2)} cp=${g.cp} t=${g.time.toFixed(1)}s finished=${g.finished}`);
+}
+```
+

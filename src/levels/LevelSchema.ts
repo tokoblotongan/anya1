@@ -72,7 +72,8 @@ export type PropKind =
   | "footprints"
   | "warehouse"
   | "gate"
-  | "bunker";
+  | "bunker"
+  | (string & {});
 
 export type InteractableAction = "rescueDog" | "unlockGate";
 
@@ -150,9 +151,23 @@ export type LevelLook = {
   cameraFollow: { lookAheadM: number; viewWidthM: number };
 };
 
+export type LevelMeta = { id?: string; indoor?: boolean };
+export type LevelWeather = { rain?: boolean; puddles?: boolean };
+export type LevelPressurePlate = { id: string; x: number; y: number; w?: number; targetDoorId?: string; by?: "anya" | "boku" | "both" };
+export type LevelDoor = { id: string; x: number; y: number; w: number; h: number; sequence?: string[]; openDurationSec?: number; plateIds?: string[] };
+export type LevelScanner = { id: string; x: number; y: number; rangeM?: number; collarReact?: boolean };
+export type LevelSmallGap = {
+  id: string; x: number; y: number; w: number; h: number;
+  wallH?: number; wallX0?: number; wallX1?: number; doorId?: string; targetPlateId?: string; forActor?: "boku" | "anya";
+};
+export type LevelClimbable = { id: string; x: number; y: number; h: number; kind?: "ladder" | "pipe" };
+export type LevelRisingWater = { id: string; x0: number; x1: number; minY: number; maxY: number; rateMps?: number };
+
 export type LevelData = {
   id: string;
   name: string;
+  meta?: LevelMeta;
+  weather?: LevelWeather;
   bounds: { minX: number; maxX: number; killY: number };
   player: PlayerDimensions;
   spawn: Vec2;
@@ -168,6 +183,12 @@ export type LevelData = {
   look: LevelLook;
   terrain?: TerrainDef;
   ambient?: { enabled?: boolean };
+  pressurePlates?: LevelPressurePlate[];
+  doors?: LevelDoor[];
+  scanners?: LevelScanner[];
+  smallGaps?: LevelSmallGap[];
+  climbables?: LevelClimbable[];
+  risingWater?: LevelRisingWater;
 };
 
 function assertTerrain(d: LevelData): void {

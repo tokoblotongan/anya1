@@ -1,8 +1,13 @@
-// Bootstrap prototipe: layar judul → Level 1 → kartu akhir, plus sakelar Character Lab (?lab=1 atau tombol mengambang).
-import level from "./levels/lv1_hujan_di_pagar.json";
+// Bootstrap prototipe: layar judul → Level 1 atau Level 2 (?level=2) → kartu akhir, plus sakelar Character Lab (?lab=1).
+import lv1 from "./levels/lv1_hujan_di_pagar.json";
+import lv2 from "./levels/lv2_gema_bawah_tanah.json";
 import { AudioFX } from "./scenes/AudioFX";
+import { DevPanel } from "./scenes/DevPanel";
 import { InputControls } from "./scenes/InputControls";
 import { Level1Scene } from "./scenes/Level1Scene";
+import { Level2Scene } from "./scenes/Level2Scene";
+
+type GameScene = Level1Scene | Level2Scene;
 
 const host = document.getElementById("game")!;
 const fadeEl = document.getElementById("fade")!;
@@ -11,14 +16,20 @@ const vigEl = document.getElementById("vignette")!;
 const title = document.getElementById("title")!;
 const endCard = document.getElementById("end")!;
 
+const params = new URLSearchParams(location.search);
+const isLevel2 = params.get("level") === "2";
+if (isLevel2) {
+  const sub = title.querySelector(".sub");
+  if (sub) sub.textContent = "GEMA DI BAWAH TANAH";
+}
+
 const input = new InputControls(host);
-const audio = new AudioFX();
-let scene: Level1Scene | null = null;
+const audio = new AudioFX(isLevel2 ? { rainUrl: null, wolves: false } : {});
+let scene: GameScene | null = null;
 let labUnmount: (() => void) | null = null;
 let labActive = false;
 let wasPlaying = false;
 
-const params = new URLSearchParams(location.search);
 const isDevPreview =
   import.meta.env.DEV ||
   params.has("lab") ||
@@ -34,6 +45,17 @@ labBtn.style.cssText = [
 ].join(";");
 if (isDevPreview) document.body.appendChild(labBtn);
 
+const devPanel = new DevPanel({
+  isLevel2,
+  checkpoints: isLevel2 ? lv2.checkpoints : undefined,
+  onWarp: (idx) => {
+    if (scene instanceof Level2Scene) {
+      scene.logic.warpTo(idx);
+      scene.renderStill();
+    }
+  },
+});
+
 function setGameChrome(visible: boolean) {
   const disp = visible ? "" : "none";
   vigEl.style.display = disp;
@@ -42,17 +64,21 @@ function setGameChrome(visible: boolean) {
   title.style.display = disp;
   endCard.style.display = disp;
   labBtn.style.display = visible && isDevPreview ? "" : "none";
+  devPanel.setVisible(visible);
 }
 
-function boot(): Level1Scene {
+function boot(): GameScene {
   host.querySelector("canvas")?.remove();
-  const s = new Level1Scene(host, structuredClone(level), input, audio, {
-    setFade: (v) => (fadeEl.style.opacity = String(v)),
-    setLit: (v) => (litEl.style.opacity = String(v * 0.9)),
+  const hooks = {
+    setFade: (v: number) => (fadeEl.style.opacity = String(v)),
+    setLit: (v: number) => (litEl.style.opacity = String(v * 0.9)),
     onEnd: () => endCard.classList.add("show"),
-  });
+  };
+  const s: GameScene = isLevel2
+    ? new Level2Scene(host, structuredClone(lv2), input, audio, hooks)
+    : new Level1Scene(host, structuredClone(lv1), input, audio, hooks);
   scene = s;
-  (window as unknown as { anya: Level1Scene | null }).anya = s; // debug: anya.logic.warpTo(n)
+  (window as unknown as { anya: GameScene | null }).anya = s; // debug: anya.logic.warpTo(n)
   return s;
 }
 

@@ -1,0 +1,84 @@
+{
+  "id": "lv2",
+  "name": "Gema di Bawah Tanah",
+  "meta": { "id": "lv2", "indoor": true },
+  "weather": { "rain": false, "puddles": false },
+  "bounds": { "minX": 0, "maxX": 150, "killY": -6 },
+  "player": { "standH": 1.36, "crouchH": 0.9, "crawlH": 0.5 },
+  "spawn": { "x": 2, "y": 0 },
+  "segments": [
+    {
+      "id": "s1",
+      "name": "lorong servis",
+      "x0": 0,
+      "x1": 150,
+      "teaches": ["walk", "crawl", "companion", "pressurePlate"],
+      "look": { "frame": "bunker", "fogDensity": 0.018, "rainDensity": 0, "puddleDensity": 0, "dripRate": 0 }
+    }
+  ],
+  "platforms": [
+    { "id": "g1", "kind": "ground", "x": 0, "y": -2, "w": 150, "h": 2 },
+    { "id": "wall_l", "kind": "roof", "x": -1, "y": 0, "w": 1, "h": 6.5 },
+    { "id": "wall_r", "kind": "roof", "x": 150, "y": 0, "w": 1, "h": 6.5 },
+    { "id": "ceil1", "kind": "roof", "x": -1, "y": 5.5, "w": 152, "h": 1.0 }
+  ],
+  "doors": [
+    { "id": "door1", "x": 15.0, "y": 0, "w": 1.2, "h": 5.5, "openDurationSec": 0.6, "plateIds": ["plate1"] }
+  ],
+  "smallGaps": [
+    {
+      "id": "vent1",
+      "x": 16.2,
+      "y": 0,
+      "w": 0.8,
+      "h": 0.42,
+      "wallH": 5.5,
+      "wallX0": 15.0,
+      "wallX1": 17.0,
+      "doorId": "door1",
+      "targetPlateId": "plate1",
+      "forActor": "boku"
+    }
+  ],
+  "pressurePlates": [
+    { "id": "plate1", "x": 18.5, "y": 0, "w": 1.0, "targetDoorId": "door1", "by": "both" }
+  ],
+  "hazards": [],
+  "props": [],
+  "searchlights": [],
+  "sentries": [],
+  "checkpoints": [
+    { "id": "cp0", "x": 2, "y": 0 },
+    { "id": "cp1", "x": 18, "y": 0 }
+  ],
+  "triggers": [
+    { "id": "t_end", "kind": "levelEnd", "x": 149, "w": 1 }
+  ],
+  "rules": {
+    "caughtAfterLitSec": 0.4,
+    "noiseRadiusM": { "run": 6, "walk": 2.5, "sneak": 0.8 },
+    "respawnFadeSec": 1.2,
+    "caughtBy": []
+  },
+  "look": {
+    "layers": [
+      { "id": "fg", "role": "fg_silhouette", "parallax": 1.25 },
+      { "id": "play", "role": "play", "parallax": 1.0 },
+      { "id": "bg", "role": "bg_haze", "parallax": 0.4 }
+    ],
+    "rain": false,
+    "fogDensity": 0.018,
+    "paletteNote": "Koridor bawah tanah gelap biru-malam dengan aksen neon cyan-hijau redup.",
+    "palette": {
+      "fgSilhouetteHex": "#040910",
+      "playGroundHex": "#0E1A26",
+      "bgFogTopHex": "#040910",
+      "bgFogHorizonHex": "#233B52",
+      "keyLightColdHex": "#52A89C",
+      "rimLightBlueHex": "#233B52",
+      "playerAccentHex": "#8C3632",
+      "hazardAccentHex": "#3E998D"
+    },
+    "cameraFollow": { "lookAheadM": 2.2, "viewWidthM": 15 }
+  }
+}

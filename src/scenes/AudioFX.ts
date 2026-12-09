@@ -4,18 +4,32 @@ import { WolfAudioBank, type WolfAudioPhase } from "./WolfAudioBank";
 const RAIN_URL = "/assets/aistudio/rain_soft_de6cf9b4.mp3";
 const RAIN_VOL = 0.55;
 
+export type AudioAssetConfig = {
+  rainUrl?: string | null;
+  rainVol?: number;
+  wolves?: boolean;
+};
+
 export class AudioFX {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
-  private rainGain!: GainNode;
+  private rainGain?: GainNode;
   private rainStarted = false;
   private alarmOsc: OscillatorNode | null = null;
   private barkCooldown = 3;
-  private wolfBank = new WolfAudioBank();
+  private wolfBank: WolfAudioBank | null;
+  private rainUrl: string | null;
+  private rainVol: number;
+
+  constructor(assets: AudioAssetConfig = {}) {
+    this.rainUrl = assets.rainUrl === undefined ? RAIN_URL : assets.rainUrl;
+    this.rainVol = assets.rainVol ?? RAIN_VOL;
+    this.wolfBank = assets.wolves === false ? null : new WolfAudioBank();
+  }
 
   /** Harus dipanggil dari gesture pengguna (kebijakan autoplay browser). */
   start(): void {
-    this.wolfBank.init();
+    this.wolfBank?.init();
     if (this.ctx) return;
     const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!Ctor) return;
@@ -23,18 +37,20 @@ export class AudioFX {
     this.master = this.ctx.createGain();
     this.master.gain.value = 0.7;
     this.master.connect(this.ctx.destination);
-    this.rainGain = this.ctx.createGain();
-    this.rainGain.gain.value = 0;
-    this.rainGain.connect(this.master);
-    void this.loadRainTrack();
+    if (this.rainUrl) {
+      this.rainGain = this.ctx.createGain();
+      this.rainGain.gain.value = 0;
+      this.rainGain.connect(this.master);
+      void this.loadRainTrack();
+    }
   }
 
   private async loadRainTrack(): Promise<void> {
     const c = this.ctx;
-    if (!c || this.rainStarted) return;
+    if (!c || this.rainStarted || !this.rainUrl || !this.rainGain) return;
     this.rainStarted = true;
     try {
-      const res = await fetch(RAIN_URL);
+      const res = await fetch(this.rainUrl);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const buf = await c.decodeAudioData(await res.arrayBuffer());
       const src = c.createBufferSource();
@@ -44,7 +60,7 @@ export class AudioFX {
       src.start();
       const t = c.currentTime;
       this.rainGain.gain.setValueAtTime(0.0001, t);
-      this.rainGain.gain.linearRampToValueAtTime(RAIN_VOL, t + 0.5);
+      this.rainGain.gain.linearRampToValueAtTime(this.rainVol, t + 0.5);
     } catch {
       this.startSynthRain();
     }
@@ -52,7 +68,7 @@ export class AudioFX {
 
   private startSynthRain(): void {
     const c = this.ctx;
-    if (!c) return;
+    if (!c || !this.rainGain) return;
     const len = c.sampleRate * 2;
     const buf = c.createBuffer(1, len, c.sampleRate);
     const d = buf.getChannelData(0);
@@ -102,7 +118,7 @@ export class AudioFX {
 
   /** Memperbarui MP3 kawanan serigala per fase; mengembalikan true jika MP3 berjalan, false jika perlu fallback. */
   updateWolfAudio(dt: number, phase: WolfAudioPhase, proximity: number): boolean {
-    return this.wolfBank.update(dt, phase, proximity);
+    return this.wolfBank ? this.wolfBank.update(dt, phase, proximity) : false;
   }
 
   /** Fallback WebAudio sintetis bila file MP3 gagal dimuat atau belum tersedia. */
@@ -159,13 +175,13 @@ export class AudioFX {
   }
 
   stopAll(): void {
-    this.wolfBank.stopAll();
+    this.wolfBank?.stopAll();
     this.setAlarm(false);
   }
 
   dispose(): void {
     this.stopAll();
-    this.wolfBank.dispose();
+    this.wolfBank?.dispose();
   }
 
   setPaused(paused: boolean): void {

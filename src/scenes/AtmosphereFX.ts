@@ -15,6 +15,21 @@ import { softRayTexture } from "./ToonKit";
 /** Kedalaman z untuk faktor paralaks p pada kamera perspektif berjarak D. */
 export const depthForParallax = (p: number, D = CAMERA_TUNE.distance) => D * (1 - 1 / p);
 
+export type AtmosphereOptions = {
+  depthStack?: boolean;
+  softRays?: boolean;
+  drips?: boolean;
+  dripFallbackX?: number;
+  alarmXs?: number[] | null;
+};
+
+function defaultAlarmXs(level: LevelData): number[] {
+  const at = level.props.find((p) => p.interactable === "rescueDog");
+  const gate = level.props.find((p) => p.interactable === "unlockGate");
+  if (!at && !gate) return [];
+  return [at ? at.x + 3 : 0, gate ? gate.x - 2 : 0, gate ? gate.x - 12 : 0];
+}
+
 export class AtmosphereFX {
   private rain?: THREE.LineSegments;
   private rainPos?: Float32Array;
@@ -24,16 +39,17 @@ export class AtmosphereFX {
   private drips?: THREE.InstancedMesh;
   private dripData: { x: number; y: number; z: number; speed: number }[] = [];
   private dripActive = 0;
+  private dripFallbackX?: number;
   private dripM = new THREE.Matrix4();
   private dripQ = new THREE.Quaternion();
   private dripV = new THREE.Vector3();
   private dripS = new THREE.Vector3(1, 1, 1);
-  private depth: DepthStack;
+  private depth?: DepthStack;
   private moon: MoonRig;
   private fogObj: THREE.FogExp2;
   private w: number[] = [];
 
-  constructor(private scene: THREE.Scene, private level: LevelData) {
+  constructor(private scene: THREE.Scene, private level: LevelData, opts: AtmosphereOptions = {}) {
     const pal = level.look.palette;
     const top = new THREE.Color(pal.bgFogTopHex).multiplyScalar(0.55);
     const horizon = new THREE.Color(pal.bgFogHorizonHex);
@@ -49,11 +65,13 @@ export class AtmosphereFX {
     rim.position.set(4, 7, -12);
     scene.add(rim);
 
-    this.depth = new DepthStack(scene, level, fogColor, top);
+    this.dripFallbackX = opts.dripFallbackX;
+    if (opts.depthStack !== false) this.depth = new DepthStack(scene, level, fogColor, top);
     if (level.look.rain) this.buildRain();
-    this.buildDrips();
-    this.buildSoftRays();
-    this.buildAlarm();
+    if (opts.drips ?? (level.hazards.length > 0 || opts.dripFallbackX !== undefined)) this.buildDrips();
+    if (opts.softRays !== false) this.buildSoftRays();
+    const xs = opts.alarmXs !== undefined ? opts.alarmXs : defaultAlarmXs(level);
+    if (xs && xs.length > 0) this.buildAlarm(xs);
   }
 
   /** Kamera bayangan bulan mengikuti pemain. */
@@ -100,10 +118,8 @@ export class AtmosphereFX {
   }
 
   /** Lampu alarm: bola emissive + halo biru yang berkedip. Selalu ada di scene, jadi shader tidak rekompilasi. */
-  private buildAlarm(): void {
-    const at = this.level.props.find((p) => p.interactable === "rescueDog");
-    const gate = this.level.props.find((p) => p.interactable === "unlockGate");
-    for (const x of [at ? at.x + 3 : 0, gate ? gate.x - 2 : 0, gate ? gate.x - 12 : 0]) {
+  private buildAlarm(xs: number[]): void {
+    for (const x of xs) {
       const b = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), new THREE.MeshBasicMaterial({ color: "#123049" }));
       b.position.set(x, 4.4, -1.8);
       const h = halo(C.alarmBlue, 3.4, 3.4, 0);
@@ -135,9 +151,10 @@ export class AtmosphereFX {
 
   private updateDrips(dt: number, camX: number, dripRate: number): void {
     if (!this.drips) return;
-    this.dripActive += (dripRate - this.dripActive) * Math.min(1, dt * 2);
     const hz = this.level.hazards[0];
-    const hx0 = hz ? hz.x + 0.5 : 41.5;
+    if (!hz && this.dripFallbackX === undefined) return;
+    this.dripActive += (dripRate - this.dripActive) * Math.min(1, dt * 2);
+    const hx0 = hz ? hz.x + 0.5 : this.dripFallbackX!;
     const hw = hz ? Math.max(0.2, hz.w - 1.0) : 1.2;
     const nearDitch = Math.abs(camX - (hx0 + hw / 2)) <= DRIP_TUNE.spawnRadius * 5;
     const n = this.drips.count;
@@ -165,7 +182,7 @@ export class AtmosphereFX {
     const w = segmentWeights(this.level, v.playerX, this.w);
     const look = blendedLook(this.level, w);
     this.fogObj.density = look.fog;
-    this.depth.update(v, w);
+    this.depth?.update(v, w);
     this.updateDrips(dt, camX, look.drip);
     this.rays.forEach((r, i) => (r.rotation.z = -0.22 + Math.sin(time * 0.18 + i * 1.7) * 0.03));
     if (this.rain && this.rainPos) {

@@ -25,6 +25,8 @@ export type LoadedLevel = {
   data: LevelData;
   root: THREE.Group;
   crates: Map<string, THREE.Object3D>;
+  doors: Map<string, THREE.Object3D>;
+  plates: Map<string, THREE.Object3D>;
   gate: THREE.Object3D | null;
   cageDoor: THREE.Object3D | null;
   /** Posisi kepala lampu sorot (dunia) per id searchlight. */
@@ -33,16 +35,29 @@ export type LoadedLevel = {
   terrainVertexCount: number;
 };
 
-const TOWER_LAMP_Z = -2.9;
+export type PropBuilder = (
+  p: LevelProp, ctx: BuildCtx, skip: [number, number][], terrain: TerrainSampler,
+) => THREE.Object3D | null;
+export type LoadLevelOptions = {
+  builders?: ReadonlyMap<string, PropBuilder> | Record<string, PropBuilder>;
+};
 
-export function loadLevel(raw: unknown): LoadedLevel {
+const TOWER_LAMP_Z = -2.9;
+const customBuilders = new Map<string, PropBuilder>();
+
+/** Daftarkan pembangun prop khusus (mis. untuk Level 2) tanpa mengubah 14 pembangun bawaan. */
+export function registerPropBuilder(kind: string, fn: PropBuilder): void {
+  customBuilders.set(kind, fn);
+}
+
+export function loadLevel(raw: unknown, opts?: LoadLevelOptions): LoadedLevel {
   const data = assertLevelData(raw as LevelData);
   const root = new THREE.Group();
   root.name = `level:${data.id}`;
   const ctx: BuildCtx = { palette: data.look.palette };
   const terrain = createTerrainSampler(data);
   const out: LoadedLevel = {
-    data, root, crates: new Map(), gate: null, cageDoor: null, lampHeads: new Map(), terrainVertexCount: 0,
+    data, root, crates: new Map(), doors: new Map(), plates: new Map(), gate: null, cageDoor: null, lampHeads: new Map(), terrainVertexCount: 0,
   };
 
   const baseGroundTex = buildGroundTexture();
@@ -127,11 +142,16 @@ export function loadLevel(raw: unknown): LoadedLevel {
     setShadows(contour, false, true);
     root.add(contour);
   }
-  root.add(buildPuddles(data.bounds.minX + 2, data.bounds.maxX - 4, holes.concat(solidRanges(data)), terrain));
+  if ((data.weather?.puddles ?? data.weather?.rain ?? true) !== false) {
+    root.add(buildPuddles(data.bounds.minX + 2, data.bounds.maxX - 4, holes.concat(solidRanges(data)), terrain));
+  }
 
   const fence = data.props.find((p) => p.kind === "fence_gap");
+  const extra = opts?.builders;
   for (const p of data.props) {
-    const o = buildProp(p, ctx, holes.concat(fence ? [[fence.x - 0.6, fence.x + 0.9]] : []), terrain);
+    const fn = extra instanceof Map ? extra.get(p.kind) : extra && !(extra instanceof Map) ? (extra as Record<string, PropBuilder>)[p.kind] : undefined;
+    const skip = holes.concat(fence ? [[fence.x - 0.6, fence.x + 0.9]] : []);
+    const o = fn ? fn(p, ctx, skip, terrain) : customBuilders.get(p.kind)?.(p, ctx, skip, terrain) ?? buildProp(p, ctx, skip, terrain);
     if (!o) continue;
     tagProp(o, p.kind); // sebelum dekor, supaya blob/AO (material basic) tidak ikut ditandai
     decorateProp(o, p);
@@ -165,6 +185,20 @@ export function loadLevel(raw: unknown): LoadedLevel {
     pole.position.x = l.pivot.x;
     root.add(pole);
     out.lampHeads.set(l.id, new THREE.Vector3(l.pivot.x, l.pivot.y, -2.6));
+  }
+  const getBuilder = (kind: string) =>
+    (extra instanceof Map ? extra.get(kind) : extra ? (extra as Record<string, PropBuilder>)[kind] : undefined) ?? customBuilders.get(kind);
+  for (const d of data.doors ?? []) {
+    const o = getBuilder("lv2_door")?.({ id: d.id, kind: "lv2_door", x: d.x, y: d.y, w: d.w, h: d.h }, ctx, holes, terrain);
+    if (o) { o.position.set(d.x, d.y, 0); root.add(o); out.doors.set(d.id, o); }
+  }
+  for (const v of data.smallGaps ?? []) {
+    const o = getBuilder("lv2_vent")?.({ id: v.id, kind: "lv2_vent", x: v.x, y: v.y, w: v.w, h: v.wallH ?? 5.5, crawlUnderClearance: v.h }, ctx, holes, terrain);
+    if (o) { o.position.set(v.x, v.y, 0); root.add(o); }
+  }
+  for (const pl of data.pressurePlates ?? []) {
+    const o = getBuilder("lv2_plate")?.({ id: pl.id, kind: "lv2_plate", x: pl.x, y: pl.y, w: pl.w ?? 1, h: 0.1 }, ctx, holes, terrain);
+    if (o) { o.position.set(pl.x, pl.y, 0); root.add(o); out.plates.set(pl.id, o); }
   }
   return out;
 }

@@ -75,7 +75,7 @@ export class Level1Scene {
     const pal = data.look.palette;
     this.logic = new Level1Logic(data);
     this.scene.add(this.loaded.root);
-    this.atmo = new AtmosphereFX(this.scene, data);
+    this.atmo = new AtmosphereFX(this.scene, data, { depthStack: true, softRays: true, drips: true, dripFallbackX: 41.5 });
     this.look = new LookFX(this.scene, data, host);
     this.feel = new CameraFeel(data.spawn.x, data.spawn.y);
     this.polish = new ViewPolish(this.scene, data);
