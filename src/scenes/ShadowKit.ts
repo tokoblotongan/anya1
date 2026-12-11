@@ -22,7 +22,7 @@ export function shadowTier(): ShadowTier {
 /** Panggil SEBELUM material pertama dikompilasi. */
 export function applyRendererShadows(r: THREE.WebGLRenderer): void {
   r.shadowMap.enabled = shadowTier() === "high";
-  r.shadowMap.type = THREE.PCFSoftShadowMap;
+  r.shadowMap.type = THREE.PCFShadowMap;
 }
 
 const Y = new THREE.Vector3(0, 1, 0);
