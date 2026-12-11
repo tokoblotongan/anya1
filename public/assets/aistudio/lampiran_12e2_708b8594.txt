@@ -1,0 +1,3562 @@
+===== src/levels/decorTune.ts =====
+// Konstanta TUNE dekor lorong Level 2: anggaran GPU, kedalaman Z, warna terbatas, tema zona, dan pose gendong.
+const TUNE = <T>(v: T): T => v;
+
+export type DecorTheme = "servis" | "selokan" | "kandang" | "gema" | "pelarian";
+
+export type DecorZoneDef = {
+  x0: number;
+  x1: number;
+  theme: DecorTheme;
+};
+
+export type DecorHintKind = "hint_plate" | "hint_carry" | "hint_scanner";
+
+export type DecorHintDef = {
+  kind: DecorHintKind;
+  x: number;
+  y: number;
+  scale?: number;
+};
+
+export type DecorConfig = {
+  seed: number;
+  zones: DecorZoneDef[];
+  hints?: DecorHintDef[];
+};
+
+export const DECOR_BUDGET = {
+  maxMeshes: TUNE(40),
+  maxInstances: TUNE(1200),
+  activeRadiusM: TUNE(24),
+  maxSteamSources: TUNE(8),
+  maxDrips: TUNE(28),
+  maxSparks: TUNE(10),
+  maxRipples: TUNE(16),
+};
+
+export const DECOR_LAYOUT_TUNE = {
+  backWallZ: TUNE(-3.04),
+  decalZ: TUNE(-3.035),
+  pipeBackZ: TUNE(-2.65),
+  pipeMidZ: TUNE(-1.45),
+  trayZ: TUNE(-1.1),
+  ceilingY: TUNE(5.5),
+  ceilBandMinY: TUNE(4.8),
+  ceilPipeZ: TUNE(0.28),
+  cableSagZMin: TUNE(-0.85),
+  cableSagZMax: TUNE(0.32),
+  plateExclPadM: TUNE(1.5),
+  wallExclPadM: TUNE(0.35),
+  pipeRadialSegs: TUNE(8),
+  pipeRadiusMin: TUNE(0.08),
+  pipeRadiusMax: TUNE(0.22),
+  bracketStepM: TUNE(2.0),
+  flangeStepM: TUNE(4.5),
+  valveStepM: TUNE(12.0),
+  pipeMinLenM: TUNE(3.0),
+  pipeMaxLenM: TUNE(11.0),
+  elbowHeightM: TUNE(1.1),
+  trayHeightY: TUNE(5.18),
+  trayWidthM: TUNE(0.45),
+  trayThicknessM: TUNE(0.06),
+  cableRadiusM: TUNE(0.016),
+  cableSpanMinM: TUNE(1.4),
+  cableSpanMaxM: TUNE(3.2),
+  cableSagMinM: TUNE(0.22),
+  cableSagMaxM: TUNE(0.58),
+  junctionW: TUNE(0.42),
+  junctionH: TUNE(0.54),
+  junctionD: TUNE(0.18),
+  junctionY: TUNE(2.15),
+  neonLenM: TUNE(1.45),
+  neonRadiusM: TUNE(0.032),
+  neonY: TUNE(5.32),
+  stainWidthM: TUNE(0.42),
+  stainHeightM: TUNE(2.4),
+  puddleWidthM: TUNE(1.8),
+  puddleDepthM: TUNE(1.1),
+  puddleY: TUNE(0.015),
+  graffitiBaseSizeM: TUNE(1.35),
+  graffitiMinY: TUNE(0.95),
+  graffitiMaxY: TUNE(2.65),
+  hintDefaultScale: TUNE(1.0),
+};
+
+export const DECOR_LIGHT_TUNE = {
+  decorGlowMax: TUNE(0.25),
+  decorScannerDim: TUNE(0.5),
+  graffitiOpacityMin: TUNE(0.35),
+  graffitiOpacityMax: TUNE(0.7),
+  stainOpacity: TUNE(0.42),
+  puddleOpacity: TUNE(0.16),
+  dripOpacity: TUNE(0.24),
+  steamOpacity: TUNE(0.16),
+  sparkOpacity: TUNE(0.25),
+  neonOpacity: TUNE(0.22),
+  ledOpacity: TUNE(0.25),
+};
+
+export const DECOR_FX_TUNE = {
+  cableSwaySpeed: TUNE(1.35),
+  cableSwayRad: TUNE(0.045),
+  dripSpeedMps: TUNE(5.8),
+  dripLengthM: TUNE(0.24),
+  dripWidthM: TUNE(0.022),
+  rippleDurationSec: TUNE(0.55),
+  rippleMaxScaleM: TUNE(0.62),
+  steamRiseMps: TUNE(0.55),
+  steamLifeSec: TUNE(2.6),
+  steamSizeM: TUNE(0.95),
+  sparkDurationSec: TUNE(0.12),
+  sparkIntervalMinSec: TUNE(1.8),
+  sparkIntervalMaxSec: TUNE(5.2),
+  sparkSizeM: TUNE(0.32),
+  ledBlinkHz: TUNE(1.4),
+  neonFlickerHz: TUNE(17.0),
+};
+
+export const DECOR_GRAFFITI_TUNE = {
+  atlasSizePx: TUNE(1024),
+  cols: TUNE(4),
+  rows: TUNE(4),
+  speckCount: TUNE(420),
+  oversprayCount: TUNE(180),
+  dripLinesMax: TUNE(4),
+  dripLenFrac: TUNE(0.16),
+};
+
+export const DECOR_COLORS = {
+  silhouetteHex: "#040910",
+  wallDarkHex: "#0E1A26",
+  pipeBodyHex: "#152536",
+  pipeDarkHex: "#0E1A26",
+  pipeRimHex: "#5E819D",
+  metalMidHex: "#233B52",
+  paintPaleHex: "#9FB8C8",
+  cyanDimHex: "#4F7F7A",
+  iceRareHex: "#CBEAF8",
+};
+
+export type ThemeDensity = {
+  pipeDensity: number;
+  trayDensity: number;
+  cableDensity: number;
+  junctionCount: number;
+  sparkChance: number;
+  neonDensity: number;
+  neonLiveRatio: number;
+  dripDensity: number;
+  puddleDensity: number;
+  steamDensity: number;
+  stainDensity: number;
+  graffitiDensity: number;
+  graffitiPool: readonly string[];
+};
+
+export const THEME_DENSITIES: Record<DecorTheme, ThemeDensity> = {
+  servis: {
+    pipeDensity: 0.9,
+    trayDensity: 0.95,
+    cableDensity: 0.35,
+    junctionCount: 3,
+    sparkChance: 0.0,
+    neonDensity: 0.65,
+    neonLiveRatio: 0.6,
+    dripDensity: 0.08,
+    puddleDensity: 0.08,
+    steamDensity: 0.05,
+    stainDensity: 0.25,
+    graffitiDensity: 0.18,
+    graffitiPool: ["arrow_right", "bolt", "scribble_loops"],
+  },
+  selokan: {
+    pipeDensity: 0.75,
+    trayDensity: 0.45,
+    cableDensity: 0.4,
+    junctionCount: 2,
+    sparkChance: 0.0,
+    neonDensity: 0.45,
+    neonLiveRatio: 0.35,
+    dripDensity: 0.85,
+    puddleDensity: 0.85,
+    steamDensity: 0.75,
+    stainDensity: 0.9,
+    graffitiDensity: 0.45,
+    graffitiPool: ["spiral_echo", "arrow_right", "eye_open", "scribble_loops"],
+  },
+  kandang: {
+    pipeDensity: 0.28,
+    trayDensity: 0.3,
+    cableDensity: 0.3,
+    junctionCount: 1,
+    sparkChance: 0.0,
+    neonDensity: 0.4,
+    neonLiveRatio: 0.3,
+    dripDensity: 0.15,
+    puddleDensity: 0.2,
+    steamDensity: 0.1,
+    stainDensity: 0.45,
+    graffitiDensity: 0.95,
+    graffitiPool: ["tally", "dog_stencil", "handprints", "scribble_loops", "eye_crossed"],
+  },
+  gema: {
+    pipeDensity: 0.85,
+    trayDensity: 0.65,
+    cableDensity: 0.85,
+    junctionCount: 2,
+    sparkChance: 0.25,
+    neonDensity: 0.6,
+    neonLiveRatio: 0.15,
+    dripDensity: 0.25,
+    puddleDensity: 0.25,
+    steamDensity: 0.2,
+    stainDensity: 0.5,
+    graffitiDensity: 0.24,
+    graffitiPool: ["spiral_echo", "eye_open", "eye_crossed"],
+  },
+  pelarian: {
+    pipeDensity: 0.9,
+    trayDensity: 0.75,
+    cableDensity: 0.75,
+    junctionCount: 4,
+    sparkChance: 0.75,
+    neonDensity: 0.55,
+    neonLiveRatio: 0.35,
+    dripDensity: 0.35,
+    puddleDensity: 0.3,
+    steamDensity: 0.85,
+    stainDensity: 0.55,
+    graffitiDensity: 0.72,
+    graffitiPool: ["arrow_right", "x_mark", "bolt", "dog_stencil", "scribble_loops"],
+  },
+};
+
+export const CARRY_TUNE = {
+  carryOffsetX: TUNE(0.10),
+  carryOffsetY: TUNE(0.62),
+  carryTiltDeg: TUNE(50),
+  carryZ: TUNE(0.02),
+};
+
+===== src/scenes/DecorLayout.ts =====
+// Tata letak dekor lorong Level 2 murni (tanpa GPU/DOM), deterministik dari benih mulberry32 & aturan eksklusi.
+import {
+  type DecorConfig, DECOR_BUDGET, DECOR_LAYOUT_TUNE as L, DECOR_LIGHT_TUNE as LT,
+  type DecorTheme, THEME_DENSITIES,
+} from "../levels/decorTune";
+import type { LevelData } from "../levels/LevelSchema";
+
+export type DecorKind =
+  | "pipeRun" | "bracket" | "flange" | "valve" | "conduit" | "cableTray"
+  | "cableSag" | "junctionBox" | "neonTube" | "drip" | "puddle" | "steam" | "stain" | "graffiti";
+
+export type DecorPlacement = {
+  kind: DecorKind;
+  theme: DecorTheme;
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+  h: number;
+  r: number;
+  variant: string;
+  dim: number;
+  phase: number;
+  active: boolean;
+  tint: number;
+};
+
+export type ExclRange = { x0: number; x1: number; kind: "structure" | "plate" };
+export type ScannerSpan = { x0: number; x1: number };
+
+export function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function buildDecorExclusions(level: LevelData): { exclusions: ExclRange[]; scanners: ScannerSpan[] } {
+  const exclusions: ExclRange[] = [];
+  const padW = L.wallExclPadM;
+  for (const d of level.doors ?? []) {
+    exclusions.push({ x0: d.x - padW, x1: d.x + d.w + padW, kind: "structure" });
+  }
+  for (const g of level.smallGaps ?? []) {
+    const gx0 = g.wallX0 ?? g.x;
+    const gx1 = g.wallX1 ?? (g.x + g.w);
+    exclusions.push({ x0: gx0 - padW, x1: gx1 + padW, kind: "structure" });
+  }
+  for (const pl of level.platforms) {
+    if (pl.kind === "ground" || pl.y >= L.ceilingY - 0.1) continue;
+    exclusions.push({ x0: pl.x - padW, x1: pl.x + pl.w + padW, kind: "structure" });
+  }
+  for (const p of level.pressurePlates ?? []) {
+    const pw = p.w ?? 1;
+    exclusions.push({ x0: p.x - L.plateExclPadM, x1: p.x + pw + L.plateExclPadM, kind: "plate" });
+  }
+  const scanners: ScannerSpan[] = (level.scanners ?? []).map((s) => ({
+    x0: s.x0 ?? s.x ?? 0,
+    x1: s.x1 ?? s.x ?? 0,
+  }));
+  return { exclusions, scanners };
+}
+
+function blocked(x0: number, x1: number, ex: readonly ExclRange[]): boolean {
+  for (const e of ex) if (x1 > e.x0 && x0 < e.x1) return true;
+  return false;
+}
+
+function inScanner(x: number, scanners: readonly ScannerSpan[]): boolean {
+  for (const s of scanners) if (x >= s.x0 && x <= s.x1) return true;
+  return false;
+}
+
+export function layoutDecor(
+  cfg: DecorConfig,
+  bounds: { minX: number; maxX: number },
+  exclusions: readonly ExclRange[],
+  seed: number,
+  scanners: readonly ScannerSpan[] = [],
+): DecorPlacement[] {
+  const rng = mulberry32((seed ^ cfg.seed) >>> 0);
+  const out: DecorPlacement[] = [];
+  const minX = Math.max(0, bounds.minX);
+  const maxX = Math.min(150, bounds.maxX);
+  const clampX = (x: number) => Math.max(minX + 0.1, Math.min(maxX - 0.1, x));
+
+  const push = (p: DecorPlacement): boolean => {
+    if (out.length >= DECOR_BUDGET.maxInstances) return false;
+    if (p.x < minX || p.x > maxX) return false;
+    const isCeilFront = p.z > -0.35;
+    if (isCeilFront && p.y < L.ceilBandMinY) return false;
+    const hw = Math.max(0.05, p.w * 0.5);
+    if (blocked(p.x - hw, p.x + hw, exclusions)) return false;
+    out.push(p);
+    return true;
+  };
+
+  for (const z of cfg.zones) {
+    const zx0 = Math.max(minX + 0.4, z.x0);
+    const zx1 = Math.min(maxX - 0.4, z.x1);
+    if (zx1 <= zx0 + 1) continue;
+    const d = THEME_DENSITIES[z.theme];
+    const span = zx1 - zx0;
+
+    // 1. Pipa air + flange + braket + katup roda + sambungan uap/tetesan
+    let zoneHasPipe = false;
+    const pipeRows = d.pipeDensity > 0.7 ? 2 : 1;
+    for (let row = 0; row < pipeRows; row++) {
+      let cx = zx0 + rng() * 1.4;
+      const baseY = row === 0 ? 3.35 + rng() * 0.55 : 4.25 + rng() * 0.45;
+      const baseZ = row === 0 ? L.pipeBackZ : L.pipeMidZ;
+      while (cx < zx1 - L.pipeMinLenM) {
+        const len = Math.min(zx1 - cx, L.pipeMinLenM + rng() * (L.pipeMaxLenM - L.pipeMinLenM));
+        const rad = L.pipeRadiusMin + rng() * (L.pipeRadiusMax - L.pipeRadiusMin) * (z.theme === "gema" ? 1.0 : 0.75);
+        const mid = cx + len / 2;
+        const dim = inScanner(mid, scanners) ? LT.decorScannerDim : 1;
+        if (rng() <= d.pipeDensity && push({
+          kind: "pipeRun", theme: z.theme, x: mid, y: baseY, z: baseZ, w: len, h: 0, r: rad,
+          variant: row === 0 ? "main" : "upper", dim, phase: rng(), active: true, tint: row,
+        })) {
+          zoneHasPipe = true;
+          for (let fx = cx + L.flangeStepM * 0.5; fx < cx + len - 0.4; fx += L.flangeStepM) {
+            push({ kind: "flange", theme: z.theme, x: fx, y: baseY, z: baseZ, w: 0.14, h: 0, r: rad * 1.42, variant: "ring", dim, phase: rng(), active: true, tint: 0 });
+          }
+          for (let bx = cx + 0.8; bx < cx + len - 0.5; bx += L.bracketStepM) {
+            push({ kind: "bracket", theme: z.theme, x: bx, y: baseY, z: baseZ - 0.18, w: 0.12, h: 0.36, r: rad, variant: "wall", dim, phase: rng(), active: true, tint: 0 });
+          }
+          if (len > 4.5 && rng() < 0.45) {
+            push({ kind: "pipeRun", theme: z.theme, x: cx + len - 0.2, y: baseY + L.elbowHeightM / 2, z: baseZ, w: L.elbowHeightM, h: 1, r: rad * 0.85, variant: "riser", dim, phase: rng(), active: true, tint: 1 });
+          }
+          if (len >= L.valveStepM * 0.55 && rng() < 0.65) {
+            push({ kind: "valve", theme: z.theme, x: mid, y: baseY - rad * 1.2, z: baseZ + rad + 0.08, w: 0.36, h: 0, r: 0.18, variant: "wheel", dim, phase: rng(), active: true, tint: 0 });
+          }
+          if (!inScanner(mid, scanners) && rng() < d.dripDensity) {
+            push({ kind: "drip", theme: z.theme, x: mid, y: baseY - rad, z: baseZ + 0.05, w: 0.1, h: baseY - rad, r: 0.02, variant: "drop", dim: 1, phase: rng() * 5, active: true, tint: 0 });
+            if (rng() < d.puddleDensity) {
+              push({ kind: "puddle", theme: z.theme, x: mid, y: L.puddleY, z: baseZ + 0.25, w: L.puddleWidthM, h: L.puddleDepthM, r: 0, variant: "sheen", dim: 1, phase: rng(), active: true, tint: 0 });
+            }
+          }
+          if (!inScanner(cx + 1.2, scanners) && rng() < d.steamDensity) {
+            push({ kind: "steam", theme: z.theme, x: cx + 1.2, y: Math.min(3.2, baseY - 0.2), z: baseZ + 0.12, w: 0.8, h: 1.6, r: 0.4, variant: "vent", dim: 1, phase: rng() * 6, active: true, tint: 0 });
+          }
+        }
+        cx += len + 0.8 + rng() * 1.6;
+      }
+    }
+    if (d.pipeDensity > 0 && !zoneHasPipe) {
+      const len = L.pipeMinLenM + rng() * 1.5;
+      const rad = L.pipeRadiusMin + rng() * (L.pipeRadiusMax - L.pipeRadiusMin) * 0.7;
+      const baseY = 3.5 + rng() * 0.5;
+      for (let step = 0; step < 6; step++) {
+        const cx = zx0 + 0.6 + ((step * 0.17 + rng() * 0.1) % 0.75) * Math.max(1, span - len - 1.2);
+        const mid = cx + len / 2;
+        if (push({
+          kind: "pipeRun", theme: z.theme, x: mid, y: baseY, z: L.pipeBackZ, w: len, h: 0, r: rad,
+          variant: "main", dim: inScanner(mid, scanners) ? LT.decorScannerDim : 1, phase: rng(), active: true, tint: 0,
+        })) {
+          push({ kind: "bracket", theme: z.theme, x: mid, y: baseY, z: L.pipeBackZ - 0.18, w: 0.12, h: 0.36, r: rad, variant: "wall", dim: 1, phase: rng(), active: true, tint: 0 });
+          break;
+        }
+      }
+    }
+
+    // 2. Nampan kabel & konduit di langit-langit
+    for (let tx = zx0 + 1.5; tx < zx1 - 2.0; tx += 4.6) {
+      if (rng() > d.trayDensity) continue;
+      const w = Math.min(3.8, zx1 - tx);
+      const dim = inScanner(tx + w / 2, scanners) ? LT.decorScannerDim : 1;
+      push({ kind: "cableTray", theme: z.theme, x: tx + w / 2, y: L.trayHeightY, z: L.trayZ, w, h: L.trayThicknessM, r: L.trayWidthM, variant: "tray", dim, phase: rng(), active: true, tint: 0 });
+      push({ kind: "conduit", theme: z.theme, x: tx + w / 2, y: L.trayHeightY + 0.16, z: L.backWallZ + 0.08, w, h: 0, r: 0.028, variant: "conduit", dim, phase: rng(), active: true, tint: 0 });
+    }
+
+    // 3. Kabel melorot menggantung (di zona langit-langit atas y >= ceilingY - 0.7)
+    const cableSlots = Math.max(1, Math.floor((span / 5.5) * d.cableDensity));
+    for (let i = 0; i < cableSlots; i++) {
+      const cx = zx0 + ((i + 0.3 + rng() * 0.4) / cableSlots) * span;
+      const cw = L.cableSpanMinM + rng() * (L.cableSpanMaxM - L.cableSpanMinM);
+      const sag = L.cableSagMinM + rng() * (L.cableSagMaxM - L.cableSagMinM);
+      const cz = L.cableSagZMin + rng() * (L.cableSagZMax - L.cableSagZMin);
+      const broken = z.theme === "gema" && rng() < 0.55;
+      push({
+        kind: "cableSag", theme: z.theme, x: clampX(cx), y: L.ceilingY - 0.05, z: cz, w: cw, h: sag, r: L.cableRadiusM,
+        variant: broken ? "broken" : "loop", dim: inScanner(cx, scanners) ? LT.decorScannerDim : 1, phase: rng() * 6.28, active: true, tint: 0,
+      });
+    }
+
+    // 4. Kotak sambungan listrik + LED status / percikan api
+    for (let j = 0; j < d.junctionCount; j++) {
+      const jx = zx0 + ((j + 0.5) / Math.max(1, d.junctionCount)) * span + (rng() - 0.5) * 1.6;
+      const dim = inScanner(jx, scanners) ? LT.decorScannerDim : 1;
+      const live = rng() < d.neonLiveRatio + 0.25;
+      const sparks = !inScanner(jx, scanners) && rng() < d.sparkChance;
+      push({
+        kind: "junctionBox", theme: z.theme, x: clampX(jx), y: L.junctionY + (rng() - 0.5) * 0.35, z: L.backWallZ + L.junctionD / 2,
+        w: L.junctionW, h: L.junctionH, r: L.junctionD, variant: sparks ? "spark" : "box", dim, phase: rng() * 10, active: live, tint: 0,
+      });
+    }
+
+    // 5. Tabung neon redup langit-langit
+    for (let nx = zx0 + 2.2; nx < zx1 - 1.5; nx += 5.2) {
+      if (rng() > d.neonDensity) continue;
+      const live = rng() < d.neonLiveRatio;
+      const dim = inScanner(nx, scanners) ? LT.decorScannerDim : 1;
+      push({
+        kind: "neonTube", theme: z.theme, x: nx, y: L.neonY, z: -0.95, w: L.neonLenM, h: 0, r: L.neonRadiusM,
+        variant: live ? "flicker" : "dead", dim, phase: rng() * 12, active: live, tint: 0,
+      });
+    }
+
+    // 6. Noda air vertikal & cat semprot (hanya simbol/gambar)
+    const stainSlots = Math.max(1, Math.floor((span / 4.2) * d.stainDensity));
+    for (let s = 0; s < stainSlots; s++) {
+      const sx = zx0 + ((s + 0.2 + rng() * 0.6) / stainSlots) * span;
+      push({
+        kind: "stain", theme: z.theme, x: clampX(sx), y: 2.3 + rng() * 1.1, z: L.decalZ,
+        w: L.stainWidthM * (0.7 + rng() * 0.8), h: L.stainHeightM * (0.7 + rng() * 0.6), r: 0,
+        variant: "streak", dim: inScanner(sx, scanners) ? LT.decorScannerDim : 1, phase: rng(), active: true, tint: 0,
+      });
+    }
+
+    let zoneHasGraf = false;
+    const grafSlots = Math.max(1, Math.floor((span / 3.8) * d.graffitiDensity));
+    for (let g = 0; g < grafSlots; g++) {
+      const gx = zx0 + ((g + 0.25 + rng() * 0.5) / grafSlots) * span;
+      const symbol = d.graffitiPool[Math.floor(rng() * d.graffitiPool.length) % d.graffitiPool.length]!;
+      const sz = L.graffitiBaseSizeM * (0.75 + rng() * 0.55);
+      const gy = L.graffitiMinY + rng() * (L.graffitiMaxY - L.graffitiMinY);
+      if (push({
+        kind: "graffiti", theme: z.theme, x: clampX(gx), y: gy, z: L.decalZ + 0.003,
+        w: sz, h: sz, r: (rng() - 0.5) * 0.14, variant: symbol,
+        dim: inScanner(gx, scanners) ? LT.decorScannerDim : 1, phase: rng(), active: true, tint: rng() < 0.35 ? 1 : 0,
+      })) zoneHasGraf = true;
+    }
+    if (d.graffitiDensity > 0 && !zoneHasGraf) {
+      const symbol = d.graffitiPool[Math.floor(rng() * d.graffitiPool.length) % d.graffitiPool.length]!;
+      const sz = L.graffitiBaseSizeM * (0.75 + rng() * 0.45);
+      const gy = L.graffitiMinY + rng() * (L.graffitiMaxY - L.graffitiMinY);
+      for (let step = 0; step < 8; step++) {
+        const gx = zx0 + 1.0 + ((step + rng() * 0.5) / 8) * Math.max(1, span - 2.0);
+        if (push({
+          kind: "graffiti", theme: z.theme, x: clampX(gx), y: gy, z: L.decalZ + 0.003,
+          w: sz, h: sz, r: (rng() - 0.5) * 0.14, variant: symbol,
+          dim: inScanner(gx, scanners) ? LT.decorScannerDim : 1, phase: rng(), active: true, tint: 0,
+        })) break;
+      }
+    }
+  }
+
+  // 7. Petunjuk tanpa kata eksplisit dari JSON
+  for (const h of cfg.hints ?? []) {
+    const sc = (h.scale ?? L.hintDefaultScale) * L.graffitiBaseSizeM;
+    const dim = inScanner(h.x, scanners) ? LT.decorScannerDim : 1;
+    out.push({
+      kind: "graffiti", theme: "servis", x: clampX(h.x), y: h.y, z: L.decalZ + 0.005,
+      w: sc, h: sc, r: 0, variant: h.kind, dim, phase: 0.5, active: true, tint: 0,
+    });
+  }
+
+  return out;
+}
+
+===== src/scenes/DecorGraffiti.ts =====
+// Pembuat atlas CanvasTexture cat semprot & noda air tanpa teks + InstancedMesh decal dinding belakang.
+import * as THREE from "three";
+import {
+  DECOR_COLORS as C, DECOR_GRAFFITI_TUNE as G, DECOR_LAYOUT_TUNE as L, DECOR_LIGHT_TUNE as LT,
+} from "../levels/decorTune";
+import { type DecorPlacement, mulberry32 } from "./DecorLayout";
+
+const SYMBOLS = [
+  "spiral_echo", "dog_stencil", "eye_open", "eye_crossed",
+  "arrow_right", "tally", "handprints", "bolt",
+  "scribble_loops", "x_mark", "hint_plate", "hint_carry",
+  "hint_scanner", "stain_streak",
+] as const;
+
+export type GraffitiSymbol = (typeof SYMBOLS)[number];
+
+const INDEX = new Map<string, number>(SYMBOLS.map((s, i) => [s, i]));
+
+function sprayStroke(ctx: CanvasRenderingContext2D, rng: () => number, x0: number, y0: number, x1: number, y1: number, r: number, color: string): void {
+  const dist = Math.hypot(x1 - x0, y1 - y0);
+  const steps = Math.max(6, Math.ceil(dist / Math.max(1.5, r * 0.45)));
+  ctx.fillStyle = color;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const cx = x0 + (x1 - x0) * t;
+    const cy = y0 + (y1 - y0) * t;
+    for (let k = 0; k < 5; k++) {
+      const a = rng() * Math.PI * 2;
+      const rad = Math.pow(rng(), 0.65) * r;
+      ctx.globalAlpha = 0.22 + (1 - rad / r) * 0.55;
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad, 0.9 + rng() * 1.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  if (rng() < 0.45 && dist > 18) {
+    const dx = x0 + (x1 - x0) * (0.25 + rng() * 0.5);
+    const dy = y0 + (y1 - y0) * (0.25 + rng() * 0.5);
+    const dLen = r * (1.8 + rng() * 3.2);
+    ctx.globalAlpha = 0.32;
+    ctx.fillRect(dx - 0.8, dy, 1.6, dLen);
+    ctx.beginPath();
+    ctx.arc(dx, dy + dLen, 1.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function sprayArc(ctx: CanvasRenderingContext2D, rng: () => number, cx: number, cy: number, rad: number, a0: number, a1: number, sr: number, col: string): void {
+  const segs = Math.max(10, Math.ceil(Math.abs(a1 - a0) * rad / 5));
+  let px = cx + Math.cos(a0) * rad;
+  let py = cy + Math.sin(a0) * rad;
+  for (let i = 1; i <= segs; i++) {
+    const a = a0 + ((a1 - a0) * i) / segs;
+    const nx = cx + Math.cos(a) * rad;
+    const ny = cy + Math.sin(a) * rad;
+    sprayStroke(ctx, rng, px, py, nx, ny, sr, col);
+    px = nx;
+    py = ny;
+  }
+}
+
+function drawSymbol(ctx: CanvasRenderingContext2D, sym: GraffitiSymbol, size: number, seed: number): void {
+  const rng = mulberry32(seed);
+  const m = size * 0.16;
+  const w = size - m * 2;
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  const pale = C.paintPaleHex;
+  const cyan = C.cyanDimHex;
+  const sr = Math.max(2.2, size * 0.016);
+
+  if (sym === "stain_streak") {
+    for (let i = 0; i < 14; i++) {
+      const x = m + rng() * w;
+      const y0 = m * 0.4 + rng() * w * 0.25;
+      const y1 = size - m * 0.4 - rng() * w * 0.2;
+      const grad = ctx.createLinearGradient(0, y0, 0, y1);
+      grad.addColorStop(0, "rgba(4,9,16,0.75)");
+      grad.addColorStop(0.7, "rgba(14,26,38,0.45)");
+      grad.addColorStop(1, "rgba(4,9,16,0)");
+      ctx.fillStyle = grad;
+      ctx.globalAlpha = 0.55;
+      ctx.fillRect(x, y0, 3 + rng() * 7, y1 - y0);
+    }
+    ctx.globalAlpha = 1;
+    return;
+  }
+
+  for (let i = 0; i < G.oversprayCount; i++) {
+    const a = rng() * Math.PI * 2;
+    const rad = Math.pow(rng(), 0.5) * w * 0.48;
+    ctx.fillStyle = rng() < 0.7 ? pale : cyan;
+    ctx.globalAlpha = 0.04 + rng() * 0.08;
+    ctx.fillRect(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad, 1.5, 1.5);
+  }
+
+  switch (sym) {
+    case "spiral_echo":
+      for (let k = 0; k < 3; k++) sprayArc(ctx, rng, cx - w * 0.06, cy, w * (0.14 + k * 0.11), -1.15, 1.15, sr, k === 1 ? cyan : pale);
+      sprayStroke(ctx, rng, cx - w * 0.16, cy - w * 0.06, cx - w * 0.16, cy + w * 0.06, sr, pale);
+      break;
+    case "dog_stencil":
+      sprayStroke(ctx, rng, m + w * 0.2, cy + w * 0.06, m + w * 0.62, cy + w * 0.04, sr * 1.4, pale);
+      sprayStroke(ctx, rng, m + w * 0.62, cy + w * 0.02, m + w * 0.76, cy - w * 0.14, sr * 1.2, pale);
+      sprayStroke(ctx, rng, m + w * 0.76, cy - w * 0.14, m + w * 0.86, cy - w * 0.1, sr, pale);
+      sprayStroke(ctx, rng, m + w * 0.72, cy - w * 0.16, m + w * 0.69, cy - w * 0.28, sr * 0.9, cyan);
+      sprayStroke(ctx, rng, m + w * 0.26, cy + w * 0.08, m + w * 0.24, cy + w * 0.28, sr, pale);
+      sprayStroke(ctx, rng, m + w * 0.56, cy + w * 0.06, m + w * 0.58, cy + w * 0.28, sr, pale);
+      sprayStroke(ctx, rng, m + w * 0.2, cy + w * 0.04, m + w * 0.11, cy - w * 0.1, sr * 0.9, pale);
+      break;
+    case "eye_open":
+      sprayArc(ctx, rng, cx, cy + w * 0.18, w * 0.36, -2.35, -0.79, sr, pale);
+      sprayArc(ctx, rng, cx, cy - w * 0.18, w * 0.36, 0.79, 2.35, sr, pale);
+      sprayArc(ctx, rng, cx, cy, w * 0.1, 0, Math.PI * 2, sr, cyan);
+      break;
+    case "eye_crossed":
+      drawSymbol(ctx, "eye_open", size, seed + 17);
+      sprayStroke(ctx, rng, m + w * 0.12, m + w * 0.16, size - m - w * 0.12, size - m - w * 0.16, sr * 1.1, cyan);
+      break;
+    case "arrow_right":
+      sprayStroke(ctx, rng, m + w * 0.1, cy, m + w * 0.32, cy, sr, pale);
+      sprayStroke(ctx, rng, m + w * 0.42, cy, m + w * 0.84, cy, sr, pale);
+      sprayStroke(ctx, rng, m + w * 0.64, cy - w * 0.18, m + w * 0.86, cy, sr, pale);
+      sprayStroke(ctx, rng, m + w * 0.64, cy + w * 0.18, m + w * 0.86, cy, sr, pale);
+      break;
+    case "tally":
+      for (let i = 0; i < 4; i++) {
+        const x = m + w * (0.22 + i * 0.14);
+        sprayStroke(ctx, rng, x, m + w * 0.2, x + (rng() - 0.5) * 4, size - m - w * 0.2, sr, pale);
+      }
+      sprayStroke(ctx, rng, m + w * 0.16, size - m - w * 0.28, m + w * 0.76, m + w * 0.26, sr, cyan);
+      break;
+    case "handprints":
+      for (let h = 0; h < 3; h++) {
+        const hx = m + w * (0.24 + h * 0.26);
+        const hy = cy + (h === 1 ? -w * 0.12 : w * 0.08);
+        sprayArc(ctx, rng, hx, hy, w * 0.07, 0, Math.PI * 2, sr * 1.1, pale);
+        for (let f = -1; f <= 1; f++) sprayStroke(ctx, rng, hx + f * w * 0.04, hy - w * 0.05, hx + f * w * 0.05, hy - w * 0.16, sr * 0.7, pale);
+      }
+      break;
+    case "bolt":
+      sprayStroke(ctx, rng, cx + w * 0.08, m + w * 0.12, cx - w * 0.12, cy + w * 0.02, sr, cyan);
+      sprayStroke(ctx, rng, cx - w * 0.12, cy + w * 0.02, cx + w * 0.1, cy + w * 0.02, sr, cyan);
+      sprayStroke(ctx, rng, cx + w * 0.1, cy + w * 0.02, cx - w * 0.08, size - m - w * 0.12, sr, cyan);
+      break;
+    case "scribble_loops":
+      for (let k = 0; k < 4; k++) {
+        const lx = m + w * (0.22 + k * 0.18);
+        sprayArc(ctx, rng, lx, cy, w * (0.11 + (k % 2) * 0.05), 0.2, Math.PI * 1.85, sr * 0.85, k % 2 === 0 ? pale : cyan);
+      }
+      break;
+    case "x_mark":
+      sprayStroke(ctx, rng, m + w * 0.18, m + w * 0.18, size - m - w * 0.18, size - m - w * 0.18, sr * 1.15, pale);
+      sprayStroke(ctx, rng, size - m - w * 0.18, m + w * 0.18, m + w * 0.18, size - m - w * 0.18, sr * 1.15, pale);
+      break;
+    case "hint_plate": {
+      const p0 = m + w * 0.2, p1 = size - m - w * 0.2, py0 = m + w * 0.12, py1 = cy + w * 0.08;
+      sprayStroke(ctx, rng, p0, py0, p1, py0, sr, pale);
+      sprayStroke(ctx, rng, p1, py0, p1, py1, sr, pale);
+      sprayStroke(ctx, rng, p1, py1, p0, py1, sr, pale);
+      sprayStroke(ctx, rng, p0, py1, p0, py0, sr, pale);
+      sprayArc(ctx, rng, cx, (py0 + py1) * 0.5 + w * 0.03, w * 0.06, 0, Math.PI * 2, sr, cyan);
+      for (let t = -1; t <= 1; t++) sprayArc(ctx, rng, cx + t * w * 0.06, (py0 + py1) * 0.5 - w * 0.06, w * 0.025, 0, Math.PI * 2, sr * 0.8, cyan);
+      sprayStroke(ctx, rng, cx, py1 + w * 0.08, cx, size - m - w * 0.1, sr, pale);
+      sprayStroke(ctx, rng, cx - w * 0.1, size - m - w * 0.2, cx, size - m - w * 0.1, sr, pale);
+      sprayStroke(ctx, rng, cx + w * 0.1, size - m - w * 0.2, cx, size - m - w * 0.1, sr, pale);
+      break;
+    }
+    case "hint_carry":
+      sprayArc(ctx, rng, cx - w * 0.12, m + w * 0.22, w * 0.07, 0, Math.PI * 2, sr, pale);
+      sprayStroke(ctx, rng, cx - w * 0.12, m + w * 0.3, cx - w * 0.12, size - m - w * 0.14, sr * 1.1, pale);
+      sprayStroke(ctx, rng, cx - w * 0.12, cy - w * 0.04, cx + w * 0.14, cy - w * 0.08, sr, pale);
+      sprayStroke(ctx, rng, cx + w * 0.02, cy - w * 0.16, cx + w * 0.24, cy - w * 0.22, sr * 1.1, cyan);
+      sprayArc(ctx, rng, cx + w * 0.26, cy - w * 0.26, w * 0.045, 0, Math.PI * 2, sr * 0.9, cyan);
+      break;
+    case "hint_scanner":
+      sprayArc(ctx, rng, cx - w * 0.12, cy + w * 0.12, w * 0.24, -2.3, -0.85, sr, pale);
+      sprayArc(ctx, rng, cx - w * 0.12, cy - w * 0.12, w * 0.24, 0.85, 2.3, sr, pale);
+      sprayArc(ctx, rng, cx - w * 0.12, cy, w * 0.06, 0, Math.PI * 2, sr, cyan);
+      for (let i = 0; i < 3; i++) {
+        const lx = cx + w * (0.16 + i * 0.09);
+        sprayStroke(ctx, rng, lx, m + w * 0.2, lx, size - m - w * 0.2, sr * 0.9, cyan);
+      }
+      break;
+  }
+  ctx.globalAlpha = 1;
+}
+
+export function buildGraffitiAtlas(seed: number): THREE.CanvasTexture {
+  const S = G.atlasSizePx;
+  const cell = S / G.cols;
+  const canvas = document.createElement("canvas");
+  canvas.width = S;
+  canvas.height = S;
+  const ctx = canvas.getContext("2d")!;
+  ctx.clearRect(0, 0, S, S);
+  SYMBOLS.forEach((sym, i) => {
+    const col = i % G.cols;
+    const row = Math.floor(i / G.cols);
+    ctx.save();
+    ctx.translate(col * cell, row * cell);
+    drawSymbol(ctx, sym, cell, (seed + i * 977) >>> 0);
+    ctx.restore();
+  });
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.flipY = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function buildDecalMesh(placements: readonly DecorPlacement[], atlas: THREE.CanvasTexture): THREE.InstancedMesh | null {
+  const items = placements.filter((p) => p.kind === "graffiti" || p.kind === "stain");
+  if (items.length === 0) return null;
+
+  const geo = new THREE.PlaneGeometry(1, 1);
+  const uvOffset = new Float32Array(items.length * 2);
+  const alphaArr = new Float32Array(items.length);
+  const du = 1 / G.cols;
+  const dv = 1 / G.rows;
+
+  const mat = new THREE.MeshToonMaterial({
+    map: atlas,
+    color: "#FFFFFF",
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute vec2 aUvOff;\nattribute float aAlpha;\nvarying vec2 vAtlasUv;\nvarying float vDecalAlpha;")
+      .replace("#include <uv_vertex>", `#include <uv_vertex>\nvAtlasUv = vec2(uv.x * ${du.toFixed(4)} + aUvOff.x, (1.0 - uv.y) * ${dv.toFixed(4)} + aUvOff.y);\nvDecalAlpha = aAlpha;`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec2 vAtlasUv;\nvarying float vDecalAlpha;")
+      .replace("#include <map_fragment>", "#include <map_fragment>\ndiffuseColor = texture2D(map, vAtlasUv);\ndiffuseColor.a *= vDecalAlpha;");
+  };
+  mat.customProgramCacheKey = () => "lv2_decor_decal_v1";
+
+  const mesh = new THREE.InstancedMesh(geo, mat, items.length);
+  const m = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scl = new THREE.Vector3();
+
+  items.forEach((it, i) => {
+    const sym = it.kind === "stain" ? "stain_streak" : it.variant;
+    const idx = INDEX.get(sym) ?? 0;
+    uvOffset[i * 2] = (idx % G.cols) * du;
+    uvOffset[i * 2 + 1] = Math.floor(idx / G.cols) * dv;
+    const baseOp = it.kind === "stain"
+      ? LT.stainOpacity
+      : LT.graffitiOpacityMin + it.phase * (LT.graffitiOpacityMax - LT.graffitiOpacityMin);
+    alphaArr[i] = Math.min(1, baseOp * it.dim);
+    pos.set(it.x, it.y, it.kind === "stain" ? L.decalZ : it.z);
+    quat.setFromAxisAngle(new THREE.Vector3(0, 0, 1), it.r);
+    scl.set(it.w, it.h, 1);
+    mesh.setMatrixAt(i, m.compose(pos, quat, scl));
+  });
+
+  geo.setAttribute("aUvOff", new THREE.InstancedBufferAttribute(uvOffset, 2));
+  geo.setAttribute("aAlpha", new THREE.InstancedBufferAttribute(alphaArr, 1));
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+===== src/scenes/DecorBuilder.ts =====
+// Pembangun mesh dekor lorong Level 2 (InstancedMesh pipa/flange/braket/katup/nampan + kabel melorot + graffiti + FX).
+import * as THREE from "three";
+import {
+  type DecorConfig, DECOR_BUDGET as B, DECOR_COLORS as C, DECOR_LAYOUT_TUNE as L,
+} from "../levels/decorTune";
+import type { LevelData } from "../levels/LevelSchema";
+import { DecorFX } from "./DecorFX";
+import { buildDecalMesh, buildGraffitiAtlas } from "./DecorGraffiti";
+import { buildDecorExclusions, type DecorPlacement, layoutDecor } from "./DecorLayout";
+import { toonGradient } from "./ToonKit";
+
+export class DecorBuilder {
+  readonly group = new THREE.Group();
+  readonly placements: DecorPlacement[];
+  private fx: DecorFX;
+  private atlas: THREE.CanvasTexture | null = null;
+  private geos: THREE.BufferGeometry[] = [];
+  private mats: THREE.Material[] = [];
+
+  constructor(scene: THREE.Scene, level: LevelData) {
+    this.group.name = "lv2_decor";
+    const cfg = level.decor as DecorConfig;
+    const { exclusions, scanners } = buildDecorExclusions(level);
+    this.placements = layoutDecor(cfg, level.bounds, exclusions, cfg.seed, scanners);
+
+    const grad = toonGradient();
+    const pipeMat = new THREE.MeshToonMaterial({ color: C.pipeBodyHex, gradientMap: grad });
+    const darkMat = new THREE.MeshToonMaterial({ color: C.pipeDarkHex, gradientMap: grad });
+    const midMat = new THREE.MeshToonMaterial({ color: C.metalMidHex, gradientMap: grad });
+    const cableMat = new THREE.MeshBasicMaterial({ color: C.silhouetteHex });
+    this.mats.push(pipeMat, darkMat, midMat, cableMat);
+
+    const cylGeo = new THREE.CylinderGeometry(1, 1, 1, L.pipeRadialSegs);
+    const flangeGeo = new THREE.CylinderGeometry(1, 1, 1, L.pipeRadialSegs);
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const valveGeo = new THREE.TorusGeometry(1, 0.22, 6, 12);
+    this.geos.push(cylGeo, flangeGeo, boxGeo, valveGeo);
+
+    const pipes = this.placements.filter((p) => p.kind === "pipeRun" || p.kind === "conduit");
+    const flanges = this.placements.filter((p) => p.kind === "flange");
+    const brackets = this.placements.filter((p) => p.kind === "bracket");
+    const valves = this.placements.filter((p) => p.kind === "valve");
+    const trays = this.placements.filter((p) => p.kind === "cableTray");
+    const boxes = this.placements.filter((p) => p.kind === "junctionBox");
+
+    this.addInstanced(cylGeo, pipeMat, pipes, (p, m, pos, quat, scl) => {
+      pos.set(p.x, p.y, p.z);
+      if (p.variant === "riser") quat.identity();
+      else quat.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
+      scl.set(p.r, p.w, p.r);
+      m.compose(pos, quat, scl);
+    });
+
+    this.addInstanced(flangeGeo, midMat, flanges, (p, m, pos, quat, scl) => {
+      pos.set(p.x, p.y, p.z);
+      quat.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
+      scl.set(p.r, p.w, p.r);
+      m.compose(pos, quat, scl);
+    });
+
+    this.addInstanced(boxGeo, darkMat, brackets, (p, m, pos, quat, scl) => {
+      pos.set(p.x, p.y, p.z);
+      quat.identity();
+      scl.set(p.w, p.h, 0.34);
+      m.compose(pos, quat, scl);
+    });
+
+    this.addInstanced(valveGeo, midMat, valves, (p, m, pos, quat, scl) => {
+      pos.set(p.x, p.y, p.z);
+      quat.identity();
+      scl.set(p.r, p.r, p.r);
+      m.compose(pos, quat, scl);
+    });
+
+    this.addInstanced(boxGeo, darkMat, trays, (p, m, pos, quat, scl) => {
+      pos.set(p.x, p.y, p.z);
+      quat.identity();
+      scl.set(p.w, p.h, p.r);
+      m.compose(pos, quat, scl);
+    });
+
+    this.addInstanced(boxGeo, midMat, boxes, (p, m, pos, quat, scl) => {
+      pos.set(p.x, p.y, p.z);
+      quat.identity();
+      scl.set(p.w, p.h, p.r);
+      m.compose(pos, quat, scl);
+    });
+
+    const cableMeshes: { mesh: THREE.Mesh; baseX: number; baseY: number; baseZ: number; phase: number }[] = [];
+    for (const p of this.placements) {
+      if (p.kind !== "cableSag" || this.group.children.length >= B.maxMeshes - 8) continue;
+      const hw = p.w * 0.5;
+      const pts = p.variant === "broken"
+        ? [new THREE.Vector3(-hw, 0, 0), new THREE.Vector3(-hw * 0.4, -p.h * 0.8, 0), new THREE.Vector3(-hw * 0.15, -p.h * 1.45, 0)]
+        : [new THREE.Vector3(-hw, 0, 0), new THREE.Vector3(0, -p.h, 0), new THREE.Vector3(hw, 0, 0)];
+      const curve = new THREE.CatmullRomCurve3(pts);
+      const tGeo = new THREE.TubeGeometry(curve, 8, p.r, 5, false);
+      this.geos.push(tGeo);
+      const mesh = new THREE.Mesh(tGeo, cableMat);
+      mesh.position.set(p.x, p.y, p.z);
+      this.group.add(mesh);
+      cableMeshes.push({ mesh, baseX: p.x, baseY: p.y, baseZ: p.z, phase: p.phase });
+    }
+
+    this.atlas = buildGraffitiAtlas(cfg.seed);
+    const decals = buildDecalMesh(this.placements, this.atlas);
+    if (decals) this.group.add(decals);
+
+    this.fx = new DecorFX(this.group, this.placements, cableMeshes);
+    scene.add(this.group);
+  }
+
+  private addInstanced(
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    items: readonly DecorPlacement[],
+    fill: (p: DecorPlacement, m: THREE.Matrix4, pos: THREE.Vector3, quat: THREE.Quaternion, scl: THREE.Vector3) => void,
+  ): void {
+    if (items.length === 0 || this.group.children.length >= B.maxMeshes) return;
+    const mesh = new THREE.InstancedMesh(geo, mat, items.length);
+    const m = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scl = new THREE.Vector3();
+    items.forEach((p, i) => {
+      fill(p, m, pos, quat, scl);
+      mesh.setMatrixAt(i, m);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.frustumCulled = false;
+    this.group.add(mesh);
+  }
+
+  update(timeSec: number, camX: number): void {
+    this.fx.update(timeSec, camX);
+  }
+
+  dispose(): void {
+    this.fx.dispose();
+    this.group.traverse((o) => {
+      const im = o as THREE.InstancedMesh;
+      if (im.isInstancedMesh) {
+        if (!this.geos.includes(im.geometry)) im.geometry.dispose();
+        const mat = im.material as THREE.Material;
+        if (!this.mats.includes(mat)) mat.dispose();
+      }
+    });
+    for (const g of this.geos) g.dispose();
+    for (const m of this.mats) m.dispose();
+    this.atlas?.dispose();
+    this.group.removeFromParent();
+  }
+}
+
+===== src/scenes/DecorFX.ts =====
+// Animasi efek dekor lorong Level 2 dalam radius kamera (kabel goyang, LED, neon kedip, tetesan, riak, uap, percikan).
+import * as THREE from "three";
+import {
+  DECOR_BUDGET as B, DECOR_COLORS as C, DECOR_FX_TUNE as F, DECOR_LIGHT_TUNE as LT,
+} from "../levels/decorTune";
+import type { DecorPlacement } from "./DecorLayout";
+import { rgba } from "./GlowKit";
+import { radialTexture } from "./ToonKit";
+
+type CableItem = { mesh: THREE.Mesh; baseX: number; baseY: number; baseZ: number; phase: number };
+type DripSource = { x: number; topY: number; phase: number; dropY: number; rippleT: number; rippleX: number };
+type SteamSource = { x: number; baseY: number; z: number; phase: number };
+type SparkSource = { x: number; y: number; z: number; phase: number };
+type LedSlot = { x: number; y: number; z: number; phase: number; active: boolean; dim: number };
+type NeonSlot = { x: number; y: number; z: number; w: number; phase: number; active: boolean; dim: number };
+
+export class DecorFX {
+  private cables: CableItem[] = [];
+  private drips: DripSource[] = [];
+  private steams: SteamSource[] = [];
+  private sparks: SparkSource[] = [];
+  private leds: LedSlot[] = [];
+  private neons: NeonSlot[] = [];
+
+  private dripMesh: THREE.InstancedMesh | null = null;
+  private rippleMesh: THREE.InstancedMesh | null = null;
+  private steamMesh: THREE.InstancedMesh | null = null;
+  private sparkMesh: THREE.InstancedMesh | null = null;
+  private ledMesh: THREE.InstancedMesh | null = null;
+  private neonMesh: THREE.InstancedMesh | null = null;
+  private softTex: THREE.Texture;
+
+  private mat4 = new THREE.Matrix4();
+  private zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
+  private pos = new THREE.Vector3();
+  private quat = new THREE.Quaternion();
+  private scl = new THREE.Vector3(1, 1, 1);
+  private col = new THREE.Color();
+  private lastT = -1;
+
+  constructor(private group: THREE.Group, placements: readonly DecorPlacement[], cableMeshes: CableItem[]) {
+    this.cables = cableMeshes;
+    this.softTex = radialTexture(rgba(C.paintPaleHex, 0.85));
+
+    for (const p of placements) {
+      if (p.kind === "drip" && this.drips.length < B.maxDrips) {
+        this.drips.push({ x: p.x, topY: p.y, phase: p.phase, dropY: -1, rippleT: -1, rippleX: p.x });
+      } else if (p.kind === "steam" && this.steams.length < B.maxSteamSources) {
+        this.steams.push({ x: p.x, baseY: p.y, z: p.z, phase: p.phase });
+      } else if (p.kind === "junctionBox") {
+        this.leds.push({ x: p.x + p.w * 0.25, y: p.y + p.h * 0.28, z: p.z + p.r * 0.55, phase: p.phase, active: p.active, dim: p.dim });
+        if (p.variant === "spark" && this.sparks.length < B.maxSparks) {
+          this.sparks.push({ x: p.x, y: p.y - p.h * 0.1, z: p.z + p.r * 0.65, phase: p.phase });
+        }
+      } else if (p.kind === "neonTube") {
+        this.neons.push({ x: p.x, y: p.y, z: p.z, w: p.w, phase: p.phase, active: p.active, dim: p.dim });
+      }
+    }
+
+    const addMat = (color: string, opacity: number, map: THREE.Texture | null = null) =>
+      new THREE.MeshBasicMaterial({
+        color, map, blending: THREE.AdditiveBlending, transparent: true,
+        depthWrite: false, side: THREE.DoubleSide, opacity: Math.min(LT.decorGlowMax, opacity), fog: false,
+      });
+
+    if (this.drips.length > 0) {
+      this.dripMesh = this.makeInst(new THREE.PlaneGeometry(F.dripWidthM, F.dripLengthM), addMat(C.paintPaleHex, LT.dripOpacity), this.drips.length);
+      this.rippleMesh = this.makeInst(new THREE.RingGeometry(0.18, 0.26, 16), addMat(C.cyanDimHex, LT.dripOpacity), B.maxRipples);
+    }
+    if (this.steams.length > 0) {
+      this.steamMesh = this.makeInst(new THREE.PlaneGeometry(F.steamSizeM, F.steamSizeM), addMat(C.paintPaleHex, LT.steamOpacity, this.softTex), this.steams.length * 2);
+    }
+    if (this.sparks.length > 0) {
+      this.sparkMesh = this.makeInst(new THREE.PlaneGeometry(F.sparkSizeM, F.sparkSizeM), addMat(C.iceRareHex, LT.sparkOpacity, this.softTex), this.sparks.length);
+    }
+    if (this.leds.length > 0) {
+      this.ledMesh = this.makeInst(new THREE.PlaneGeometry(0.05, 0.05), new THREE.MeshBasicMaterial({ color: C.cyanDimHex, fog: false }), this.leds.length);
+    }
+    if (this.neons.length > 0) {
+      this.neonMesh = this.makeInst(new THREE.CylinderGeometry(0.032, 0.032, 1, 6), new THREE.MeshBasicMaterial({ color: C.cyanDimHex, fog: false }), this.neons.length);
+    }
+  }
+
+  private makeInst(geo: THREE.BufferGeometry, mat: THREE.Material, count: number): THREE.InstancedMesh {
+    const m = new THREE.InstancedMesh(geo, mat, count);
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    m.frustumCulled = false;
+    for (let i = 0; i < count; i++) m.setMatrixAt(i, this.zeroMat);
+    this.group.add(m);
+    return m;
+  }
+
+  update(timeSec: number, camX: number): void {
+    const dt = this.lastT < 0 ? 0.016 : Math.max(0, Math.min(0.05, timeSec - this.lastT));
+    this.lastT = timeSec;
+    const R = B.activeRadiusM;
+
+    for (const c of this.cables) {
+      if (Math.abs(c.baseX - camX) > R) continue;
+      c.mesh.rotation.z = Math.sin(timeSec * F.cableSwaySpeed + c.phase) * F.cableSwayRad;
+    }
+
+    if (this.dripMesh && this.rippleMesh) {
+      let ripIdx = 0;
+      for (let i = 0; i < this.drips.length; i++) {
+        const d = this.drips[i]!;
+        if (Math.abs(d.x - camX) > R) {
+          this.dripMesh.setMatrixAt(i, this.zeroMat);
+          continue;
+        }
+        const cycle = (timeSec + d.phase) % 2.4;
+        const fallT = d.topY / F.dripSpeedMps;
+        if (cycle < fallT) {
+          const y = d.topY - cycle * F.dripSpeedMps;
+          this.pos.set(d.x, y, -2.55);
+          this.scl.set(1, 1, 1);
+          this.dripMesh.setMatrixAt(i, this.mat4.compose(this.pos, this.quat, this.scl));
+        } else {
+          this.dripMesh.setMatrixAt(i, this.zeroMat);
+          const rt = cycle - fallT;
+          if (rt < F.rippleDurationSec && ripIdx < B.maxRipples) {
+            const k = rt / F.rippleDurationSec;
+            const sc = (0.35 + k * F.rippleMaxScaleM) / 0.26;
+            this.pos.set(d.x, 0.02, -2.4);
+            this.quat.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+            this.scl.set(sc * (1 - k * 0.2), sc * (1 - k * 0.2), 1);
+            this.rippleMesh.setMatrixAt(ripIdx++, this.mat4.compose(this.pos, this.quat, this.scl));
+            this.quat.identity();
+          }
+        }
+      }
+      for (; ripIdx < B.maxRipples; ripIdx++) this.rippleMesh.setMatrixAt(ripIdx, this.zeroMat);
+      this.dripMesh.instanceMatrix.needsUpdate = true;
+      this.rippleMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    if (this.steamMesh) {
+      let idx = 0;
+      for (const s of this.steams) {
+        const near = Math.abs(s.x - camX) <= R;
+        for (let k = 0; k < 2; k++) {
+          if (!near) { this.steamMesh.setMatrixAt(idx++, this.zeroMat); continue; }
+          const age = ((timeSec + s.phase + k * (F.steamLifeSec * 0.5)) % F.steamLifeSec) / F.steamLifeSec;
+          const sc = (0.55 + age * 0.9) * Math.sin(Math.PI * age);
+          this.pos.set(s.x + Math.sin(timeSec + s.phase + k) * 0.14, s.baseY + age * F.steamRiseMps * F.steamLifeSec, s.z);
+          this.scl.set(sc, sc, 1);
+          this.steamMesh.setMatrixAt(idx++, this.mat4.compose(this.pos, this.quat, this.scl));
+        }
+      }
+      this.steamMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    if (this.sparkMesh) {
+      for (let i = 0; i < this.sparks.length; i++) {
+        const sp = this.sparks[i]!;
+        const period = F.sparkIntervalMinSec + (sp.phase % (F.sparkIntervalMaxSec - F.sparkIntervalMinSec));
+        const local = (timeSec + sp.phase) % period;
+        if (Math.abs(sp.x - camX) <= R && local < F.sparkDurationSec) {
+          const sc = 0.7 + Math.sin((Math.PI * local) / F.sparkDurationSec) * 0.6;
+          this.pos.set(sp.x, sp.y, sp.z);
+          this.scl.set(sc, sc, 1);
+          this.sparkMesh.setMatrixAt(i, this.mat4.compose(this.pos, this.quat, this.scl));
+        } else {
+          this.sparkMesh.setMatrixAt(i, this.zeroMat);
+        }
+      }
+      this.sparkMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    if (this.ledMesh) {
+      for (let i = 0; i < this.leds.length; i++) {
+        const l = this.leds[i]!;
+        const on = l.active && Math.sin(timeSec * F.ledBlinkHz * Math.PI * 2 + l.phase) > 0.15;
+        this.pos.set(l.x, l.y, l.z);
+        this.scl.set(1, 1, 1);
+        this.ledMesh.setMatrixAt(i, this.mat4.compose(this.pos, this.quat, this.scl));
+        this.col.set(on ? C.cyanDimHex : C.silhouetteHex).multiplyScalar(on ? l.dim : 1);
+        this.ledMesh.setColorAt(i, this.col);
+      }
+      this.ledMesh.instanceMatrix.needsUpdate = true;
+      if (this.ledMesh.instanceColor) this.ledMesh.instanceColor.needsUpdate = true;
+    }
+
+    if (this.neonMesh) {
+      for (let i = 0; i < this.neons.length; i++) {
+        const n = this.neons[i]!;
+        const flick = n.active && Math.sin(timeSec * F.neonFlickerHz + n.phase) * Math.sin(timeSec * 3.1 + n.phase * 2) > -0.35;
+        this.pos.set(n.x, n.y, n.z);
+        this.quat.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
+        this.scl.set(1, n.w, 1);
+        this.neonMesh.setMatrixAt(i, this.mat4.compose(this.pos, this.quat, this.scl));
+        this.col.set(flick ? C.cyanDimHex : C.wallDarkHex).multiplyScalar(flick ? n.dim * 0.85 : 0.7);
+        this.neonMesh.setColorAt(i, this.col);
+      }
+      this.quat.identity();
+      this.neonMesh.instanceMatrix.needsUpdate = true;
+      if (this.neonMesh.instanceColor) this.neonMesh.instanceColor.needsUpdate = true;
+    }
+    void dt;
+  }
+
+  dispose(): void {
+    for (const m of [this.dripMesh, this.rippleMesh, this.steamMesh, this.sparkMesh, this.ledMesh, this.neonMesh]) {
+      if (!m) continue;
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+      m.removeFromParent();
+    }
+    this.softTex.dispose();
+  }
+}
+
+===== src/levels/level2Tune.ts =====
+// Konstanta TUNE Level 2: Boku, peluk, denyut kalung, pemindai resonansi, pelat, pintu, prop visual, panel dev.
+const TUNE = <T>(v: T): T => v;
+
+export const DEV_PANEL = TUNE(true);
+
+export const DEV_PANEL_TUNE = {
+  topPx: TUNE(48),
+  rightPx: TUNE(14),
+  gapPx: TUNE(6),
+  zIndex: TUNE(35),
+  padY: TUNE(6),
+  padX: TUNE(11),
+  radiusPx: TUNE(6),
+  fontPx: TUNE(12),
+};
+
+export const BOKU_TUNE = {
+  lengthM: TUNE(0.55),
+  heightM: TUNE(0.40),
+  walkSpeed: TUNE(1.6),
+  runSpeed: TUNE(3.2),
+  followSpeedMult: TUNE(1.15),
+  followGapM: TUNE(1.0),
+  gravity: TUNE(24),
+  maxFallSpeed: TUNE(18),
+  groundAccel: TUNE(18),
+  stopEpsM: TUNE(0.12),
+  taskTriggerDistM: TUNE(1.8),
+  taskBokuRangeM: TUNE(3.0),
+  respawnOffsetM: TUNE(1.0),
+  hugRangeM: TUNE(1.2),
+  hugOffsetX: TUNE(0.15),
+  hugOffsetY: TUNE(0.75),
+  hugSpeedK: TUNE(0.75),
+  hugPulseScale: TUNE(0.15),
+  pulseIntervalSec: TUNE(3.0),
+  pulseBrightSec: TUNE(0.6),
+  pulseHaloSizeM: TUNE(0.52),
+  collarLocalPos: TUNE<[number, number, number]>([0.05, 0.37, 0.24]),
+  ventPassZ: TUNE(-1.25),
+  normalZ: TUNE(0.25),
+};
+
+export const SCANNER_TUNE = {
+  defaultHalfWidthM: TUNE(0.9),
+  defaultPeriodSec: TUNE(6.0),
+  defaultEndPauseSec: TUNE(0.6),
+  detectBrightThreshold: TUNE(0.5),
+  caughtFreezeSec: TUNE(0.8),
+  alertBlinkHz: TUNE(10),
+  beamHeightM: TUNE(5.4),
+  beamZ: TUNE(0.05),
+  poolLengthM: TUNE(2.4),
+  poolY: TUNE(0.025),
+  beamBaseAlpha: TUNE(0.26),
+  beamPulseBoost: TUNE(0.22),
+  poolBaseAlpha: TUNE(0.48),
+};
+
+export const LV2_PUZZLE_TUNE = {
+  anyaCrawlH: TUNE(0.5),
+  smallGapHeightM: TUNE(0.5 - 0.08),
+  doorOpenSec: TUNE(0.6),
+  doorSolidThreshold: TUNE(0.9),
+  doorSafePadM: TUNE(0.12),
+  plateDepressY: TUNE(0.03),
+  plateTouchTolY: TUNE(0.25),
+  doorWidthM: TUNE(1.2),
+  doorSlideH: TUNE(2.6),
+  wallHeightM: TUNE(5.5),
+};
+
+export const LV2_PROP_TUNE = {
+  wallDepthM: TUNE(2.4),
+  wallZ: TUNE(-0.2),
+  frameSideW: TUNE(0.14),
+  slabInsetW: TUNE(0.16),
+  slabDepthM: TUNE(1.9),
+  slabZ: TUNE(-0.1),
+  ribStepY: TUNE(0.55),
+  ribH: TUNE(0.05),
+  edgeStripW: TUNE(0.045),
+  edgeStripD: TUNE(0.05),
+  edgeFrontZ: TUNE(1.01),
+  beaconW: TUNE(0.14),
+  beaconH: TUNE(0.36),
+  beaconD: TUNE(0.18),
+  beaconZ: TUNE(0.96),
+  ventBarsStepX: TUNE(0.16),
+  ventBarW: TUNE(0.045),
+  ventBarD: TUNE(0.12),
+  ventFrontZ: TUNE(0.88),
+  plateBasePadW: TUNE(0.14),
+  plateBaseH: TUNE(0.04),
+  plateBaseD: TUNE(1.4),
+  platePadH: TUNE(0.045),
+  platePadD: TUNE(1.2),
+  platePadBaseY: TUNE(0.055),
+  pillarW: TUNE(0.46),
+  pillarH: TUNE(5.5),
+  pillarD: TUNE(0.46),
+  pillarZ: TUNE(-1.65),
+};
+
+export const LV2_KEYS = {
+  whistleCode: "KeyV" as const,
+  holdCode: "KeyB" as const,
+  hugCode: "KeyH" as const,
+};
+
+export const LV2_COLORS = {
+  wallFieldHex: "#0E1A26",
+  edgeGlowHex: "#5E819D",
+  doorBodyHex: "#1C2834",
+  doorFrameHex: "#0E1A26",
+  doorClosedHex: "#FF3B35",
+  doorOpenHex: "#4EE0C6",
+  ventSteelHex: "#0E1A26",
+  ventBarsHex: "#263646",
+  plateBaseHex: "#15212C",
+  plateLineIdleHex: "#284452",
+  plateLineActiveHex: "#4EE0C6",
+  pulseHex: "#6FE3FF",
+  scannerBeamHex: "#4EE0C6",
+  scannerAlertHex: "#B82925",
+};
+
+===== src/levels/LevelSchema.ts =====
+// Skema TypeScript resmi untuk data level game ANYA (2.5D Stealth-Platformer)
+// Tambahan dari versi kontrak: PropKind "footprints" | "warehouse" | "gate" | "bunker"
+// (dibutuhkan untuk jejak kaki, gudang, gerbang hidrolik, dan terowongan Level 1).
+// Tambahan Prompt 1: LevelSegment.look (bingkai depan, kabut, hujan per segmen).
+// Tambahan Prompt 6A: terrain (titik kontrol medan + zona rata eksplisit).
+import { TERRAIN_TUNE } from "./terrainTune";
+import type { DecorConfig } from "./decorTune";
+import { createTerrainSampler, type FlatZone, type TerrainControlPoint, type TerrainDef } from "./Terrain";
+
+export type { TerrainControlPoint, FlatZone, TerrainDef };
+export type Vec2 = { x: number; y: number };
+
+export type PlayerDimensions = {
+  standH: number;
+  crouchH: number;
+  crawlH: number;
+};
+
+export type FrameKind = "forest" | "pipes" | "industrial" | "bunker";
+export const FRAME_KINDS: readonly FrameKind[] = ["forest", "pipes", "industrial", "bunker"];
+
+/** Tampilan per segmen (opsional): jenis bingkai depan + pengganti kepadatan kabut/hujan. */
+export type SegmentLook = {
+  frame: FrameKind;
+  fogDensity?: number;
+  rainDensity?: number; // 0..1, pengali jumlah tetes bila look.rain aktif
+  puddleDensity?: number; // 0..1, pengali genangan di parit
+  dripRate?: number; // 0..1, pengali tetesan air dari pipa
+  puddleZones?: { x: number; w: number; z?: number; d?: number }[]; // Prompt 5A
+};
+
+export type LevelSegment = {
+  id: string;
+  name: string;
+  x0: number;
+  x1: number;
+  teaches: string[];
+  look?: SegmentLook;
+};
+
+export type PlatformKind = "ground" | "roof" | "catwalk";
+
+export type LevelPlatform = {
+  id: string;
+  kind: PlatformKind;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  hangableLeftEdge?: boolean;
+};
+
+export type LevelHazard = {
+  id: string;
+  kind: "water";
+  x: number;
+  w: number;
+  depth: number;
+  onEnter: "respawn";
+};
+
+export type PropKind =
+  | "poster_post"
+  | "fence_gap"
+  | "cages"
+  | "barrel"
+  | "sack_pile"
+  | "tower"
+  | "crate"
+  | "truck"
+  | "quarantine_cage"
+  | "drain"
+  | "footprints"
+  | "warehouse"
+  | "gate"
+  | "bunker"
+  | (string & {});
+
+export type InteractableAction = "rescueDog" | "unlockGate";
+
+export type LevelProp = {
+  id: string;
+  kind: PropKind;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  hideSpot?: boolean;
+  pushable?: boolean;
+  crawlUnderClearance?: number;
+  blocksSight?: boolean;
+  interactable?: InteractableAction;
+};
+
+export type LevelSearchlight = {
+  id: string;
+  pivot: Vec2;
+  enabled: boolean;
+  aim: { fromX: number; toX: number; groundY: number };
+  sweepPeriodSec: number;
+  endPauseSec: number;
+  spotRadius: number;
+};
+
+export type LevelSentry = {
+  id: string;
+  enabled: boolean;
+  walkwayY: number;
+  patrol: { xMin: number; xMax: number; speed: number; waitSec: number };
+  vision: { rangeM: number; fovDeg: number; aimDownDeg: number };
+};
+
+export type LevelCheckpoint = { id: string; x: number; y: number };
+
+export type LevelTrigger = {
+  id: string;
+  kind: "gateClose" | "levelEnd";
+  x: number;
+  w: number;
+};
+
+export type LevelRules = {
+  caughtAfterLitSec: number;
+  noiseRadiusM: { run: number; walk: number; sneak: number };
+  respawnFadeSec: number;
+  caughtBy: ("light" | "sentry")[];
+};
+
+export type ParallaxLayer = {
+  id: string;
+  role: "fg_silhouette" | "play" | "bg_haze";
+  parallax: number;
+};
+
+export type XFilesPalette = {
+  fgSilhouetteHex: string;
+  playGroundHex: string;
+  bgFogTopHex: string;
+  bgFogHorizonHex: string;
+  keyLightColdHex: string;
+  rimLightBlueHex: string;
+  playerAccentHex: string;
+  hazardAccentHex: string;
+};
+
+export type LevelLook = {
+  layers: ParallaxLayer[];
+  rain: boolean;
+  fogDensity: number;
+  paletteNote?: string;
+  palette: XFilesPalette;
+  cameraFollow: { lookAheadM: number; viewWidthM: number };
+};
+
+export type LevelMeta = { id?: string; indoor?: boolean };
+export type LevelWeather = { rain?: boolean; puddles?: boolean };
+export type LevelPressurePlate = { id: string; x: number; y: number; w?: number; targetDoorId?: string; by?: "anya" | "boku" | "both" };
+export type LevelDoor = { id: string; x: number; y: number; w: number; h: number; sequence?: string[]; openDurationSec?: number; plateIds?: string[] };
+export type LevelScanner = {
+  id: string; x?: number; y?: number; x0?: number; x1?: number;
+  periodSec?: number; endPauseSec?: number; halfWidthM?: number; rangeM?: number; collarReact?: boolean;
+};
+export type LevelSmallGap = {
+  id: string; x: number; y: number; w: number; h: number;
+  wallH?: number; wallX0?: number; wallX1?: number; doorId?: string; targetPlateId?: string; forActor?: "boku" | "anya";
+};
+export type LevelClimbable = { id: string; x: number; y: number; h: number; kind?: "ladder" | "pipe" };
+export type LevelRisingWater = { id: string; x0: number; x1: number; minY: number; maxY: number; rateMps?: number };
+
+export type LevelData = {
+  id: string;
+  name: string;
+  meta?: LevelMeta;
+  weather?: LevelWeather;
+  bounds: { minX: number; maxX: number; killY: number };
+  player: PlayerDimensions;
+  spawn: Vec2;
+  segments: LevelSegment[];
+  platforms: LevelPlatform[];
+  hazards: LevelHazard[];
+  props: LevelProp[];
+  searchlights: LevelSearchlight[];
+  sentries: LevelSentry[];
+  checkpoints: LevelCheckpoint[];
+  triggers: LevelTrigger[];
+  rules: LevelRules;
+  look: LevelLook;
+  terrain?: TerrainDef;
+  ambient?: { enabled?: boolean };
+  pressurePlates?: LevelPressurePlate[];
+  doors?: LevelDoor[];
+  scanners?: LevelScanner[];
+  smallGaps?: LevelSmallGap[];
+  climbables?: LevelClimbable[];
+  risingWater?: LevelRisingWater;
+  decor?: DecorConfig;
+};
+
+function assertTerrain(d: LevelData): void {
+  const t = d.terrain;
+  if (!t) return;
+  if (!Array.isArray(t.points) || t.points.length < 2) {
+    throw new Error(`Level ${d.id}: terrain.points minimal 2 titik`);
+  }
+  const segId = t.segmentId ?? "s1";
+  const seg = d.segments.find((s) => s.id === segId);
+  if (!seg) throw new Error(`Level ${d.id}: segmen terrain "${segId}" tidak ditemukan`);
+  for (let i = 0; i < t.points.length; i++) {
+    const pt = t.points[i];
+    if (pt.x < seg.x0 || pt.x > seg.x1) {
+      throw new Error(`Level ${d.id}: titik terrain x=${pt.x} di luar segmen "${segId}" [${seg.x0}, ${seg.x1}]`);
+    }
+    if (Math.abs(pt.y) > TERRAIN_TUNE.maxHeightM + 1e-6) {
+      throw new Error(`Level ${d.id}: tinggi terrain |${pt.y}| melebihi maxHeightM (${TERRAIN_TUNE.maxHeightM})`);
+    }
+    if (i > 0 && pt.x <= t.points[i - 1].x) {
+      throw new Error(`Level ${d.id}: titik terrain harus terurut naik pada x`);
+    }
+  }
+  const sampler = createTerrainSampler(d, true);
+  if (Math.abs(sampler.groundY(seg.x0)) > 1e-4 || Math.abs(sampler.groundY(seg.x1)) > 1e-4) {
+    throw new Error(`Level ${d.id}: tepi terrain harus y=0`);
+  }
+  for (let x = seg.x0; x <= seg.x1; x += 0.1) {
+    const y = sampler.groundY(x);
+    if (Math.abs(y) > TERRAIN_TUNE.maxHeightM + 1e-3) {
+      throw new Error(`Level ${d.id}: kurva terrain di x=${x.toFixed(1)} melewati maxHeightM`);
+    }
+    const { deg } = sampler.slopeDegAt(x);
+    if (deg > TERRAIN_TUNE.maxSlopeDeg + 0.5) {
+      throw new Error(`Level ${d.id}: kemiringan ${deg.toFixed(1)}° di x=${x.toFixed(1)} melebihi maxSlopeDeg (${TERRAIN_TUNE.maxSlopeDeg}°)`);
+    }
+  }
+  for (const fz of sampler.flatZones) {
+    for (let x = fz.x0; x <= fz.x1; x += 0.15) {
+      if (Math.abs(sampler.groundY(x)) > 1e-5) {
+        throw new Error(`Level ${d.id}: zona rata [${fz.x0.toFixed(2)}, ${fz.x1.toFixed(2)}] tidak rata di x=${x.toFixed(2)}`);
+      }
+    }
+  }
+}
+
+/** Validasi ringan saat memuat JSON: gagal cepat bila data rusak. */
+export function assertLevelData(d: LevelData): LevelData {
+  const need = ["platforms", "props", "searchlights", "sentries", "checkpoints", "triggers"] as const;
+  for (const k of need) {
+    if (!Array.isArray(d[k])) throw new Error(`Level ${d.id}: field "${k}" harus array`);
+  }
+  if (d.checkpoints.length === 0) throw new Error(`Level ${d.id}: minimal 1 checkpoint`);
+  const ids = new Set<string>();
+  for (const p of [...d.platforms, ...d.props]) {
+    if (ids.has(p.id)) throw new Error(`Level ${d.id}: id ganda "${p.id}"`);
+    ids.add(p.id);
+    if (p.w < 0 || p.h < 0) throw new Error(`Level ${d.id}: ukuran negatif pada "${p.id}"`);
+  }
+  if (Array.isArray(d.segments)) {
+    for (const s of d.segments) {
+      const l = s.look;
+      if (!l) continue;
+      if (!FRAME_KINDS.includes(l.frame)) throw new Error(`Level ${d.id}: segmen "${s.id}" look.frame tidak dikenal "${String(l.frame)}"`);
+      if (l.fogDensity !== undefined && !(l.fogDensity >= 0)) throw new Error(`Level ${d.id}: segmen "${s.id}" fogDensity harus >= 0`);
+      if (l.rainDensity !== undefined && !(l.rainDensity >= 0 && l.rainDensity <= 1)) throw new Error(`Level ${d.id}: segmen "${s.id}" rainDensity harus 0..1`);
+      if (l.puddleDensity !== undefined && !(l.puddleDensity >= 0 && l.puddleDensity <= 1)) throw new Error(`Level ${d.id}: segmen "${s.id}" puddleDensity harus 0..1`);
+      if (l.dripRate !== undefined && !(l.dripRate >= 0 && l.dripRate <= 1)) throw new Error(`Level ${d.id}: segmen "${s.id}" dripRate harus 0..1`);
+    }
+  }
+  assertTerrain(d);
+  return d;
+}
+
+===== src/levels/lv2_gema_bawah_tanah.json =====
+{
+  "id": "lv2",
+  "name": "Gema di Bawah Tanah",
+  "meta": { "id": "lv2", "indoor": true },
+  "weather": { "rain": false, "puddles": false },
+  "bounds": { "minX": 0, "maxX": 150, "killY": -6 },
+  "player": { "standH": 1.36, "crouchH": 0.9, "crawlH": 0.5 },
+  "spawn": { "x": 2, "y": 0 },
+  "segments": [
+    {
+      "id": "s1",
+      "name": "lorong servis",
+      "x0": 0,
+      "x1": 25,
+      "teaches": ["walk", "crawl", "companion", "pressurePlate"],
+      "look": { "frame": "bunker", "fogDensity": 0.018, "rainDensity": 0, "puddleDensity": 0, "dripRate": 0 }
+    },
+    {
+      "id": "s2",
+      "name": "lorong pemindai",
+      "x0": 25,
+      "x1": 55,
+      "teaches": ["hug", "scanner", "hold"],
+      "look": { "frame": "bunker", "fogDensity": 0.018, "rainDensity": 0, "puddleDensity": 0, "dripRate": 0 }
+    },
+    {
+      "id": "s3",
+      "name": "lorong dalam",
+      "x0": 55,
+      "x1": 150,
+      "teaches": ["walk"],
+      "look": { "frame": "bunker", "fogDensity": 0.018, "rainDensity": 0, "puddleDensity": 0, "dripRate": 0 }
+    }
+  ],
+  "platforms": [
+    { "id": "g1", "kind": "ground", "x": 0, "y": -2, "w": 150, "h": 2 },
+    { "id": "wall_l", "kind": "roof", "x": -1, "y": 0, "w": 1, "h": 6.5 },
+    { "id": "wall_r", "kind": "roof", "x": 150, "y": 0, "w": 1, "h": 6.5 },
+    { "id": "ceil1", "kind": "roof", "x": -1, "y": 5.5, "w": 152, "h": 1.0 }
+  ],
+  "doors": [
+    { "id": "door1", "x": 15.0, "y": 0, "w": 1.2, "h": 5.5, "openDurationSec": 0.6, "plateIds": ["plate1"] }
+  ],
+  "smallGaps": [
+    {
+      "id": "vent1",
+      "x": 16.2,
+      "y": 0,
+      "w": 0.8,
+      "h": 0.42,
+      "wallH": 5.5,
+      "wallX0": 15.0,
+      "wallX1": 17.0,
+      "doorId": "door1",
+      "targetPlateId": "plate1",
+      "forActor": "boku"
+    }
+  ],
+  "pressurePlates": [
+    { "id": "plate1", "x": 18.5, "y": 0, "w": 1.0, "targetDoorId": "door1", "by": "both" }
+  ],
+  "scanners": [
+    { "id": "s1", "x0": 28, "x1": 38, "periodSec": 4.8, "endPauseSec": 0.6, "halfWidthM": 0.9 },
+    { "id": "s2", "x0": 42, "x1": 52, "periodSec": 8.0, "endPauseSec": 0.6, "halfWidthM": 0.9 }
+  ],
+  "hazards": [],
+  "props": [
+    { "id": "col_s2_1", "kind": "lv2_pillar", "x": 27.2, "y": 0, "w": 0.46, "h": 5.5 },
+    { "id": "col_s2_2", "kind": "lv2_pillar", "x": 34.0, "y": 0, "w": 0.46, "h": 5.5 },
+    { "id": "col_s2_3", "kind": "lv2_pillar", "x": 40.8, "y": 0, "w": 0.46, "h": 5.5 },
+    { "id": "col_s2_4", "kind": "lv2_pillar", "x": 47.6, "y": 0, "w": 0.46, "h": 5.5 },
+    { "id": "col_s2_5", "kind": "lv2_pillar", "x": 54.0, "y": 0, "w": 0.46, "h": 5.5 }
+  ],
+  "searchlights": [],
+  "sentries": [],
+  "checkpoints": [
+    { "id": "cp0", "x": 2, "y": 0 },
+    { "id": "cp1", "x": 18, "y": 0 },
+    { "id": "cp2", "x": 26, "y": 0 },
+    { "id": "cp3", "x": 40, "y": 0 }
+  ],
+  "triggers": [
+    { "id": "t_end", "kind": "levelEnd", "x": 149, "w": 1 }
+  ],
+  "decor": {
+    "seed": 202612,
+    "zones": [
+      { "x0": 0, "x1": 25, "theme": "servis" },
+      { "x0": 25, "x1": 55, "theme": "selokan" },
+      { "x0": 55, "x1": 80, "theme": "kandang" },
+      { "x0": 80, "x1": 115, "theme": "gema" },
+      { "x0": 115, "x1": 150, "theme": "pelarian" }
+    ],
+    "hints": [
+      { "kind": "hint_plate", "x": 21.75, "y": 1.65, "scale": 1.0 },
+      { "kind": "hint_carry", "x": 24.0, "y": 1.75, "scale": 1.05 },
+      { "kind": "hint_scanner", "x": 27.0, "y": 1.85, "scale": 1.05 }
+    ]
+  },
+  "rules": {
+    "caughtAfterLitSec": 0.4,
+    "noiseRadiusM": { "run": 6, "walk": 2.5, "sneak": 0.8 },
+    "respawnFadeSec": 1.2,
+    "caughtBy": []
+  },
+  "look": {
+    "layers": [
+      { "id": "fg", "role": "fg_silhouette", "parallax": 1.25 },
+      { "id": "play", "role": "play", "parallax": 1.0 },
+      { "id": "bg", "role": "bg_haze", "parallax": 0.4 }
+    ],
+    "rain": false,
+    "fogDensity": 0.018,
+    "paletteNote": "Koridor bawah tanah gelap biru-malam dengan aksen neon cyan-hijau redup.",
+    "palette": {
+      "fgSilhouetteHex": "#040910",
+      "playGroundHex": "#0E1A26",
+      "bgFogTopHex": "#040910",
+      "bgFogHorizonHex": "#233B52",
+      "keyLightColdHex": "#52A89C",
+      "rimLightBlueHex": "#233B52",
+      "playerAccentHex": "#8C3632",
+      "hazardAccentHex": "#3E998D"
+    },
+    "cameraFollow": { "lookAheadM": 2.2, "viewWidthM": 15 }
+  }
+}
+
+===== src/scenes/Level2Build.ts =====
+// Pembangun geometri lorong servis Level 2 + sinkron visual pintu, pelat tekanan, dan pose Anya/Boku.
+import * as THREE from "three";
+import type { LoadedLevel } from "../levels/LevelLoader";
+import { BOKU_TUNE, LV2_COLORS, LV2_PUZZLE_TUNE } from "../levels/level2Tune";
+import type { Level2Puzzles } from "./Level2Puzzles";
+import { toon } from "./ToonKit";
+
+const PIPE_HEX = "#162838";
+const NEON_RIM_HEX = "#3D9E90";
+
+export function buildLevel2Tunnel(scene: THREE.Scene, minX: number, maxX: number): void {
+  const len = maxX - minX + 4;
+  const midX = (minX + maxX) / 2;
+
+  const backWall = new THREE.Mesh(
+    new THREE.BoxGeometry(len, 6.4, 0.3),
+    toon("#0A131C", 0.15, "#233B52"),
+  );
+  backWall.position.set(midX, 3.1, -3.2);
+  backWall.receiveShadow = true;
+  scene.add(backWall);
+
+  const pilMat = toon("#070F17", 0.2, "#233B52");
+  const pipeMat = toon(PIPE_HEX, 0.35, NEON_RIM_HEX);
+  const pilGeo = new THREE.BoxGeometry(0.42, 5.6, 0.45);
+  const pipeGeo = new THREE.BoxGeometry(len, 0.08, 0.1);
+
+  const p1 = new THREE.Mesh(pipeGeo, pipeMat);
+  p1.position.set(midX, 3.8, -2.95);
+  const p2 = new THREE.Mesh(pipeGeo, pipeMat);
+  p2.position.set(midX, 4.15, -2.95);
+  scene.add(p1, p2);
+
+  for (let x = 2; x <= maxX; x += 10) {
+    const pil = new THREE.Mesh(pilGeo, pilMat);
+    pil.position.set(x, 2.8, -2.92);
+    scene.add(pil);
+  }
+}
+
+export function initLevel2Renderer(host: HTMLElement, maxPixelRatio: number): THREE.WebGLRenderer {
+  const r = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+  r.setPixelRatio(Math.min(devicePixelRatio, maxPixelRatio));
+  r.outputColorSpace = THREE.SRGBColorSpace;
+  r.toneMapping = THREE.ACESFilmicToneMapping;
+  r.toneMappingExposure = 1.1;
+  host.appendChild(r.domElement);
+  return r;
+}
+
+export function buildLevel2AnyaPose(
+  p: { x: number; y: number; vx: number; vy: number; facing: 1 | -1; pose: "stand" | "crouch" | "crawl"; grounded: boolean; sliding: boolean; pushing: boolean; climb: unknown; frozen: number },
+  camX: number, camZ: number, fog: THREE.FogExp2 | null, fogK: number,
+) {
+  return {
+    x: p.x, y: p.y, vx: p.vx, vy: p.vy, facing: p.facing, pose: p.pose, grounded: p.grounded,
+    sliding: p.sliding, pushing: p.pushing, climbing: !!p.climb, frozen: p.frozen > 0,
+    groundSlope: 0, groundY: 0, playerZ: 0, camX, camZ,
+    flashHit: 0.15, lightDirX: -0.35, lightDirY: 0.93,
+    fogColor: fog?.color, fogDensity: fog?.density ?? 0, fogK,
+  };
+}
+
+export function syncLevel2Puzzles(loaded: LoadedLevel, puzzles: Level2Puzzles): void {
+  for (const d of puzzles.doors) {
+    const o = loaded.doors.get(d.def.id);
+    if (!o) continue;
+    const slab = o.userData.slab as THREE.Object3D | undefined;
+    const statusMat = o.userData.statusMat as THREE.MeshBasicMaterial | undefined;
+    const slideH = (o.userData.slideH as number | undefined) ?? LV2_PUZZLE_TUNE.doorSlideH;
+    if (slab) slab.position.y = d.open * slideH;
+    if (statusMat) statusMat.color.set(puzzles.isDoorSolid(d) ? LV2_COLORS.doorClosedHex : LV2_COLORS.doorOpenHex);
+  }
+  for (const pl of puzzles.plates) {
+    const o = loaded.plates.get(pl.def.id);
+    if (!o) continue;
+    const pad = o.userData.pad as THREE.Object3D | undefined;
+    const glowMat = o.userData.glowMat as THREE.MeshBasicMaterial | undefined;
+    const baseY = (o.userData.baseY as number | undefined) ?? 0.055;
+    if (pad) pad.position.y = baseY - (pl.pressed ? LV2_PUZZLE_TUNE.plateDepressY : 0);
+    if (glowMat) glowMat.color.set(pl.pressed ? LV2_COLORS.plateLineActiveHex : LV2_COLORS.plateLineIdleHex);
+  }
+}
+
+export function bokuVentZ(loaded: LoadedLevel, puzzles: Level2Puzzles, bx: number): number {
+  const gaps = loaded.data.smallGaps ?? [];
+  for (const g of gaps) {
+    const x0 = (g.wallX0 ?? g.x) - 0.3;
+    const x1 = (g.wallX1 ?? (g.x + g.w)) + 0.3;
+    if (bx >= x0 && bx <= x1) {
+      const door = g.doorId ? puzzles.doors.find((d) => d.def.id === g.doorId) : undefined;
+      if (!door || puzzles.isDoorSolid(door)) return BOKU_TUNE.ventPassZ;
+    }
+  }
+  return BOKU_TUNE.normalZ;
+}
+
+export function syncLevel2Blobs(
+  anyaBlob: THREE.Mesh, bokuBlob: THREE.Mesh, visible: boolean,
+  px: number, py: number, crawl: boolean, bx: number, by: number, bz: number,
+  anyaSize: readonly [number, number], jumpFadeM: number, jumpShrink: number,
+): void {
+  const k = Math.min(1, Math.max(0, py) / jumpFadeM);
+  const bw = anyaSize[0] * (crawl ? 1.6 : 1) * (1 - k * jumpShrink);
+  anyaBlob.visible = bokuBlob.visible = visible;
+  anyaBlob.scale.set(bw, 1, anyaSize[1] * (1 - k * jumpShrink));
+  anyaBlob.position.set(px, 0.02, 0.05);
+  bokuBlob.position.set(bx, by + 0.02, bz + 0.05);
+}
+
+
+===== src/scenes/Level2Lights.ts =====
+// Pengelola pencahayaan Level 2: lampu neon koridor redup + SpotPool tetap (maks 6).
+import * as THREE from "three";
+import { LIGHT_TUNE } from "../levels/lightTune";
+import { halo } from "./GlowKit";
+import { type SpotSpec, SpotPool, newSpec } from "./SpotPool";
+import { coneGeometry, lightConeMaterial } from "./ToonKit";
+
+const NEON_HEX = "#3D9E90";
+const NEON_XS = [8, 28, 48, 68, 88, 108, 128, 144];
+
+export class Level2Lights {
+  private pool: SpotPool;
+  readonly specs: SpotSpec[] = [];
+
+  constructor(scene: THREE.Scene) {
+    this.pool = new SpotPool(scene, Math.min(6, LIGHT_TUNE.maxSpotLights));
+
+    const barGeo = new THREE.BoxGeometry(1.8, 0.07, 0.22);
+    const barMat = new THREE.MeshBasicMaterial({ color: NEON_HEX });
+    const cGeo = coneGeometry(2.3);
+    const cMat = lightConeMaterial(NEON_HEX, 0.22);
+
+    for (const x of NEON_XS) {
+      const bar = new THREE.Mesh(barGeo, barMat);
+      bar.position.set(x, 5.38, -0.9);
+      const gl = halo(NEON_HEX, 4.6, 2.2, 0.42);
+      gl.position.set(x, 5.2, -0.8);
+      const cone = new THREE.Mesh(cGeo, cMat);
+      cone.position.set(x, 5.36, -0.85);
+      cone.scale.set(1, 5.4, 1);
+      scene.add(bar, gl, cone);
+
+      const sp = newSpec(NEON_HEX, 0.75, 14);
+      sp.on = true;
+      sp.x = x;
+      sp.intensity = 22;
+      sp.angle = 0.58;
+      sp.pos.set(x, 5.2, -0.6);
+      sp.target.set(x, 0, 0.2);
+      this.specs.push(sp);
+    }
+  }
+
+  assign(playerX: number): void {
+    this.pool.assign(this.specs, playerX);
+  }
+}
+
+===== src/scenes/Level2Scene.ts =====
+// Orkestrator Level 2: kamera, Anya sprite 2D, Boku (DogProxy + peluk + denyut kalung), pemindai, dekor, puzzle.
+import * as THREE from "three";
+import { CAMERA_TUNE, RENDER_TUNE } from "../levels/levelConfig";
+import { LIGHT_TUNE } from "../levels/lightTune";
+import { POLISH_TUNE } from "../levels/polishTune";
+import { type LoadedLevel, loadLevel } from "../levels/LevelLoader";
+import { registerLv2PropBuilders } from "../levels/PropBuildersLv2";
+import { AnyaActorSlot } from "./AnyaActorSlot";
+import { AtmosphereFX } from "./AtmosphereFX";
+import type { AudioFX } from "./AudioFX";
+import { BokuPulse } from "./BokuPulse";
+import { CameraFeel } from "./CameraFeel";
+import { blob, resetContactShadows } from "./ContactShadows";
+import { DecorBuilder } from "./DecorBuilder";
+import { ensureFilmOverlay } from "./FilmOverlay";
+import type { InputControls } from "./InputControls";
+import { InsidePostFX, postFxWanted } from "./InsidePostFX";
+import { bokuVentZ, buildLevel2AnyaPose, buildLevel2Tunnel, initLevel2Renderer, syncLevel2Blobs, syncLevel2Puzzles } from "./Level2Build";
+import { Level2Input } from "./Level2Input";
+import { Level2Lights } from "./Level2Lights";
+import { Level2Logic } from "./Level2Logic";
+import type { SceneHooks } from "./Level1Scene";
+import { ListenerBag } from "./ListenerBag";
+import { DogProxy } from "./ProxyActors";
+import { ScannerView } from "./ScannerView";
+import { disposeScene } from "./SceneDispose";
+import { blendedLook, segmentWeights, type ViewInfo } from "./SegmentLook";
+import { applyRendererShadows, setShadows, shadowTier } from "./ShadowKit";
+
+const STEP = 1 / 120;
+
+export class Level2Scene {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(30, 1, 0.5, 400);
+  readonly logic: Level2Logic;
+  private loaded: LoadedLevel;
+  private atmo: AtmosphereFX;
+  private lights: Level2Lights;
+  private feel: CameraFeel;
+  private anya: AnyaActorSlot;
+  private dog: DogProxy;
+  private pulse: BokuPulse;
+  private scannerView: ScannerView;
+  private decor: DecorBuilder | null = null;
+  private anyaBlob: THREE.Mesh;
+  private bokuBlob: THREE.Mesh;
+  private lv2Input: Level2Input;
+  private camX: number; private camY: number; private viewH = 8;
+  private acc = 0; private last = 0; private stepDist = 0;
+  private running = false; private endFade = -1;
+  private fx: InsidePostFX | null = null;
+  private w: number[] = [];
+  private view: ViewInfo = { camX: 0, camY: 0, playerX: 0, tanHalfW: 0.37, time: 0, bottomSlope: -0.286 };
+  private listeners = new ListenerBag();
+  private disposed = false;
+
+  constructor(private host: HTMLElement, levelJson: unknown, private input: InputControls, private audio: AudioFX, private hooks: SceneHooks) {
+    this.renderer = initLevel2Renderer(host, RENDER_TUNE.maxPixelRatio);
+    applyRendererShadows(this.renderer);
+    registerLv2PropBuilders();
+    this.loaded = loadLevel(levelJson);
+    const data = this.loaded.data, pal = data.look.palette;
+    this.logic = new Level2Logic(data);
+    this.scene.add(this.loaded.root);
+    this.atmo = new AtmosphereFX(this.scene, data, { depthStack: false, softRays: false, drips: false, alarmXs: null });
+    this.feel = new CameraFeel(data.spawn.x, data.spawn.y);
+    buildLevel2Tunnel(this.scene, data.bounds.minX, data.bounds.maxX);
+    this.lights = new Level2Lights(this.scene);
+    const decorDisabled = new URLSearchParams(location.search).get("decor") === "0";
+    if (data.decor && !decorDisabled) {
+      this.decor = new DecorBuilder(this.scene, data);
+    }
+    ensureFilmOverlay(host);
+    this.lv2Input = new Level2Input(host);
+    this.anyaBlob = blob(LIGHT_TUNE.anyaBlob[0], LIGHT_TUNE.anyaBlob[1]);
+    this.bokuBlob = blob(LIGHT_TUNE.dogBlob[0], LIGHT_TUNE.dogBlob[1]);
+    this.scene.add(this.anyaBlob, this.bokuBlob);
+    this.anya = new AnyaActorSlot(this.scene, pal.playerAccentHex, pal.rimLightBlueHex, data.player, () => {
+      if (!this.running && !this.disposed) { this.syncVisuals(0); this.renderStill(); }
+    });
+    this.anya.setLeashVisible(false);
+    this.dog = new DogProxy(pal.rimLightBlueHex);
+    setShadows(this.dog.root, true, false);
+    this.scene.add(this.dog.root);
+    this.pulse = new BokuPulse(this.scene, this.dog.root);
+    this.scannerView = new ScannerView(this.scene, this.logic.scanners.items);
+    this.camX = data.spawn.x; this.camY = data.spawn.y;
+    this.listeners.on(window, "resize", () => this.resize());
+    this.resize(); this.updateCamera(0); this.syncVisuals(0);
+    if (postFxWanted()) {
+      const w = host.clientWidth || innerWidth, h = host.clientHeight || innerHeight;
+      InsidePostFX.create(this.renderer, this.scene, this.camera, w, h).then((f) => (this.disposed ? f?.dispose() : (this.fx = f)));
+    }
+  }
+
+  resize(): void {
+    const w = this.host.clientWidth || innerWidth, h = this.host.clientHeight || innerHeight;
+    this.renderer.setSize(w, h); this.fx?.setSize(w, h);
+    const aspect = w / h;
+    this.viewH = Math.min(this.loaded.data.look.cameraFollow.viewWidthM / aspect, CAMERA_TUNE.maxViewHeightM);
+    this.camera.aspect = aspect;
+    this.camera.fov = (2 * Math.atan(this.viewH / 2 / CAMERA_TUNE.distance) * 180) / Math.PI;
+    this.camera.updateProjectionMatrix();
+  }
+
+  start(): void {
+    if (this.running || this.disposed) return;
+    this.running = true; this.last = performance.now();
+    const loop = (t: number) => {
+      if (!this.running || this.disposed) return;
+      const dt = Math.min(0.05, (t - this.last) / 1000);
+      this.last = t; this.frame(dt); requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+
+  renderStill(): void {
+    if (this.disposed) return;
+    this.updateCamera(1); this.syncVisuals(0);
+    const p = this.logic.player;
+    this.atmo.follow(p.x, p.y); this.lights.assign(p.x);
+    this.atmo.update(0.016, this.camX, this.camY + 2, performance.now() / 1000, false, this.updateView());
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private updateView(): ViewInfo {
+    const c = this.camera, v = this.view;
+    c.updateMatrixWorld();
+    v.camX = c.position.x; v.camY = c.position.y; v.playerX = this.logic.player.x;
+    v.tanHalfW = Math.tan(THREE.MathUtils.degToRad(c.fov / 2)) * c.aspect; v.time = this.logic.time;
+    return v;
+  }
+
+  private frame(dt: number): void {
+    let inp = this.input.read();
+    let sig = this.lv2Input.readSignals();
+    this.acc += dt;
+    while (this.acc >= STEP) {
+      this.logic.step(STEP, inp, sig);
+      inp = { ...inp, jumpPressed: false, actionPressed: false };
+      sig = { whistlePressed: false, holdPressed: false, hugPressed: false };
+      this.acc -= STEP;
+    }
+    this.handleEvents(inp.run); this.updateCamera(dt); this.syncVisuals(dt);
+    const p = this.logic.player;
+    this.atmo.follow(p.x, p.y); this.lights.assign(p.x);
+    this.atmo.update(dt, this.camX, this.camY + 2, this.logic.time, false, this.updateView());
+    this.hooks.setLit(0);
+    if (this.endFade >= 0) {
+      this.endFade += dt / 2.5; this.hooks.setFade(Math.min(1, this.endFade));
+      if (this.endFade >= 1.2) { this.running = false; this.hooks.onEnd(); }
+    } else this.hooks.setFade(this.logic.fade);
+    if (this.fx) this.fx.render(); else this.renderer.render(this.scene, this.camera);
+  }
+
+  private handleEvents(run: boolean): void {
+    const L = this.logic;
+    for (const e of L.events) {
+      if (e === "checkpoint") this.audio.checkpoint();
+      else if (e === "drown") this.audio.splash();
+      else if (e === "levelEnd") this.endFade = 0;
+      else if (e === "land") this.audio.step(false);
+    }
+    L.events.length = 0;
+    const p = L.player;
+    if (p.grounded && !p.climb && L.caughtT < 0) {
+      this.stepDist += Math.abs(p.vx) / 60;
+      const stride = p.pose === "stand" ? (run ? 0.75 : 0.55) : 0.45;
+      if (this.stepDist > stride) { this.stepDist = 0; this.audio.step(p.pose !== "stand"); }
+    }
+  }
+
+  private syncVisuals(dt: number): void {
+    const p = this.logic.player, b = this.logic.boku.state, fog = this.scene.fog as THREE.FogExp2 | null;
+    if (fog) fog.density = blendedLook(this.loaded.data, segmentWeights(this.loaded.data, p.x, this.w)).fog;
+    this.anya.update(buildLevel2AnyaPose(p, this.camera.position.x, this.camera.position.z, fog, LIGHT_TUNE.actorFogK), dt);
+    const bz = b.mode === "hug" ? 0 : bokuVentZ(this.loaded, this.logic.puzzles, b.x);
+    this.dog.update({
+      x: b.x, y: b.y, vx: b.vx, facing: b.facing, pose: bz < 0 ? "crawl" : "stand",
+      grounded: b.grounded, pushing: false, climbing: false, frozen: b.mode === "hold" || b.mode === "hug",
+    }, dt);
+    this.dog.root.position.z = bz;
+    this.dog.root.updateMatrixWorld(true);
+    this.pulse.update(this.logic.pulse);
+    this.scannerView.update(this.logic.scanners.items, this.logic.pulse, this.logic.caughtT);
+    this.decor?.update(this.logic.time, this.camX);
+    syncLevel2Puzzles(this.loaded, this.logic.puzzles);
+    syncLevel2Blobs(
+      this.anyaBlob, this.bokuBlob, shadowTier() !== "off", p.x, p.y, p.pose === "crawl",
+      b.x, b.y, bz, LIGHT_TUNE.anyaBlob, LIGHT_TUNE.jumpFadeM, LIGHT_TUNE.jumpShrink,
+    );
+    if (b.mode === "hug") this.bokuBlob.visible = false;
+  }
+
+  private updateCamera(dt: number): void {
+    const p = this.logic.player, cf = this.loaded.data.look.cameraFollow;
+    this.feel.update(dt, p.x, p.y, p.vx, p.facing, cf.lookAheadM);
+    this.camX = this.feel.x; this.camY = this.feel.y; this.feel.breath(this.logic.time);
+    const { minX, maxX } = this.loaded.data.bounds;
+    const cx = Math.max(minX + 5, Math.min(maxX - 5, this.camX)) + this.feel.bx;
+    const lookY = this.camY + CAMERA_TUNE.lookAtAbovePlayer + this.feel.by;
+    const sh = CAMERA_TUNE.lookAtAbovePlayer - (POLISH_TUNE.footScreenFrac - 0.5) * this.viewH;
+    this.camera.position.set(cx, this.camY + CAMERA_TUNE.heightAbovePlayer + 0.4 + this.feel.by - sh, CAMERA_TUNE.distance);
+    this.camera.lookAt(cx, lookY - sh, 0);
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true; this.running = false;
+    this.listeners.removeAll(); this.lv2Input.dispose();
+    this.decor?.dispose(); this.decor = null;
+    this.pulse.dispose(); this.scannerView.dispose();
+    this.fx?.dispose(); this.fx = null;
+    this.audio.dispose(); this.anya.dispose();
+    disposeScene(this.scene); resetContactShadows();
+    this.renderer.dispose(); this.renderer.forceContextLoss(); this.renderer.domElement.remove();
+  }
+}
+
+===== src/scenes/Level2Logic.ts =====
+// Simulasi alur Level 2 (murni, tanpa Three.js): Anya, Boku (peluk), denyut kalung, pemindai, pelat, pintu, checkpoint.
+import type { LevelData } from "../levels/LevelSchema";
+import { BOKU_TUNE, LV2_PUZZLE_TUNE, SCANNER_TUNE } from "../levels/level2Tune";
+import { createTerrainSampler, type TerrainSampler } from "../levels/Terrain";
+import { CompanionLogic } from "./CompanionLogic";
+import type { CompanionSignals } from "./Level2Input";
+import { Level2Puzzles } from "./Level2Puzzles";
+import { type Box, createPlayer, PlayerController, type PlayerInput, type PlayerState, type Pushable } from "./PlayerController";
+import { ResonancePulse } from "./ResonancePulse";
+import { ResonanceScanner } from "./ResonanceScanner";
+
+export type Level2Event = "checkpoint" | "levelEnd" | "jump" | "land" | "respawn" | "drown" | "caught";
+
+const NO_SIG: CompanionSignals = { whistlePressed: false, holdPressed: false, hugPressed: false };
+
+export class Level2Logic {
+  readonly ctrl: PlayerController;
+  readonly terrain: TerrainSampler;
+  readonly boku: CompanionLogic;
+  readonly pulse: ResonancePulse;
+  readonly scanners: ResonanceScanner;
+  readonly puzzles: Level2Puzzles;
+  player: PlayerState;
+  crates: Pushable[] = [];
+  time = 0;
+  cp = -1;
+  fade = 0;
+  finished = false;
+  caughtT = -1;
+  events: Level2Event[] = [];
+  private fadeT = -1;
+  private solidsStatic: Box[];
+
+  constructor(readonly level: LevelData) {
+    this.terrain = createTerrainSampler(level);
+    this.ctrl = new PlayerController(level.player, this.terrain);
+    this.player = createPlayer(level.spawn.x, level.spawn.y);
+    this.boku = new CompanionLogic(level);
+    this.pulse = new ResonancePulse();
+    this.scanners = new ResonanceScanner(level);
+    this.puzzles = new Level2Puzzles(level);
+    this.solidsStatic = buildSolids(level);
+    this.scanners.update(0, this.boku.state.x, this.pulse);
+  }
+
+  solids(): Box[] {
+    const out = this.solidsStatic.slice();
+    for (const d of this.puzzles.doors) {
+      if (this.puzzles.isDoorSolid(d)) {
+        out.push({ id: d.def.id, x0: d.def.x, y0: d.def.y, x1: d.def.x + d.def.w, y1: d.def.y + d.def.h });
+      }
+    }
+    for (const g of this.level.smallGaps ?? []) {
+      const door = g.doorId ? this.puzzles.doors.find((d) => d.def.id === g.doorId) : undefined;
+      if (!door || this.puzzles.isDoorSolid(door)) {
+        out.push({
+          id: g.id,
+          x0: g.wallX0 ?? g.x,
+          y0: g.y + g.h,
+          x1: g.wallX1 ?? (g.x + g.w),
+          y1: g.y + (g.wallH ?? LV2_PUZZLE_TUNE.wallHeightM),
+        });
+      }
+    }
+    return out;
+  }
+
+  solidsForBoku(): Box[] {
+    const out = this.solidsStatic.slice();
+    const gaps = this.level.smallGaps ?? [];
+    for (const g of gaps) {
+      const y0 = this.boku.canPassGap(g) ? g.y + g.h : g.y;
+      out.push({
+        id: g.id,
+        x0: g.wallX0 ?? g.x,
+        y0,
+        x1: g.wallX1 ?? (g.x + g.w),
+        y1: g.y + (g.wallH ?? LV2_PUZZLE_TUNE.wallHeightM),
+      });
+    }
+    for (const d of this.puzzles.doors) {
+      if (!this.puzzles.isDoorSolid(d)) continue;
+      const bypassed = gaps.some((g) => g.doorId === d.def.id && this.boku.canPassGap(g));
+      if (!bypassed) out.push({ id: d.def.id, x0: d.def.x, y0: d.def.y, x1: d.def.x + d.def.w, y1: d.def.y + d.def.h });
+    }
+    return out;
+  }
+
+  step(dt: number, inp: PlayerInput, signals: CompanionSignals = NO_SIG): void {
+    if (this.finished) return;
+    if (this.caughtT >= 0) {
+      this.caughtT += dt;
+      if (this.caughtT >= SCANNER_TUNE.caughtFreezeSec) {
+        this.caughtT = -1;
+        this.respawn();
+      }
+      return;
+    }
+    this.time += dt;
+    this.pulse.update(this.time);
+    if (this.fadeT >= 0) return this.stepFade(dt);
+
+    const p = this.player;
+    const prevX = p.x;
+    const wasGrounded = p.grounded;
+    const hugging = this.boku.isHugging;
+    if (hugging) p.vx /= BOKU_TUNE.hugSpeedK;
+    if (inp.jumpPressed && p.grounded) this.events.push("jump");
+    this.ctrl.step(p, inp, dt, this.solids(), this.crates, this.level.bounds);
+    if (!wasGrounded && p.grounded) this.events.push("land");
+
+    if (hugging) {
+      p.vx *= BOKU_TUNE.hugSpeedK;
+      const moved = p.x - prevX;
+      if (!p.climb && moved !== 0) {
+        p.x = Math.max(this.level.bounds.minX, Math.min(this.level.bounds.maxX, prevX + moved * BOKU_TUNE.hugSpeedK));
+      }
+    }
+
+    this.boku.step(dt, p, this.solidsForBoku(), signals);
+    if (!hugging && this.boku.isHugging) p.vx *= BOKU_TUNE.hugSpeedK;
+    this.pulse.muffled = this.boku.isHugging;
+    this.puzzles.step(dt, p, this.ctrl.height(p.pose), this.boku.state, this.crates);
+
+    if (this.scanners.update(this.time, this.boku.state.x, this.pulse)) {
+      this.caughtT = 0;
+      this.events.push("caught");
+      return;
+    }
+
+    this.stepCheckpoints();
+    this.stepTriggers();
+    if (p.y < this.level.bounds.killY) {
+      this.events.push("drown");
+      this.fadeT = 0;
+    }
+  }
+
+  private stepCheckpoints(): void {
+    const p = this.player;
+    const cps = this.level.checkpoints;
+    for (let i = this.cp + 1; i < cps.length; i++) {
+      if (p.x >= cps[i].x && p.grounded && Math.abs(p.y - cps[i].y) < 0.6) {
+        this.cp = i;
+        this.events.push("checkpoint");
+      }
+    }
+  }
+
+  private stepTriggers(): void {
+    const p = this.player;
+    for (const t of this.level.triggers) {
+      if (t.kind === "levelEnd" && p.x >= t.x && !this.finished) {
+        this.finished = true;
+        this.events.push("levelEnd");
+      }
+    }
+  }
+
+  private stepFade(dt: number): void {
+    const dur = this.level.rules.respawnFadeSec;
+    const before = this.fadeT;
+    this.fadeT += dt;
+    if (before < dur / 2 && this.fadeT >= dur / 2) this.respawn();
+    this.fade = this.fadeT < dur / 2 ? this.fadeT / (dur / 2) : Math.max(0, 1 - (this.fadeT - dur / 2) / (dur / 2));
+    if (this.fadeT >= dur) {
+      this.fadeT = -1;
+      this.fade = 0;
+    }
+  }
+
+  respawn(emit = true): void {
+    const c = this.level.checkpoints[Math.max(0, this.cp)];
+    Object.assign(this.player, createPlayer(c.x, c.y));
+    this.boku.respawnNear(c.x, c.y);
+    this.pulse.muffled = false;
+    this.caughtT = -1;
+    this.scanners.clearAlert();
+    if (emit) this.events.push("respawn");
+  }
+
+  warpTo(cpIndex: number): void {
+    this.cp = Math.max(0, Math.min(this.level.checkpoints.length - 1, cpIndex));
+    this.events.length = 0;
+    this.respawn(false);
+  }
+}
+
+function buildSolids(level: LevelData): Box[] {
+  const out: Box[] = [];
+  for (const pl of level.platforms) {
+    if (pl.kind === "catwalk") continue;
+    out.push({
+      id: pl.id, x0: pl.x, y0: pl.y, x1: pl.x + pl.w, y1: pl.y + pl.h,
+      hangLeft: pl.hangableLeftEdge, isGround: pl.kind === "ground",
+    });
+  }
+  return out;
+}
+
+===== src/scenes/AtmosphereFX.ts =====
+// Atmosfer 2.5D ala INSIDE: cahaya dingin + rim biru es, bulan pembawa bayangan, berkas cahaya kabut,
+// hujan miring, lampu alarm (emissive + halo, tanpa PointLight). Lapisan kedalaman ada di DepthStack.
+import * as THREE from "three";
+import type { LevelData } from "../levels/LevelSchema";
+import { CAMERA_TUNE, PROP_COLORS as C, RENDER_TUNE } from "../levels/levelConfig";
+import { DRIP_TUNE } from "../levels/fxTune";
+import { LIGHT_TUNE } from "../levels/lightTune";
+import { DepthStack } from "./DepthStack";
+import { lowTier } from "./FxKit";
+import { halo } from "./GlowKit";
+import { type ViewInfo, blendedLook, defaultView, segmentWeights } from "./SegmentLook";
+import { MoonRig } from "./ShadowKit";
+import { softRayTexture } from "./ToonKit";
+
+/** Kedalaman z untuk faktor paralaks p pada kamera perspektif berjarak D. */
+export const depthForParallax = (p: number, D = CAMERA_TUNE.distance) => D * (1 - 1 / p);
+
+export type AtmosphereOptions = {
+  depthStack?: boolean;
+  softRays?: boolean;
+  drips?: boolean;
+  dripFallbackX?: number;
+  alarmXs?: number[] | null;
+};
+
+function defaultAlarmXs(level: LevelData): number[] {
+  const at = level.props.find((p) => p.interactable === "rescueDog");
+  const gate = level.props.find((p) => p.interactable === "unlockGate");
+  if (!at && !gate) return [];
+  return [at ? at.x + 3 : 0, gate ? gate.x - 2 : 0, gate ? gate.x - 12 : 0];
+}
+
+export class AtmosphereFX {
+  private rain?: THREE.LineSegments;
+  private rainPos?: Float32Array;
+  private beacons: THREE.Mesh[] = [];
+  private halos: THREE.Sprite[] = [];
+  private rays: THREE.Mesh[] = [];
+  private drips?: THREE.InstancedMesh;
+  private dripData: { x: number; y: number; z: number; speed: number }[] = [];
+  private dripActive = 0;
+  private dripFallbackX?: number;
+  private dripM = new THREE.Matrix4();
+  private dripQ = new THREE.Quaternion();
+  private dripV = new THREE.Vector3();
+  private dripS = new THREE.Vector3(1, 1, 1);
+  private depth?: DepthStack;
+  private moon: MoonRig;
+  private fogObj: THREE.FogExp2;
+  private w: number[] = [];
+
+  constructor(private scene: THREE.Scene, private level: LevelData, opts: AtmosphereOptions = {}) {
+    const pal = level.look.palette;
+    const top = new THREE.Color(pal.bgFogTopHex).multiplyScalar(0.55);
+    const horizon = new THREE.Color(pal.bgFogHorizonHex);
+    const fogColor = top.clone().lerp(horizon, 0.55);
+    scene.background = fogColor;
+    this.fogObj = new THREE.FogExp2(fogColor, level.look.fogDensity);
+    scene.fog = this.fogObj;
+
+    // cahaya: langit biru, bulan dari depan-atas-kiri (pembawa bayangan di HIGH), rim biru dari belakang
+    scene.add(new THREE.HemisphereLight(pal.bgFogHorizonHex, pal.fgSilhouetteHex, LIGHT_TUNE.hemiIntensity));
+    this.moon = new MoonRig(scene, pal.keyLightColdHex);
+    const rim = new THREE.DirectionalLight(pal.rimLightBlueHex, 1.8);
+    rim.position.set(4, 7, -12);
+    scene.add(rim);
+
+    this.dripFallbackX = opts.dripFallbackX;
+    if (opts.depthStack !== false) this.depth = new DepthStack(scene, level, fogColor, top);
+    if (level.look.rain) this.buildRain();
+    if (opts.drips ?? (level.hazards.length > 0 || opts.dripFallbackX !== undefined)) this.buildDrips();
+    if (opts.softRays !== false) this.buildSoftRays();
+    const xs = opts.alarmXs !== undefined ? opts.alarmXs : defaultAlarmXs(level);
+    if (xs && xs.length > 0) this.buildAlarm(xs);
+  }
+
+  /** Kamera bayangan bulan mengikuti pemain. */
+  follow(x: number, y: number): void {
+    this.moon.follow(x, y);
+  }
+
+  /** Berkas cahaya miring menembus kabut hutan; tanpa SpotLight, hanya bidang bertekstur lembut. */
+  private buildSoftRays(): void {
+    const mat = new THREE.MeshBasicMaterial({
+      map: softRayTexture(), transparent: true, side: THREE.DoubleSide, depthWrite: false,
+      blending: THREE.AdditiveBlending, fog: false,
+    });
+    const { minX, maxX } = this.level.bounds;
+    for (let x = minX + 6; x < Math.min(maxX, 100); x += 22) { // hanya area hutan/halaman luar
+      const ray = new THREE.Mesh(new THREE.PlaneGeometry(7.5, 16), mat);
+      ray.position.set(x + 1.5, 7.5, -5.5);
+      ray.rotation.z = -0.22;
+      ray.frustumCulled = false;
+      this.scene.add(ray);
+      this.rays.push(ray);
+    }
+  }
+
+  private buildRain(): void {
+    const n = RENDER_TUNE.rainDrops;
+    this.rainPos = new Float32Array(n * 6);
+    for (let i = 0; i < n; i++) this.resetDrop(i, 0, 4, true);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(this.rainPos, 3));
+    this.rain = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: "#9DB9CE", transparent: true, opacity: 0.32, fog: false, depthWrite: false }));
+    this.rain.frustumCulled = false;
+    this.rain.renderOrder = 9;
+    this.scene.add(this.rain);
+  }
+
+  private resetDrop(i: number, cx: number, cy: number, anyY: boolean): void {
+    const p = this.rainPos!;
+    const x = cx - 16 + Math.random() * 34;
+    const y = anyY ? cy - 6 + Math.random() * 18 : cy + 12;
+    const z = -8 + Math.random() * 14;
+    const len = 0.35 + Math.random() * 0.35;
+    p.set([x, y, z, x - RENDER_TUNE.rainSlant * len, y - len, z], i * 6);
+  }
+
+  /** Lampu alarm: bola emissive + halo biru yang berkedip. Selalu ada di scene, jadi shader tidak rekompilasi. */
+  private buildAlarm(xs: number[]): void {
+    for (const x of xs) {
+      const b = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), new THREE.MeshBasicMaterial({ color: "#123049" }));
+      b.position.set(x, 4.4, -1.8);
+      const h = halo(C.alarmBlue, 3.4, 3.4, 0);
+      h.position.set(x, 4.4, -1.6);
+      this.scene.add(b, h);
+      this.beacons.push(b);
+      this.halos.push(h);
+    }
+  }
+
+  private buildDrips(): void {
+    const n = lowTier() ? DRIP_TUNE.maxDripsLow : DRIP_TUNE.maxDrips;
+    const geo = new THREE.CylinderGeometry(0.015, 0.015, DRIP_TUNE.length, 4);
+    geo.translate(0, -DRIP_TUNE.length / 2, 0);
+    const mat = new THREE.MeshBasicMaterial({
+      color: DRIP_TUNE.dripColor, transparent: true, opacity: DRIP_TUNE.opacity,
+      blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+    });
+    this.drips = new THREE.InstancedMesh(geo, mat, n);
+    this.drips.frustumCulled = false;
+    this.drips.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.scene.add(this.drips);
+    this.dripM.makeScale(0, 0, 0);
+    for (let i = 0; i < n; i++) {
+      this.dripData.push({ x: 0, y: -10, z: 0, speed: 0 });
+      this.drips.setMatrixAt(i, this.dripM);
+    }
+  }
+
+  private updateDrips(dt: number, camX: number, dripRate: number): void {
+    if (!this.drips) return;
+    const hz = this.level.hazards[0];
+    if (!hz && this.dripFallbackX === undefined) return;
+    this.dripActive += (dripRate - this.dripActive) * Math.min(1, dt * 2);
+    const hx0 = hz ? hz.x + 0.5 : this.dripFallbackX!;
+    const hw = hz ? Math.max(0.2, hz.w - 1.0) : 1.2;
+    const nearDitch = Math.abs(camX - (hx0 + hw / 2)) <= DRIP_TUNE.spawnRadius * 5;
+    const n = this.drips.count;
+    for (let i = 0; i < n; i++) {
+      const d = this.dripData[i]!;
+      if (d.y > -10) {
+        d.y -= d.speed * dt;
+        if (d.y < -5) d.y = -10;
+      } else if (nearDitch && this.dripActive > 0.1 && Math.random() < 0.05 * this.dripActive) {
+        d.x = hx0 + Math.random() * hw;
+        d.y = 2.5 + Math.random() * 3;
+        d.z = -2 + Math.random() * 4;
+        d.speed = DRIP_TUNE.fallSpeed * (0.8 + Math.random() * 0.4);
+      }
+      if (d.y > -10) this.dripM.compose(this.dripV.set(d.x, d.y, d.z), this.dripQ, this.dripS);
+      else this.dripM.makeScale(0, 0, 0);
+      this.drips.setMatrixAt(i, this.dripM);
+    }
+    this.drips.instanceMatrix.needsUpdate = true;
+  }
+
+  /** view opsional (dari Level1Scene); tanpanya lapisan memakai perkiraan dari camX. */
+  update(dt: number, camX: number, camY: number, time: number, alarm: boolean, view?: ViewInfo): void {
+    const v = view ?? defaultView(camX, camY - 2, time);
+    const w = segmentWeights(this.level, v.playerX, this.w);
+    const look = blendedLook(this.level, w);
+    this.fogObj.density = look.fog;
+    this.depth?.update(v, w);
+    this.updateDrips(dt, camX, look.drip);
+    this.rays.forEach((r, i) => (r.rotation.z = -0.22 + Math.sin(time * 0.18 + i * 1.7) * 0.03));
+    if (this.rain && this.rainPos) {
+      const p = this.rainPos;
+      const act = Math.max(1, Math.floor((p.length / 6) * Math.min(1, look.rain)));
+      this.rain.geometry.setDrawRange(0, act * 2);
+      const vy = RENDER_TUNE.rainSpeed * dt;
+      for (let i = 0; i < act; i++) {
+        const o = i * 6;
+        p[o + 1] -= vy; p[o + 4] -= vy;
+        p[o] -= vy * RENDER_TUNE.rainSlant; p[o + 3] -= vy * RENDER_TUNE.rainSlant;
+        if (p[o + 4] < camY - 7 || Math.abs(p[o] - camX) > 18) this.resetDrop(i, camX, camY, p[o + 4] >= camY - 7);
+      }
+      (this.rain.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    }
+    for (let i = 0; i < this.halos.length; i++) {
+      const on = alarm && Math.sin(time * 9 + i) > 0;
+      this.halos[i].material.opacity = alarm ? (on ? 0.95 : 0.12) : 0;
+      (this.beacons[i].material as THREE.MeshBasicMaterial).color.set(on ? "#7CC8FF" : "#123049");
+    }
+  }
+}
+
+===== src/levels/levelConfig.ts =====
+// Pusat konstanta TUNE (nilai yang belum diukur di perangkat nyata).
+// Hitbox pemain SELALU dari sini + LevelData.player, tidak pernah dari mesh/tulang anya.glb.
+import type { FrameKind } from "./LevelSchema";
+
+/** Penanda nilai yang masih perlu di-tune saat playtest. */
+const TUNE = <T>(v: T): T => v;
+
+export const PLAYER_TUNE = {
+  width: TUNE(0.44),
+  walkSpeed: TUNE(2.4),
+  runSpeed: TUNE(4.6),
+  crouchSpeed: TUNE(1.3),
+  crawlSpeed: TUNE(1.1),
+  pushSpeed: TUNE(1.15),
+  groundAccel: TUNE(22),
+  airAccel: TUNE(9),
+  gravity: TUNE(24),
+  jumpVelocity: TUNE(8.0), // tinggi lompat ≈ v²/2g ≈ 1.33 m
+  coyoteSec: TUNE(0.1),
+  jumpBufferSec: TUNE(0.12),
+  maxFallSpeed: TUNE(18),
+  ledgeReachAboveHead: TUNE(0.18), // seberapa tinggi tangan bisa meraih tepi
+  climbSec: TUNE(0.55),
+  interactRange: TUNE(1.3),
+  rescueSec: TUNE(1.2),
+  unlockSec: TUNE(1.0),
+};
+
+export const CRATE_TUNE = {
+  massFactor: TUNE(1.0), // pengali kecepatan dorong (1 = pushSpeed)
+};
+
+export const DOG_TUNE = {
+  followGap: TUNE(1.0),
+  maxSpeed: TUNE(5.2),
+  teleportIfFarM: TUNE(7),
+};
+
+export const DETECT_TUNE = {
+  litDecayRate: TUNE(2.0), // pengurangan meter "terlihat" per detik saat aman
+  sentryEyeHeight: TUNE(1.6),
+  sentryAlertWaitSec: TUNE(1.2),
+  gateOpenSec: TUNE(1.3),
+  gateCloseSec: TUNE(0.45),
+};
+
+export const CAMERA_TUNE = {
+  distance: TUNE(20),
+  heightAbovePlayer: TUNE(2.1),
+  lookAtAbovePlayer: TUNE(1.1),
+  followLerp: TUNE(3.2),
+  maxViewHeightM: TUNE(10.5), // batas tinggi pandang di layar portrait
+};
+
+export const RENDER_TUNE = {
+  maxPixelRatio: TUNE(1.75),
+  rainDrops: TUNE(1500),
+  rainSpeed: TUNE(17),
+  rainSlant: TUNE(0.22),
+  shadowMap: false,
+  groundDepthM: TUNE(140), // lantai membentang ke belakang; kabut menelan batas horison
+  groundWetGloss: TUNE(0.14), // kilau basah lemah di permukaan tanah
+};
+
+/** L0: bingkai depan. u = koordinat layar (-1 kiri, 0 tengah, +1 kanan). */
+export const FRAME_TUNE = {
+  blendM: TUNE(6), // lebar campuran antar segmen di sekitar x pemain (m)
+  fadeMin: TUNE(0.18), // alpha minimum di tengah layar / di depan Anya
+  edgeFrom: TUNE(0.70), // |u| mulai pulih agar siluet fokus di tepi ±12–15% layar
+  edgeTo: TUNE(0.86), // |u| tempat siluet penuh di tepi layar
+  anyaClearU: TUNE(0.12), // jarak layar dari Anya yang masih memakai fadeMin
+  anyaFullU: TUNE(0.42), // jarak layar dari Anya yang sudah alpha penuh
+  trunkWidthRange: TUNE<[number, number]>([0.14, 0.24]), // lebar batang L0 lebih ramping
+  forestBushes: TUNE(1), // jumlah semak hitam per batang hutan L0 dikurangi
+  zNear: TUNE(4), // cadangan bila JSON tak punya layer fg_silhouette
+  zSpan: TUNE(1.8), // variasi kedalaman potongan bingkai (L0 = zNear … zNear+zSpan)
+  tintFog: TUNE(0.08), // campuran siluet ke warna kabut (biru tipis)
+  cornerU: TUNE(0.95), // posisi layar semak sudut
+  cornerScale: TUNE<[number, number]>([0.9, 0.85]),
+  spacingM: TUNE<Record<FrameKind, [number, number]>>({
+    forest: [14, 20],
+    pipes: [12, 17],
+    industrial: [12, 17],
+    bunker: [12, 17],
+  }),
+};
+
+/** Papan tanda anjing (poster_post): terang & berkontras di kabut tanpa PointLight baru. */
+export const POSTER_TUNE = {
+  tintHex: TUNE("#CBEAF8"),
+  emissiveHex: TUNE("#2B4A60"),
+  widthM: TUNE(0.42),
+  heightM: TUNE(0.52),
+  posY: TUNE(1.78),
+  posZ: TUNE(-0.42),
+  haloHex: TUNE("rgba(203,234,248,0.28)"),
+  haloSize: TUNE<[number, number]>([1.05, 1.15]),
+};
+
+/** L1/L3/L5 + kabut antar lapisan. */
+export const DEPTH_TUNE = {
+  grassMinH: TUNE(0.18),
+  grassMaxH: TUNE(0.45), // ilalang depan-main ≤ 0,5 m
+  grassSpacing: TUNE(0.75),
+  grassNearAlpha: TUNE(0.2), // alpha ilalang tepat di depan Anya
+  grassClearM: TUNE(0.9),
+  grassFullM: TUNE(2.4),
+  fogMixL1: TUNE(0.1),
+  fogMixL3: TUNE(0.2),
+  fogMixL5: TUNE(0.4),
+  mistZ: TUNE([-0.9, -2.4, -6, -12, -22, -34]), // sheet kabut di antara lapisan
+};
+
+type ForestLayerTune = {
+  p: number; hex: string; trunks: number; widthM: [number, number];
+  branches: number; grass: number; seed: number; blur: number; fogMix: number;
+};
+
+/** Hutan 5 lapis: batang ramping 0,3–0,8 m (lebar DUNIA), makin jauh makin pucat dan buram. */
+export const FOREST_TUNE = {
+  tiltChance: TUNE(0.25), // peluang batang miring kuat
+  layers: TUNE<ForestLayerTune[]>([
+    { p: 0.85, hex: "#08121C", trunks: 15, widthM: [0.45, 0.8], branches: 3, grass: 22, seed: 3, blur: 1, fogMix: 0 },
+    { p: 0.7, hex: "#0D1B28", trunks: 20, widthM: [0.4, 0.75], branches: 3, grass: 26, seed: 7, blur: 1, fogMix: 0.08 },
+    { p: 0.55, hex: "#14263A", trunks: 26, widthM: [0.35, 0.7], branches: 2, grass: 18, seed: 11, blur: 1.4, fogMix: 0.2 },
+    { p: 0.42, hex: "#1E3448", trunks: 34, widthM: [0.3, 0.6], branches: 2, grass: 8, seed: 19, blur: 2, fogMix: 0.34 },
+    { p: 0.32, hex: "#2A4358", trunks: 44, widthM: [0.3, 0.55], branches: 1, grass: 0, seed: 23, blur: 2.6, fogMix: 0.5 },
+  ]),
+};
+
+/** Pagar perimeter musuh, penjaga jauh di kabut, dan kawanan 3 serigala pemburu (s2 -> s4). */
+export const FENCE_PATROL_TUNE = {
+  wireThicknessPx: TUNE(4.2),
+  postRadiusM: TUNE(0.085),
+  braceRadiusM: TUNE(0.05),
+  frontSidePostZ: TUNE(2.35),
+  backFenceZ: TUNE(-7.0),
+  backFenceLengthM: TUNE(42.0), // membentang dari x=22 sampai x=64 (berhenti sebelum area sorot s3)
+  patrolZ: TUNE(-12.2), // penjaga mundur lebih jauh ke kabut (z ≈ -12.2)
+  guards: TUNE([
+    { xMin: 26.5, xMax: 34.5, speed: 0.8, sweepCenterDeg: -165, sweepAmpDeg: 28, phase: 0.2 },
+    { xMin: 38.5, xMax: 47.0, speed: 0.75, sweepCenterDeg: -175, sweepAmpDeg: 32, phase: 2.1 },
+    { xMin: 51.0, xMax: 60.5, speed: 0.9, sweepCenterDeg: 170, sweepAmpDeg: 26, phase: 4.0 },
+  ]),
+  beamLengthM: TUNE(13.2), // menjorok jauh menyapu wilayah dekat jalur main Anya (z ≈ -1.5..+1.0)
+  beamRadiusM: TUNE(1.55),
+  beamStrength: TUNE(0.3),
+  pack: TUNE({
+    count: 3,
+    distantHomeX: 55.5,
+    distantZ: -11.8,
+    fenceStopZ: -7.36, // tertahan tepat di balik pagar kawat belakang (z = -7.0)
+    fenceEndX: 64.0,
+    fenceFadeOutEndX: 66.5, // batas fade-out suara di pagar saat Anya menjauh menuju lampu sorot
+    ditchTriggerX: 43.5, // pemicu saat Anya melompati parit (41..43.2) dan mendarat di x > 43.5
+    chargeSpeed: 6.4, // lari cepat dari kejauhan menuju pagar saat mendengar lompatan parit
+    distantBarkIntervalSec: 3.8,
+    distantBarkVol: 0.06,
+    distantBarkMuffleHz: 620,
+    fenceBarkIntervalSec: 1.35,
+    fenceBarkVol: 0.3,
+    fenceBarkMuffleHz: 1850,
+    warehouseTriggerX: 103.5, // setelah lolos sorot s3 & masuk area gudang (pagar sudah tak ada)
+    warehouseEntryX: 98.5,
+    warehouseChaseSpeed: 5.5,
+    crateOrbitRadiusM: 1.55,
+    annexRoofX: 115.5,
+    annexRoofY: 2.6,
+    annexWallX: 115.2,
+  }),
+  audio: TUNE({
+    farUrl: "/assets/aistudio/anjing_masih_jauh_f6017f45.mp3",
+    fenceUrl: "/assets/aistudio/anjing_dipagar_1ccc6558.mp3",
+    chaseUrl: "/assets/aistudio/anjing_mendekat_0685e05a.mp3",
+    farBaseVol: 0.28,
+    fenceBaseVol: 0.82,
+    chaseBaseVol: 0.88,
+    fadeSec: 0.45,
+    pulseIntervalSec: 1.45,
+  }),
+};
+
+/** Palet biru malam X-Files (fallback; sumber utama = LevelData.look.palette). */
+export const XFILES_PALETTE = {
+  fgSilhouetteHex: "#040910",
+  playGroundHex: "#0E1A26",
+  bgFogTopHex: "#233B52",
+  bgFogHorizonHex: "#5E819D",
+  keyLightColdHex: "#CBEAF8",
+  rimLightBlueHex: "#7FB4E0",
+  playerAccentHex: "#8C3632",
+  hazardAccentHex: "#B82925",
+} as const;
+
+/** Warna properti tambahan yang tidak ada di palet utama. */
+export const PROP_COLORS = {
+  skin: "#D9B39A",
+  hair: "#2A1D17",
+  pants: "#151A22",
+  boots: "#8A96A0",
+  dogWhite: "#E8EEF2",
+  dogPatch: "#3B2A20",
+  wood: "#2B2A26",
+  metal: "#24323F",
+  concrete: "#1A2836",
+  mud: "#141C22",
+  paper: "#C9D2D6",
+  fluorescent: "#9FE8FF",
+  alarmBlue: "#3AA0FF",
+} as const;
+
+export const ANYA_SPRITE_TUNE = {
+  ANYA_PPM: TUNE(128),
+  ANYA_LIFT: TUNE(3.25),
+  ANYA_RIM: TUNE(0.25),
+  ANYA_INK: TUNE(0.85),
+  rimHex: TUNE("#5E88B5"),
+};
+
+export const WOLF_SPRITE_TUNE = {
+  WOLF_PPM: TUNE(128),
+  WOLF_HEIGHT_M: TUNE(0.78),
+  WOLF_LIFT: TUNE(3.45),
+  WOLF_RIM: TUNE(0.32),
+  WOLF_INK: TUNE(0.85),
+  rimHex: TUNE("#5E88B5"),
+};
+
+export { SENTRY_SPRITE_TUNE } from "./guardTune";
+export { LIGHT_TUNE, LIGHT_COLORS } from "./lightTune";
+export { TERRAIN_TUNE } from "./terrainTune";
+
+===== tools/simulateLv2.ts =====
+// Uji headless Level 2 (12B + 12C + 12D + 12E): uji (a)–(p) Boku, peluk, denyut, pemindai, dekor deterministik, dan jalan penuh.
+// Jalankan: npx tsx tools/simulateLv2.ts
+import level from "../src/levels/lv2_gema_bawah_tanah.json";
+import { DECOR_BUDGET, DECOR_LAYOUT_TUNE, THEME_DENSITIES, type DecorTheme } from "../src/levels/decorTune";
+import { assertLevelData, type LevelData } from "../src/levels/LevelSchema";
+import { BOKU_TUNE, SCANNER_TUNE } from "../src/levels/level2Tune";
+import { buildDecorExclusions, layoutDecor, type DecorPlacement } from "../src/scenes/DecorLayout";
+import type { CompanionSignals } from "../src/scenes/Level2Input";
+import { Level2Logic } from "../src/scenes/Level2Logic";
+import { overlap, type PlayerInput } from "../src/scenes/PlayerController";
+
+const L = assertLevelData(level as LevelData);
+const DT = 1 / 120;
+const I = (o: Partial<PlayerInput> = {}): PlayerInput => ({
+  move: 0, run: false, crouch: false, jumpPressed: false, actionPressed: false, ...o,
+});
+const S = (o: Partial<CompanionSignals> = {}): CompanionSignals => ({
+  whistlePressed: false, holdPressed: false, hugPressed: false, ...o,
+});
+
+function assertCheck(name: string, pass: boolean, detail: string) {
+  console.log(`${pass ? "✔" : "✘"} ${name}: ${detail}`);
+  if (!pass) process.exitCode = 1;
+}
+
+// (a) Anya merangkak ke celah ventilasi DITOLAK (x tidak melewati 15)
+{
+  const g = new Level2Logic(L);
+  g.boku.hold();
+  g.player.x = 13.0;
+  for (let i = 0; i < 6 / DT; i++) g.step(DT, I({ move: 1, crouch: true }));
+  assertCheck("(a) Anya merangkak ditolak celah", g.player.x < 15 && g.player.x > 14.5, `x=${g.player.x.toFixed(3)}`);
+}
+
+// (b)–(d) Boku menyeberang otomatis, tekan pelat, pintu terbuka, Anya lewat ke x=25, lalu Siul -> Boku kembali & pintu menutup
+{
+  const g = new Level2Logic(L);
+  g.player.x = 13.8;
+  g.boku.state.x = 12.8;
+  for (let i = 0; i < 6 / DT; i++) {
+    g.step(DT, g.player.x < 14.5 ? I({ move: 1 }) : I({ move: 0 }));
+    if (g.puzzles.plates[0]!.pressed && g.puzzles.doors[0]!.open >= 0.99) break;
+  }
+  const bPass = g.boku.state.mode === "hold" && g.puzzles.plates[0]!.pressed && g.boku.state.x > 18;
+  assertCheck("(b) Boku otomatis menyeberang & tekan pelat", bPass, `mode=${g.boku.state.mode} x=${g.boku.state.x.toFixed(2)} pressed=${g.puzzles.plates[0]!.pressed}`);
+
+  let minY = g.player.y;
+  for (let i = 0; i < 10 / DT; i++) {
+    g.step(DT, I({ move: 1, run: true }));
+    minY = Math.min(minY, g.player.y);
+    if (g.player.x >= 25) break;
+  }
+  const cPass = g.player.x >= 25 && minY >= -0.01 && g.puzzles.doors[0]!.open >= 0.9;
+  assertCheck("(c) pintu terbuka & Anya lewat ke x=25", cPass, `x=${g.player.x.toFixed(2)} doorOpen=${g.puzzles.doors[0]!.open.toFixed(2)} minY=${minY.toFixed(3)}`);
+
+  g.step(DT, I(), S({ whistlePressed: true }));
+  for (let i = 0; i < 6 / DT; i++) g.step(DT, I());
+  const dPass = g.boku.state.mode === "follow" && g.boku.state.x > 21 && !g.puzzles.plates[0]!.pressed && g.puzzles.doors[0]!.open <= 0.01;
+  assertCheck("(d) Siul kembalikan Boku & pintu menutup", dPass, `bokuX=${g.boku.state.x.toFixed(2)} doorOpen=${g.puzzles.doors[0]!.open.toFixed(2)}`);
+}
+
+// (e) Tidak ada softlock: Boku di sisi B, Anya di sisi A dengan pintu tertutup, Boku tetap bisa kembali lewat celah
+{
+  const g = new Level2Logic(L);
+  g.player.x = 13.2;
+  g.player.facing = 1;
+  g.boku.state.x = 19.0;
+  g.boku.hold();
+  g.puzzles.doors[0]!.open = 0;
+  g.step(DT, I(), S({ whistlePressed: true }));
+  for (let i = 0; i < 6 / DT; i++) g.step(DT, I());
+  assertCheck("(e) anti-softlock Boku kembali lewat celah", g.boku.state.x < 15 && g.puzzles.doors[0]!.open === 0, `bokuX=${g.boku.state.x.toFixed(2)} doorOpen=${g.puzzles.doors[0]!.open.toFixed(2)}`);
+}
+
+// (f) Setelah respawn / warpTo tiap checkpoint, Anya di tanah pada x checkpoint, tidak mati, dan Boku <= 2 m
+{
+  const g = new Level2Logic(L);
+  for (let idx = 0; idx < L.checkpoints.length; idx++) {
+    const cp = L.checkpoints[idx]!;
+    g.player.x = cp.x + 7;
+    g.player.y = cp.y + 1.5;
+    g.boku.state.x = cp.x - 10;
+    g.boku.hold();
+    g.warpTo(idx);
+    const dist = Math.abs(g.boku.state.x - g.player.x);
+    const alive = g.player.y >= L.bounds.killY && g.player.vy === 0 && g.player.grounded;
+    const ok = alive && g.player.x === cp.x && g.player.y === cp.y && dist <= 2;
+    assertCheck(`(f) warpTo CP ${idx}`, ok, `anya=(${g.player.x},${g.player.y}) grounded=${g.player.grounded} bokuX=${g.boku.state.x} dist=${dist.toFixed(2)}`);
+  }
+}
+
+// (g) Boku tidak menembus dinding selama 60 detik simulasi acak
+{
+  const g = new Level2Logic(L);
+  let seed = 1337;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  let penetrated = false;
+  let minY = g.boku.state.y;
+  const solids = g.solidsForBoku().filter((s) => !s.isGround);
+  for (let i = 0; i < 60 / DT; i++) {
+    const stepIdx = i % 90 === 0;
+    const inp = I({ move: stepIdx ? (rnd() < 0.5 ? 1 : -1) : (i % 180 < 90 ? 1 : -1), run: rnd() > 0.4, crouch: rnd() > 0.7 });
+    const sig = S({ whistlePressed: i % 360 === 120, holdPressed: i % 360 === 240 });
+    g.step(DT, inp, sig);
+    minY = Math.min(minY, g.boku.state.y);
+    const bb = g.boku.box();
+    if (g.boku.state.x < L.bounds.minX + BOKU_TUNE.lengthM / 2 - 1e-3 || g.boku.state.x > L.bounds.maxX - BOKU_TUNE.lengthM / 2 + 1e-3) penetrated = true;
+    for (const s of solids) if (overlap({ ...bb, x0: bb.x0 + 2e-3, x1: bb.x1 - 2e-3, y0: bb.y0 + 2e-3, y1: bb.y1 - 2e-3 }, s)) penetrated = true;
+  }
+  assertCheck("(g) 60s simulasi acak tanpa tembus dinding", !penetrated && minY >= -0.001, `penetrated=${penetrated} minY=${minY.toFixed(4)}`);
+}
+
+// (h) Anya dan Boku (follow) di zona s1 saat denyut terang & pita dekat Boku -> ketahuan -> respawn CP terakhir
+{
+  const g = new Level2Logic(L);
+  g.warpTo(2); // CP 2 di x=26
+  let caught = false;
+  let respawned = false;
+  for (let i = 0; i < 12 / DT; i++) {
+    g.step(DT, I({ move: 1 }));
+    if (g.events.includes("caught")) caught = true;
+    if (g.events.includes("respawn")) { respawned = true; break; }
+    g.events.length = 0;
+  }
+  const dist = Math.abs(g.boku.state.x - g.player.x);
+  const ok = caught && respawned && g.player.x === L.checkpoints[2]!.x && dist <= 2;
+  assertCheck("(h) ketahuan pemindai s1 & respawn CP", ok, `caught=${caught} respawned=${respawned} x=${g.player.x} bokuDist=${dist.toFixed(2)}`);
+}
+
+// (i) Dengan peluk aktif Anya melewati s1 dan s2 tanpa ketahuan
+{
+  const g = new Level2Logic(L);
+  g.warpTo(2);
+  g.step(DT, I(), S({ hugPressed: true }));
+  let caught = false;
+  for (let i = 0; i < 20 / DT; i++) {
+    g.step(DT, I({ move: 1, run: true }));
+    if (g.events.includes("caught")) caught = true;
+    g.events.length = 0;
+    if (g.player.x >= 55) break;
+  }
+  assertCheck("(i) peluk aktif lewati s1 & s2 tanpa ketahuan", !caught && g.player.x >= 55 && g.boku.isHugging, `x=${g.player.x.toFixed(2)} caught=${caught} hug=${g.boku.isHugging}`);
+}
+
+// (j) Boku Tahan di x<27, Anya berjalan sendirian melewati s1 dan s2 tanpa ketahuan
+{
+  const g = new Level2Logic(L);
+  g.warpTo(2);
+  g.boku.state.x = 26.2;
+  g.step(DT, I(), S({ holdPressed: true }));
+  let caught = false;
+  for (let i = 0; i < 20 / DT; i++) {
+    g.step(DT, I({ move: 1, run: true }));
+    if (g.events.includes("caught")) caught = true;
+    g.events.length = 0;
+    if (g.player.x >= 55) break;
+  }
+  assertCheck("(j) Boku Tahan di x<27, Anya lewati s1 & s2", !caught && g.player.x >= 55 && g.boku.state.x < 27, `anyaX=${g.player.x.toFixed(2)} bokuX=${g.boku.state.x.toFixed(2)} caught=${caught}`);
+}
+
+// (k) Peluk: Boku <= 1,2 m digendong, kecepatan Anya x0,75, turunkan -> follow, ditolak bila > 1,2 m
+{
+  const g = new Level2Logic(L);
+  g.boku.state.x = g.player.x + 2.5;
+  g.boku.hold();
+  g.step(DT, I(), S({ hugPressed: true }));
+  const rejectFar = !g.boku.isHugging;
+
+  g.boku.state.x = g.player.x - 0.9;
+  g.boku.state.mode = "follow";
+  g.step(DT, I(), S({ hugPressed: true }));
+  const accepted = g.boku.isHugging && g.pulse.muffled;
+
+  const x0 = g.player.x;
+  for (let i = 0; i < 60; i++) g.step(DT, I({ move: 1 }));
+  const vxHug = g.player.vx;
+  const dxHug = g.player.x - x0;
+
+  g.step(DT, I(), S({ hugPressed: true }));
+  const dropped = !g.boku.isHugging && g.boku.state.mode === "follow" && !g.pulse.muffled;
+  for (let i = 0; i < 30; i++) g.step(DT, I());
+  const x1 = g.player.x;
+  for (let i = 0; i < 60; i++) g.step(DT, I({ move: 1 }));
+  const vxFree = g.player.vx;
+  const dxFree = g.player.x - x1;
+  const ratioOk = Math.abs(vxHug / vxFree - BOKU_TUNE.hugSpeedK) < 0.02 && Math.abs(dxHug / dxFree - BOKU_TUNE.hugSpeedK) < 0.02;
+  assertCheck("(k) peluk jarak, speed x0.75, dan turunkan", rejectFar && accepted && dropped && ratioOk, `far=${rejectFar} acc=${accepted} drop=${dropped} ratio=${(vxHug / vxFree).toFixed(3)}`);
+}
+
+// (l) Denyut deterministik: dua simulasi identik menghasilkan urutan ketahuan yang sama
+{
+  const runSeq = () => {
+    const g = new Level2Logic(L);
+    g.warpTo(2);
+    const stamps: string[] = [];
+    for (let i = 0; i < 15 / DT; i++) {
+      g.step(DT, I({ move: g.player.x < 33 ? 1 : 0 }));
+      for (const e of g.events) if (e === "caught" || e === "respawn") stamps.push(`${e}@${i}`);
+      g.events.length = 0;
+    }
+    return stamps.join(",");
+  };
+  const a = runSeq();
+  const b = runSeq();
+  assertCheck("(l) denyut & pemindai deterministik", a.length > 0 && a === b && SCANNER_TUNE.caughtFreezeSec === 0.8, `seq=${a}`);
+}
+
+// (m) Jalan penuh x=2 -> 149 memakai peluk di segmen 2 selesai tanpa mati
+{
+  const g = new Level2Logic(L);
+  let died = false;
+  let whistledAfterDoor = false;
+  let huggedInSeg2 = false;
+  let unhuggedAfterSeg2 = false;
+  for (let i = 0; i < 140 / DT; i++) {
+    const needWaitDoor = g.player.x > 14.2 && g.player.x < 15.2 && g.puzzles.doors[0]!.open < 0.92;
+    const whistle = !whistledAfterDoor && g.player.x > 19.8;
+    if (whistle) whistledAfterDoor = true;
+    const needWaitHug = !huggedInSeg2 && g.player.x >= 25.2 && Math.abs(g.boku.state.x - g.player.x) > BOKU_TUNE.hugRangeM;
+    const wantHug = !huggedInSeg2 && g.player.x >= 25.2 && !needWaitHug;
+    if (wantHug) huggedInSeg2 = true;
+    const wantDrop = huggedInSeg2 && !unhuggedAfterSeg2 && g.player.x >= 55.5;
+    if (wantDrop) unhuggedAfterSeg2 = true;
+    g.step(DT, I({ move: needWaitDoor || needWaitHug ? 0 : 1, run: !huggedInSeg2 || unhuggedAfterSeg2 }), S({ whistlePressed: whistle, hugPressed: wantHug || wantDrop }));
+    if (g.events.includes("drown") || g.events.includes("respawn") || g.events.includes("caught")) died = true;
+    g.events.length = 0;
+    if (g.finished) break;
+  }
+  const ok = !died && huggedInSeg2 && g.cp === 3 && g.finished && g.player.x >= 149;
+  assertCheck("(m) jalan penuh x=2->149 dengan peluk di segmen 2", ok, `x=${g.player.x.toFixed(2)} cp=${g.cp} t=${g.time.toFixed(1)}s finished=${g.finished}`);
+}
+
+// (n) layoutDecor deterministik terhadap seed
+{
+  const cfg = L.decor!;
+  const { exclusions, scanners } = buildDecorExclusions(L);
+  const hash = (arr: readonly DecorPlacement[]) =>
+    arr.map((p) => `${p.kind}:${p.variant}@${p.x.toFixed(3)},${p.y.toFixed(3)},${p.z.toFixed(3)}`).join("|");
+  const h1 = hash(layoutDecor(cfg, L.bounds, exclusions, 42, scanners));
+  const h2 = hash(layoutDecor(cfg, L.bounds, exclusions, 42, scanners));
+  const h3 = hash(layoutDecor(cfg, L.bounds, exclusions, 99, scanners));
+  assertCheck("(n) layoutDecor deterministik terhadap seed", h1.length > 0 && h1 === h2 && h1 !== h3, `count=${layoutDecor(cfg, L.bounds, exclusions, 42, scanners).length}`);
+}
+
+// (o) Tidak ada placement di zona eksklusi, aturan Z terpenuhi, <= anggaran, dan x dalam 0..150
+{
+  const cfg = L.decor!;
+  const { exclusions, scanners } = buildDecorExclusions(L);
+  const items = layoutDecor(cfg, L.bounds, exclusions, cfg.seed, scanners);
+  let badBounds = false;
+  let badZ = false;
+  let badExcl = false;
+  for (const p of items) {
+    if (p.x < 0 || p.x > 150) badBounds = true;
+    if (p.z > -0.35 && p.y < DECOR_LAYOUT_TUNE.ceilBandMinY) badZ = true;
+    const hw = Math.max(0.05, p.w * 0.5);
+    for (const e of exclusions) {
+      if (p.x + hw > e.x0 && p.x - hw < e.x1) badExcl = true;
+    }
+  }
+  const underBudget = items.length <= DECOR_BUDGET.maxInstances;
+  assertCheck("(o) eksklusi, kedalaman Z, batas X, dan anggaran dekor", !badBounds && !badZ && !badExcl && underBudget, `items=${items.length}/${DECOR_BUDGET.maxInstances} badExcl=${badExcl} badZ=${badZ}`);
+}
+
+// (p) Setiap zona tema punya pipeRun & graffiti sesuai tema, serta ketiga hint berada di posisi JSON
+{
+  const cfg = L.decor!;
+  const { exclusions, scanners } = buildDecorExclusions(L);
+  const items = layoutDecor(cfg, L.bounds, exclusions, cfg.seed, scanners);
+  const themes: DecorTheme[] = ["servis", "selokan", "kandang", "gema", "pelarian"];
+  let zonesOk = true;
+  for (const th of themes) {
+    const inTh = items.filter((p) => p.theme === th && !p.variant.startsWith("hint_"));
+    const hasPipe = inTh.some((p) => p.kind === "pipeRun");
+    const needGraf = THEME_DENSITIES[th].graffitiDensity > 0;
+    const hasGraf = inTh.some((p) => p.kind === "graffiti");
+    if (!hasPipe || (needGraf && !hasGraf)) zonesOk = false;
+  }
+  const hints = cfg.hints ?? [];
+  const hintsOk = hints.every((h) =>
+    items.some((p) => p.kind === "graffiti" && p.variant === h.kind && Math.abs(p.x - h.x) < 1e-4 && Math.abs(p.y - h.y) < 1e-4),
+  );
+  assertCheck("(p) kelengkapan tema zona & 3 hint tanpa kata", zonesOk && hintsOk && hints.length === 3, `zonesOk=${zonesOk} hintsOk=${hintsOk}`);
+}
+
+===== src/scenes/Level2Scene.ts =====
+// Orkestrator Level 2: kamera, Anya sprite 2D, Boku (DogProxy + peluk + denyut kalung), pemindai, dekor, puzzle.
+import * as THREE from "three";
+import { CAMERA_TUNE, RENDER_TUNE } from "../levels/levelConfig";
+import { LIGHT_TUNE } from "../levels/lightTune";
+import { POLISH_TUNE } from "../levels/polishTune";
+import { type LoadedLevel, loadLevel } from "../levels/LevelLoader";
+import { registerLv2PropBuilders } from "../levels/PropBuildersLv2";
+import { AnyaActorSlot } from "./AnyaActorSlot";
+import { AtmosphereFX } from "./AtmosphereFX";
+import type { AudioFX } from "./AudioFX";
+import { BokuPulse } from "./BokuPulse";
+import { CameraFeel } from "./CameraFeel";
+import { blob, resetContactShadows } from "./ContactShadows";
+import { DecorBuilder } from "./DecorBuilder";
+import { ensureFilmOverlay } from "./FilmOverlay";
+import type { InputControls } from "./InputControls";
+import { InsidePostFX, postFxWanted } from "./InsidePostFX";
+import { bokuVentZ, buildLevel2AnyaPose, buildLevel2Tunnel, initLevel2Renderer, syncLevel2Blobs, syncLevel2Puzzles } from "./Level2Build";
+import { Level2Input } from "./Level2Input";
+import { Level2Lights } from "./Level2Lights";
+import { Level2Logic } from "./Level2Logic";
+import type { SceneHooks } from "./Level1Scene";
+import { ListenerBag } from "./ListenerBag";
+import { DogProxy } from "./ProxyActors";
+import { ScannerView } from "./ScannerView";
+import { disposeScene } from "./SceneDispose";
+import { blendedLook, segmentWeights, type ViewInfo } from "./SegmentLook";
+import { applyRendererShadows, setShadows, shadowTier } from "./ShadowKit";
+
+const STEP = 1 / 120;
+
+export class Level2Scene {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(30, 1, 0.5, 400);
+  readonly logic: Level2Logic;
+  private loaded: LoadedLevel;
+  private atmo: AtmosphereFX;
+  private lights: Level2Lights;
+  private feel: CameraFeel;
+  private anya: AnyaActorSlot;
+  private dog: DogProxy;
+  private pulse: BokuPulse;
+  private scannerView: ScannerView;
+  private decor: DecorBuilder | null = null;
+  private anyaBlob: THREE.Mesh;
+  private bokuBlob: THREE.Mesh;
+  private lv2Input: Level2Input;
+  private camX: number; private camY: number; private viewH = 8;
+  private acc = 0; private last = 0; private stepDist = 0;
+  private running = false; private endFade = -1;
+  private fx: InsidePostFX | null = null;
+  private w: number[] = [];
+  private view: ViewInfo = { camX: 0, camY: 0, playerX: 0, tanHalfW: 0.37, time: 0, bottomSlope: -0.286 };
+  private listeners = new ListenerBag();
+  private disposed = false;
+
+  constructor(private host: HTMLElement, levelJson: unknown, private input: InputControls, private audio: AudioFX, private hooks: SceneHooks) {
+    this.renderer = initLevel2Renderer(host, RENDER_TUNE.maxPixelRatio);
+    applyRendererShadows(this.renderer);
+    registerLv2PropBuilders();
+    this.loaded = loadLevel(levelJson);
+    const data = this.loaded.data, pal = data.look.palette;
+    this.logic = new Level2Logic(data);
+    this.scene.add(this.loaded.root);
+    this.atmo = new AtmosphereFX(this.scene, data, { depthStack: false, softRays: false, drips: false, alarmXs: null });
+    this.feel = new CameraFeel(data.spawn.x, data.spawn.y);
+    buildLevel2Tunnel(this.scene, data.bounds.minX, data.bounds.maxX);
+    this.lights = new Level2Lights(this.scene);
+    const decorDisabled = new URLSearchParams(location.search).get("decor") === "0";
+    if (data.decor && !decorDisabled) {
+      this.decor = new DecorBuilder(this.scene, data);
+    }
+    ensureFilmOverlay(host);
+    this.lv2Input = new Level2Input(host);
+    this.anyaBlob = blob(LIGHT_TUNE.anyaBlob[0], LIGHT_TUNE.anyaBlob[1]);
+    this.bokuBlob = blob(LIGHT_TUNE.dogBlob[0], LIGHT_TUNE.dogBlob[1]);
+    this.scene.add(this.anyaBlob, this.bokuBlob);
+    this.anya = new AnyaActorSlot(this.scene, pal.playerAccentHex, pal.rimLightBlueHex, data.player, () => {
+      if (!this.running && !this.disposed) { this.syncVisuals(0); this.renderStill(); }
+    });
+    this.anya.setLeashVisible(false);
+    this.dog = new DogProxy(pal.rimLightBlueHex);
+    setShadows(this.dog.root, true, false);
+    this.scene.add(this.dog.root);
+    this.pulse = new BokuPulse(this.scene, this.dog.root);
+    this.scannerView = new ScannerView(this.scene, this.logic.scanners.items);
+    this.camX = data.spawn.x; this.camY = data.spawn.y;
+    this.listeners.on(window, "resize", () => this.resize());
+    this.resize(); this.updateCamera(0); this.syncVisuals(0);
+    if (postFxWanted()) {
+      const w = host.clientWidth || innerWidth, h = host.clientHeight || innerHeight;
+      InsidePostFX.create(this.renderer, this.scene, this.camera, w, h).then((f) => (this.disposed ? f?.dispose() : (this.fx = f)));
+    }
+  }
+
+  resize(): void {
+    const w = this.host.clientWidth || innerWidth, h = this.host.clientHeight || innerHeight;
+    this.renderer.setSize(w, h); this.fx?.setSize(w, h);
+    const aspect = w / h;
+    this.viewH = Math.min(this.loaded.data.look.cameraFollow.viewWidthM / aspect, CAMERA_TUNE.maxViewHeightM);
+    this.camera.aspect = aspect;
+    this.camera.fov = (2 * Math.atan(this.viewH / 2 / CAMERA_TUNE.distance) * 180) / Math.PI;
+    this.camera.updateProjectionMatrix();
+  }
+
+  start(): void {
+    if (this.running || this.disposed) return;
+    this.running = true; this.last = performance.now();
+    const loop = (t: number) => {
+      if (!this.running || this.disposed) return;
+      const dt = Math.min(0.05, (t - this.last) / 1000);
+      this.last = t; this.frame(dt); requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+
+  renderStill(): void {
+    if (this.disposed) return;
+    this.updateCamera(1); this.syncVisuals(0);
+    const p = this.logic.player;
+    this.atmo.follow(p.x, p.y); this.lights.assign(p.x);
+    this.atmo.update(0.016, this.camX, this.camY + 2, performance.now() / 1000, false, this.updateView());
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private updateView(): ViewInfo {
+    const c = this.camera, v = this.view;
+    c.updateMatrixWorld();
+    v.camX = c.position.x; v.camY = c.position.y; v.playerX = this.logic.player.x;
+    v.tanHalfW = Math.tan(THREE.MathUtils.degToRad(c.fov / 2)) * c.aspect; v.time = this.logic.time;
+    return v;
+  }
+
+  private frame(dt: number): void {
+    let inp = this.input.read();
+    let sig = this.lv2Input.readSignals();
+    this.acc += dt;
+    while (this.acc >= STEP) {
+      this.logic.step(STEP, inp, sig);
+      inp = { ...inp, jumpPressed: false, actionPressed: false };
+      sig = { whistlePressed: false, holdPressed: false, hugPressed: false };
+      this.acc -= STEP;
+    }
+    this.handleEvents(inp.run); this.updateCamera(dt); this.syncVisuals(dt);
+    const p = this.logic.player;
+    this.atmo.follow(p.x, p.y); this.lights.assign(p.x);
+    this.atmo.update(dt, this.camX, this.camY + 2, this.logic.time, false, this.updateView());
+    this.hooks.setLit(0);
+    if (this.endFade >= 0) {
+      this.endFade += dt / 2.5; this.hooks.setFade(Math.min(1, this.endFade));
+      if (this.endFade >= 1.2) { this.running = false; this.hooks.onEnd(); }
+    } else this.hooks.setFade(this.logic.fade);
+    if (this.fx) this.fx.render(); else this.renderer.render(this.scene, this.camera);
+  }
+
+  private handleEvents(run: boolean): void {
+    const L = this.logic;
+    for (const e of L.events) {
+      if (e === "checkpoint") this.audio.checkpoint();
+      else if (e === "drown") this.audio.splash();
+      else if (e === "levelEnd") this.endFade = 0;
+      else if (e === "land") this.audio.step(false);
+    }
+    L.events.length = 0;
+    const p = L.player;
+    if (p.grounded && !p.climb && L.caughtT < 0) {
+      this.stepDist += Math.abs(p.vx) / 60;
+      const stride = p.pose === "stand" ? (run ? 0.75 : 0.55) : 0.45;
+      if (this.stepDist > stride) { this.stepDist = 0; this.audio.step(p.pose !== "stand"); }
+    }
+  }
+
+  private syncVisuals(dt: number): void {
+    const p = this.logic.player, b = this.logic.boku.state, fog = this.scene.fog as THREE.FogExp2 | null;
+    if (fog) fog.density = blendedLook(this.loaded.data, segmentWeights(this.loaded.data, p.x, this.w)).fog;
+    this.anya.update(buildLevel2AnyaPose(p, this.camera.position.x, this.camera.position.z, fog, LIGHT_TUNE.actorFogK), dt);
+    const bz = b.mode === "hug" ? 0 : bokuVentZ(this.loaded, this.logic.puzzles, b.x);
+    this.dog.update({
+      x: b.x, y: b.y, vx: b.vx, facing: b.facing, pose: bz < 0 ? "crawl" : "stand",
+      grounded: b.grounded, pushing: false, climbing: false, frozen: b.mode === "hold" || b.mode === "hug",
+    }, dt);
+    this.dog.root.position.z = bz;
+    this.dog.root.updateMatrixWorld(true);
+    this.pulse.update(this.logic.pulse);
+    this.scannerView.update(this.logic.scanners.items, this.logic.pulse, this.logic.caughtT);
+    this.decor?.update(this.logic.time, this.camX);
+    syncLevel2Puzzles(this.loaded, this.logic.puzzles);
+    syncLevel2Blobs(
+      this.anyaBlob, this.bokuBlob, shadowTier() !== "off", p.x, p.y, p.pose === "crawl",
+      b.x, b.y, bz, LIGHT_TUNE.anyaBlob, LIGHT_TUNE.jumpFadeM, LIGHT_TUNE.jumpShrink,
+    );
+    if (b.mode === "hug") this.bokuBlob.visible = false;
+  }
+
+  private updateCamera(dt: number): void {
+    const p = this.logic.player, cf = this.loaded.data.look.cameraFollow;
+    this.feel.update(dt, p.x, p.y, p.vx, p.facing, cf.lookAheadM);
+    this.camX = this.feel.x; this.camY = this.feel.y; this.feel.breath(this.logic.time);
+    const { minX, maxX } = this.loaded.data.bounds;
+    const cx = Math.max(minX + 5, Math.min(maxX - 5, this.camX)) + this.feel.bx;
+    const lookY = this.camY + CAMERA_TUNE.lookAtAbovePlayer + this.feel.by;
+    const sh = CAMERA_TUNE.lookAtAbovePlayer - (POLISH_TUNE.footScreenFrac - 0.5) * this.viewH;
+    this.camera.position.set(cx, this.camY + CAMERA_TUNE.heightAbovePlayer + 0.4 + this.feel.by - sh, CAMERA_TUNE.distance);
+    this.camera.lookAt(cx, lookY - sh, 0);
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true; this.running = false;
+    this.listeners.removeAll(); this.lv2Input.dispose();
+    this.decor?.dispose(); this.decor = null;
+    this.pulse.dispose(); this.scannerView.dispose();
+    this.fx?.dispose(); this.fx = null;
+    this.audio.dispose(); this.anya.dispose();
+    disposeScene(this.scene); resetContactShadows();
+    this.renderer.dispose(); this.renderer.forceContextLoss(); this.renderer.domElement.remove();
+  }
+}
+
+===== src/scenes/LookFX.ts =====
+// Pintu tunggal Prompt 3: hujan + pantulan genangan + overlay film. Level1Scene cukup memanggil ini.
+import type * as THREE from "three";
+import type { LevelData } from "../levels/LevelSchema";
+import { ensureFilmOverlay } from "./FilmOverlay";
+import { PuddleFX } from "./PuddleFX";
+import { RainLayers } from "./RainLayers";
+
+export class LookFX {
+  private rain: RainLayers;
+  private puddles: PuddleFX;
+
+  constructor(scene: THREE.Scene, level: LevelData, host: HTMLElement) {
+    this.rain = new RainLayers(scene, level);
+    this.puddles = new PuddleFX(scene, level);
+    ensureFilmOverlay(host);
+  }
+
+  /** Panggil SETELAH kamera diperbarui pada frame itu. */
+  update(dt: number, camera: THREE.PerspectiveCamera, time: number, camX: number, lightOn: Record<string, boolean>): void {
+    this.rain.update(dt, camera, camX);
+    this.puddles.update(dt, time, camX, lightOn);
+  }
+
+  /** Overlay film sengaja tidak dibuang: dipakai ulang lewat id agar tidak menumpuk saat replay. */
+  dispose(): void {
+    this.rain.dispose();
+    this.puddles.dispose();
+  }
+}
+
+===== src/scenes/Level1Scene.ts =====
+// Pengendali utama Level 1: renderer, kamera side-scrolling, sinkron logika → visual, event.
+import * as THREE from "three";
+import { CAMERA_TUNE, RENDER_TUNE, TERRAIN_TUNE } from "../levels/levelConfig";
+import { LIGHT_COLORS, LIGHT_TUNE } from "../levels/lightTune";
+import { type LoadedLevel, loadLevel } from "../levels/LevelLoader";
+import { AmbientPatrols } from "./AmbientPatrols";
+import { AnyaActorSlot } from "./AnyaActorSlot";
+import { AtmosphereFX } from "./AtmosphereFX";
+import type { AudioFX } from "./AudioFX";
+import { CameraFeel } from "./CameraFeel";
+import { ActorBlobs, resetContactShadows } from "./ContactShadows";
+import { isHidden, searchlightSpotX, sentryEye, sentrySees } from "./Detection";
+import type { InputControls } from "./InputControls";
+import { Level1Logic } from "./Level1Logic";
+import { InsidePostFX, postFxWanted } from "./InsidePostFX";
+import { anyaLightSample, FlashlightRig, SearchlightRig } from "./LightRigs";
+import { ListenerBag } from "./ListenerBag";
+import { LookFX } from "./LookFX";
+import { PerimeterPatrolFX } from "./PerimeterPatrolFX";
+import { GuardSpriteView } from "./GuardSpriteView";
+import { type ActorPose, DogProxy } from "./ProxyActors";
+import { disposeScene } from "./SceneDispose";
+import type { ViewInfo } from "./SegmentLook";
+import { applyRendererShadows, setShadows } from "./ShadowKit";
+import { type SpotSpec, SpotPool } from "./SpotPool";
+import { urlParam } from "./UrlFlags";
+import { ViewPolish } from "./ViewPolish";
+
+export type SceneHooks = { setFade(v: number): void; setLit(v: number): void; onEnd(): void };
+
+const STEP = 1 / 120;
+
+export class Level1Scene {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(30, 1, 0.5, 400);
+  readonly logic: Level1Logic;
+  private loaded: LoadedLevel;
+  private atmo: AtmosphereFX;
+  private look: LookFX;
+  private feel: CameraFeel;
+  private polish: ViewPolish;
+  private perimeter: PerimeterPatrolFX;
+  private ambient: AmbientPatrols | null = null;
+  private anya: AnyaActorSlot;
+  private dog: DogProxy;
+  private sentryViews: GuardSpriteView[] = [];
+  private searchRigs: SearchlightRig[] = [];
+  private flashRigs: FlashlightRig[] = [];
+  private specs: SpotSpec[] = [];
+  private pool: SpotPool;
+  private blobs: ActorBlobs;
+  private camX: number; private camY: number;
+  private acc = 0; private last = 0; private stepDist = 0; private doorOpen = 0;
+  private running = false;
+  private endFade = -1;
+  private fx: InsidePostFX | null = null;
+  private view: ViewInfo = { camX: 0, camY: 0, playerX: 0, tanHalfW: 0.37, time: 0, bottomSlope: -0.286 };
+  private tmpV = new THREE.Vector3();
+  private listeners = new ListenerBag();
+  private disposed = false;
+
+  constructor(private host: HTMLElement, levelJson: unknown, private input: InputControls, private audio: AudioFX, private hooks: SceneHooks) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, RENDER_TUNE.maxPixelRatio));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
+    applyRendererShadows(this.renderer);
+    host.appendChild(this.renderer.domElement);
+
+    console.info(`[ANYA] terrain=${TERRAIN_TUNE.enabled ? "on" : "off"}`);
+    this.loaded = loadLevel(levelJson);
+    const data = this.loaded.data;
+    const pal = data.look.palette;
+    this.logic = new Level1Logic(data);
+    this.scene.add(this.loaded.root);
+    this.atmo = new AtmosphereFX(this.scene, data, { depthStack: true, softRays: true, drips: true, dripFallbackX: 41.5 });
+    this.look = new LookFX(this.scene, data, host);
+    this.feel = new CameraFeel(data.spawn.x, data.spawn.y);
+    this.polish = new ViewPolish(this.scene, data);
+    this.perimeter = new PerimeterPatrolFX(this.scene, pal.rimLightBlueHex);
+    if (urlParam("ambient") !== "off" && data.ambient?.enabled !== false) {
+      this.ambient = new AmbientPatrols(this.scene, pal.rimLightBlueHex);
+    }
+    this.pool = new SpotPool(this.scene, LIGHT_TUNE.maxSpotLights);
+    this.blobs = new ActorBlobs(this.scene, data.sentries.length, this.logic.terrain);
+
+    this.anya = new AnyaActorSlot(this.scene, pal.playerAccentHex, pal.rimLightBlueHex, data.player, () => {
+      if (!this.running && !this.disposed) { this.syncVisuals(0); this.renderStill(); }
+    });
+    this.dog = new DogProxy(pal.keyLightColdHex);
+    setShadows(this.dog.root, true, false);
+    this.scene.add(this.dog.root);
+    for (const l of data.searchlights) {
+      const rig = new SearchlightRig(l, this.loaded.lampHeads.get(l.id)!, LIGHT_COLORS.beamCyan);
+      this.searchRigs.push(rig);
+      this.specs.push(rig.spec);
+      this.scene.add(rig.group);
+    }
+    for (const s of data.sentries) {
+      const v = new GuardSpriteView(pal.rimLightBlueHex);
+      this.sentryViews.push(v);
+      const f = new FlashlightRig(s, pal.keyLightColdHex);
+      this.flashRigs.push(f);
+      this.specs.push(f.spec);
+      this.scene.add(v.root, f.group);
+    }
+    this.camX = data.spawn.x;
+    this.camY = data.spawn.y;
+    this.listeners.on(window, "resize", () => this.resize());
+    this.resize();
+    this.updateCamera(0);
+    this.syncVisuals(0);
+    if (postFxWanted()) {
+      const w = this.host.clientWidth || innerWidth, h = this.host.clientHeight || innerHeight;
+      InsidePostFX.create(this.renderer, this.scene, this.camera, w, h).then((f) => {
+        if (this.disposed) f?.dispose();
+        else this.fx = f;
+      });
+    }
+  }
+
+  resize(): void {
+    const w = this.host.clientWidth || innerWidth;
+    const h = this.host.clientHeight || innerHeight;
+    this.renderer.setSize(w, h);
+    this.fx?.setSize(w, h);
+    const aspect = w / h;
+    const viewH = Math.min(this.loaded.data.look.cameraFollow.viewWidthM / aspect, CAMERA_TUNE.maxViewHeightM);
+    this.polish.resize(viewH * aspect, viewH);
+    this.camera.aspect = aspect;
+    this.camera.fov = (2 * Math.atan(viewH / 2 / CAMERA_TUNE.distance) * 180) / Math.PI;
+    this.camera.updateProjectionMatrix();
+  }
+
+  start(): void {
+    if (this.running || this.disposed) return;
+    this.running = true;
+    this.last = performance.now();
+    const loop = (t: number) => {
+      if (!this.running || this.disposed) return;
+      const dt = Math.min(0.05, (t - this.last) / 1000);
+      this.last = t;
+      this.frame(dt);
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+
+  renderStill(): void {
+    if (this.disposed) return;
+    this.updateCamera(1);
+    this.polish.update(0.016, 0, this.camX, this.logic.player.x);
+    this.look.update(0.016, this.camera, 0, this.camX, {});
+    this.syncLights();
+    this.atmo.update(0.016, this.camX, this.camY + 2, performance.now() / 1000, false, this.updateView());
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private syncLights(): void {
+    const p = this.logic.player;
+    this.atmo.follow(p.x, p.y);
+    this.pool.assign(this.specs, p.x);
+  }
+
+  private updateView(): ViewInfo {
+    const c = this.camera, v = this.view;
+    c.updateMatrixWorld();
+    const th = Math.tan(THREE.MathUtils.degToRad(c.fov / 2));
+    this.tmpV.set(0, -1, 0.5).unproject(c).sub(c.position);
+    v.camX = c.position.x;
+    v.camY = c.position.y;
+    v.playerX = this.logic.player.x;
+    v.tanHalfW = th * c.aspect;
+    v.time = this.logic.time;
+    v.bottomSlope = this.tmpV.y / -this.tmpV.z;
+    return v;
+  }
+
+  private frame(dt: number): void {
+    let inp = this.input.read();
+    this.acc += dt;
+    while (this.acc >= STEP) {
+      this.logic.step(STEP, inp);
+      inp = { ...inp, jumpPressed: false, actionPressed: false };
+      this.acc -= STEP;
+    }
+    this.handleEvents(inp.run);
+    this.updateCamera(dt);
+    this.syncVisuals(dt);
+    this.syncLights();
+    this.atmo.update(dt, this.camX, this.camY + 2, this.logic.time, this.logic.alarm, this.updateView());
+    const L = this.logic;
+    const crateX = L.crates[0]?.x0 ?? 106;
+    const fog = this.scene.fog as THREE.FogExp2 | null;
+    this.perimeter.update(dt, L.time, L.player.x, L.player.y, L.player.grounded, crateX, this.audio, {
+      camX: this.camera.position.x, camZ: this.camera.position.z, fogColor: fog?.color, fogDensity: fog?.density ?? 0,
+    });
+    this.ambient?.update(dt, { camX: this.camera.position.x, camZ: this.camera.position.z, fogColor: fog?.color, fogDensity: fog?.density ?? 0 });
+    this.look.update(dt, this.camera, L.time, this.camX, L.lightOn);
+    this.polish.update(dt, L.time, this.camX, L.player.x);
+    const cage = this.loaded.data.props.find((p) => p.interactable === "rescueDog")!;
+    this.audio.tickBarkHint(dt, Math.abs(L.player.x - cage.x), L.dog.free);
+    this.hooks.setLit(Math.min(1, L.lit));
+    if (this.endFade >= 0) {
+      this.endFade += dt / 2.5;
+      this.hooks.setFade(Math.min(1, this.endFade));
+      if (this.endFade >= 1.2) { this.running = false; this.hooks.onEnd(); }
+    } else this.hooks.setFade(L.fade);
+    if (this.fx) this.fx.render();
+    else this.renderer.render(this.scene, this.camera);
+  }
+
+  private handleEvents(run: boolean): void {
+    const L = this.logic;
+    const a = this.audio;
+    for (const e of L.events) {
+      if (e === "caught") a.caught();
+      else if (e === "drown") a.splash();
+      else if (e === "checkpoint") a.checkpoint();
+      else if (e === "rescueStart") { a.rescue(); this.anya.setLeashVisible(false); }
+      else if (e === "alarm") a.setAlarm(true);
+      else if (e === "gateUnlock") a.gate(false);
+      else if (e === "gateClosed") { a.gate(true); a.setAlarm(false); }
+      else if (e === "levelEnd") this.endFade = 0;
+      else if (e === "land") a.step(false);
+    }
+    L.events.length = 0;
+    const p = L.player;
+    if (p.grounded && !p.climb) {
+      this.stepDist += Math.abs(p.vx) / 60;
+      const stride = p.pose === "stand" ? (run ? 0.75 : 0.55) : 0.45;
+      if (this.stepDist > stride) { this.stepDist = 0; a.step(p.pose !== "stand"); }
+    }
+  }
+
+  private syncVisuals(dt: number): void {
+    const L = this.logic;
+    const p = L.player;
+    const groundY = TERRAIN_TUNE.enabled ? L.terrain.groundY(p.x) : 0;
+    const poseH = p.pose === "crawl" ? 0.6 : p.pose === "crouch" ? 0.85 : 1.36;
+    const ls = anyaLightSample(
+      p.x, p.y, poseH, isHidden(p, this.loaded.data.props), L.lit,
+      L.sentries, this.loaded.data.searchlights, L.lightOn, this.loaded.lampHeads, L.time,
+      searchlightSpotX, sentryEye, LIGHT_TUNE.moonOffset,
+    );
+    const fog = this.scene.fog as THREE.FogExp2 | null;
+    const pose: ActorPose = {
+      x: p.x, y: p.y, vx: p.vx, vy: p.vy, facing: p.facing, pose: p.pose, grounded: p.grounded,
+      sliding: p.sliding, pushing: p.pushing, climbing: !!p.climb, frozen: p.frozen > 0,
+      groundSlope: L.terrain.slopeAt(p.x), groundY, playerZ: 0,
+      camX: this.camera.position.x, camZ: this.camera.position.z,
+      flashHit: ls.flashHit, lightDirX: ls.lightDirX, lightDirY: ls.lightDirY,
+      fogColor: fog?.color, fogDensity: fog?.density ?? 0, fogK: LIGHT_TUNE.actorFogK,
+    };
+    this.anya.update(pose, dt);
+    this.blobs.anya(p.x, p.y, p.grounded, !!p.climb, p.pose === "crawl");
+    const d = L.dog;
+    const nearCage = !d.free && Math.abs(p.x - d.x) < 6;
+    this.dog.update({
+      x: d.x, y: d.y, vx: d.free ? d.vx : 0, facing: d.free ? d.facing : (p.x < d.x ? -1 : 1),
+      pose: d.crawl ? "crawl" : "stand", grounded: true, pushing: false, climbing: false,
+      frozen: nearCage || (p.frozen > 0 && d.free),
+    }, dt);
+    this.blobs.dog(d.x, d.y);
+    for (const c of L.crates) this.loaded.crates.get(c.id)?.position.set(c.x0, c.y0, 0);
+    const gate = this.loaded.gate;
+    if (gate) {
+      const g = this.loaded.data.props.find((x) => x.kind === "gate")!;
+      gate.userData.slab.position.y = L.gateOpen * (g.h - 0.2);
+      gate.userData.symbol.material.color.set(d.free ? "#7CFFB8" : "#6FE3FF");
+    }
+    if (this.loaded.cageDoor) {
+      this.doorOpen += ((d.free ? 1 : 0) - this.doorOpen) * Math.min(1, dt * 4);
+      this.loaded.cageDoor.rotation.y = -this.doorOpen * 1.7;
+    }
+    this.loaded.data.searchlights.forEach((l, i) => this.searchRigs[i].update(searchlightSpotX(l, L.time), L.lightOn[l.id], dt));
+    L.sentries.forEach((s, i) => {
+      const v = this.sentryViews[i];
+      v.update({
+        x: s.x, y: s.def.walkwayY, z: -0.4, dir: s.dir, wait: s.wait, lit: L.lit,
+        alertActive: sentrySees(s, p, poseH, L.hidden), fogColor: fog?.color, fogDensity: fog?.density ?? 0,
+      }, dt);
+      this.flashRigs[i].update(sentryEye(s), s.dir, Math.min(1, L.lit), v.getTorchWorldPos(this.tmpV));
+      this.blobs.sentry(i, s.x, s.def.walkwayY);
+    });
+  }
+
+  private updateCamera(dt: number): void {
+    const p = this.logic.player;
+    const cf = this.loaded.data.look.cameraFollow;
+    this.feel.update(dt, p.x, p.y, p.vx, p.facing, cf.lookAheadM);
+    this.camX = this.feel.x;
+    this.camY = this.feel.y;
+    this.feel.breath(this.logic.time);
+    const { minX, maxX } = this.loaded.data.bounds;
+    const cx = Math.max(minX + 5, Math.min(maxX - 5, this.camX)) + this.feel.bx;
+    const lookY = this.camY + CAMERA_TUNE.lookAtAbovePlayer + this.feel.by;
+    const sh = this.polish.camShift(dt, lookY, cx, this.logic.sentries);
+    this.camera.position.set(cx, this.camY + CAMERA_TUNE.heightAbovePlayer + 0.4 + this.feel.by - sh, CAMERA_TUNE.distance);
+    this.camera.lookAt(cx, lookY - sh, 0);
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.running = false;
+    this.listeners.removeAll();
+    this.fx?.dispose();
+    this.fx = null;
+    this.look.dispose();
+    this.polish.dispose();
+    this.blobs.dispose();
+    this.perimeter.dispose();
+    this.ambient?.dispose(); this.ambient = null;
+    this.audio.dispose();
+    this.anya.dispose();
+    this.sentryViews.forEach((v) => v.dispose());
+    disposeScene(this.scene);
+    resetContactShadows();
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+    this.renderer.domElement.remove();
+  }
+}
+

@@ -4,6 +4,7 @@
 // Tambahan Prompt 1: LevelSegment.look (bingkai depan, kabut, hujan per segmen).
 // Tambahan Prompt 6A: terrain (titik kontrol medan + zona rata eksplisit).
 import { TERRAIN_TUNE } from "./terrainTune";
+import type { DecorConfig } from "./decorTune";
 import { createTerrainSampler, type FlatZone, type TerrainControlPoint, type TerrainDef } from "./Terrain";
 
 export type { TerrainControlPoint, FlatZone, TerrainDef };
@@ -192,6 +193,7 @@ export type LevelData = {
   smallGaps?: LevelSmallGap[];
   climbables?: LevelClimbable[];
   risingWater?: LevelRisingWater;
+  decor?: DecorConfig;
 };
 
 function assertTerrain(d: LevelData): void {

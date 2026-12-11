@@ -82,6 +82,21 @@
   "triggers": [
     { "id": "t_end", "kind": "levelEnd", "x": 149, "w": 1 }
   ],
+  "decor": {
+    "seed": 202612,
+    "zones": [
+      { "x0": 0, "x1": 25, "theme": "servis" },
+      { "x0": 25, "x1": 55, "theme": "selokan" },
+      { "x0": 55, "x1": 80, "theme": "kandang" },
+      { "x0": 80, "x1": 115, "theme": "gema" },
+      { "x0": 115, "x1": 150, "theme": "pelarian" }
+    ],
+    "hints": [
+      { "kind": "hint_plate", "x": 21.75, "y": 1.65, "scale": 1.0 },
+      { "kind": "hint_carry", "x": 24.0, "y": 1.75, "scale": 1.05 },
+      { "kind": "hint_scanner", "x": 27.0, "y": 1.85, "scale": 1.05 }
+    ]
+  },
   "rules": {
     "caughtAfterLitSec": 0.4,
     "noiseRadiusM": { "run": 6, "walk": 2.5, "sneak": 0.8 },

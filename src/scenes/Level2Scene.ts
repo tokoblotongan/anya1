@@ -1,4 +1,4 @@
-// Orkestrator Level 2: kamera, Anya sprite 2D, Boku (DogProxy + peluk + denyut kalung), pemindai, puzzle, dispose penuh.
+// Orkestrator Level 2: kamera, Anya sprite 2D, Boku (DogProxy + peluk + denyut kalung), pemindai, dekor, puzzle.
 import * as THREE from "three";
 import { CAMERA_TUNE, RENDER_TUNE } from "../levels/levelConfig";
 import { LIGHT_TUNE } from "../levels/lightTune";
@@ -11,6 +11,7 @@ import type { AudioFX } from "./AudioFX";
 import { BokuPulse } from "./BokuPulse";
 import { CameraFeel } from "./CameraFeel";
 import { blob, resetContactShadows } from "./ContactShadows";
+import { DecorBuilder } from "./DecorBuilder";
 import { ensureFilmOverlay } from "./FilmOverlay";
 import type { InputControls } from "./InputControls";
 import { InsidePostFX, postFxWanted } from "./InsidePostFX";
@@ -41,6 +42,7 @@ export class Level2Scene {
   private dog: DogProxy;
   private pulse: BokuPulse;
   private scannerView: ScannerView;
+  private decor: DecorBuilder | null = null;
   private anyaBlob: THREE.Mesh;
   private bokuBlob: THREE.Mesh;
   private lv2Input: Level2Input;
@@ -65,6 +67,10 @@ export class Level2Scene {
     this.feel = new CameraFeel(data.spawn.x, data.spawn.y);
     buildLevel2Tunnel(this.scene, data.bounds.minX, data.bounds.maxX);
     this.lights = new Level2Lights(this.scene);
+    const decorDisabled = new URLSearchParams(location.search).get("decor") === "0";
+    if (data.decor && !decorDisabled) {
+      this.decor = new DecorBuilder(this.scene, data);
+    }
     ensureFilmOverlay(host);
     this.lv2Input = new Level2Input(host);
     this.anyaBlob = blob(LIGHT_TUNE.anyaBlob[0], LIGHT_TUNE.anyaBlob[1]);
@@ -178,6 +184,7 @@ export class Level2Scene {
     this.dog.root.updateMatrixWorld(true);
     this.pulse.update(this.logic.pulse);
     this.scannerView.update(this.logic.scanners.items, this.logic.pulse, this.logic.caughtT);
+    this.decor?.update(this.logic.time, this.camX);
     syncLevel2Puzzles(this.loaded, this.logic.puzzles);
     syncLevel2Blobs(
       this.anyaBlob, this.bokuBlob, shadowTier() !== "off", p.x, p.y, p.pose === "crawl",
@@ -202,6 +209,7 @@ export class Level2Scene {
     if (this.disposed) return;
     this.disposed = true; this.running = false;
     this.listeners.removeAll(); this.lv2Input.dispose();
+    this.decor?.dispose(); this.decor = null;
     this.pulse.dispose(); this.scannerView.dispose();
     this.fx?.dispose(); this.fx = null;
     this.audio.dispose(); this.anya.dispose();

@@ -1,8 +1,10 @@
-// Uji headless Level 2 (12B + 12C + 12D): uji (a)–(m) Boku, peluk, denyut, pemindai resonansi, dan jalan penuh x=2→149.
+// Uji headless Level 2 (12B + 12C + 12D + 12E): uji (a)–(p) Boku, peluk, denyut, pemindai, dekor deterministik, dan jalan penuh.
 // Jalankan: npx tsx tools/simulateLv2.ts
 import level from "../src/levels/lv2_gema_bawah_tanah.json";
+import { DECOR_BUDGET, DECOR_LAYOUT_TUNE, THEME_DENSITIES, type DecorTheme } from "../src/levels/decorTune";
 import { assertLevelData, type LevelData } from "../src/levels/LevelSchema";
 import { BOKU_TUNE, SCANNER_TUNE } from "../src/levels/level2Tune";
+import { buildDecorExclusions, layoutDecor, type DecorPlacement } from "../src/scenes/DecorLayout";
 import type { CompanionSignals } from "../src/scenes/Level2Input";
 import { Level2Logic } from "../src/scenes/Level2Logic";
 import { overlap, type PlayerInput } from "../src/scenes/PlayerController";
@@ -226,4 +228,57 @@ function assertCheck(name: string, pass: boolean, detail: string) {
   }
   const ok = !died && huggedInSeg2 && g.cp === 3 && g.finished && g.player.x >= 149;
   assertCheck("(m) jalan penuh x=2->149 dengan peluk di segmen 2", ok, `x=${g.player.x.toFixed(2)} cp=${g.cp} t=${g.time.toFixed(1)}s finished=${g.finished}`);
+}
+
+// (n) layoutDecor deterministik terhadap seed
+{
+  const cfg = L.decor!;
+  const { exclusions, scanners } = buildDecorExclusions(L);
+  const hash = (arr: readonly DecorPlacement[]) =>
+    arr.map((p) => `${p.kind}:${p.variant}@${p.x.toFixed(3)},${p.y.toFixed(3)},${p.z.toFixed(3)}`).join("|");
+  const h1 = hash(layoutDecor(cfg, L.bounds, exclusions, 42, scanners));
+  const h2 = hash(layoutDecor(cfg, L.bounds, exclusions, 42, scanners));
+  const h3 = hash(layoutDecor(cfg, L.bounds, exclusions, 99, scanners));
+  assertCheck("(n) layoutDecor deterministik terhadap seed", h1.length > 0 && h1 === h2 && h1 !== h3, `count=${layoutDecor(cfg, L.bounds, exclusions, 42, scanners).length}`);
+}
+
+// (o) Tidak ada placement di zona eksklusi, aturan Z terpenuhi, <= anggaran, dan x dalam 0..150
+{
+  const cfg = L.decor!;
+  const { exclusions, scanners } = buildDecorExclusions(L);
+  const items = layoutDecor(cfg, L.bounds, exclusions, cfg.seed, scanners);
+  let badBounds = false;
+  let badZ = false;
+  let badExcl = false;
+  for (const p of items) {
+    if (p.x < 0 || p.x > 150) badBounds = true;
+    if (p.z > -0.35 && p.y < DECOR_LAYOUT_TUNE.ceilBandMinY) badZ = true;
+    const hw = Math.max(0.05, p.w * 0.5);
+    for (const e of exclusions) {
+      if (p.x + hw > e.x0 && p.x - hw < e.x1) badExcl = true;
+    }
+  }
+  const underBudget = items.length <= DECOR_BUDGET.maxInstances;
+  assertCheck("(o) eksklusi, kedalaman Z, batas X, dan anggaran dekor", !badBounds && !badZ && !badExcl && underBudget, `items=${items.length}/${DECOR_BUDGET.maxInstances} badExcl=${badExcl} badZ=${badZ}`);
+}
+
+// (p) Setiap zona tema punya pipeRun & graffiti sesuai tema, serta ketiga hint berada di posisi JSON
+{
+  const cfg = L.decor!;
+  const { exclusions, scanners } = buildDecorExclusions(L);
+  const items = layoutDecor(cfg, L.bounds, exclusions, cfg.seed, scanners);
+  const themes: DecorTheme[] = ["servis", "selokan", "kandang", "gema", "pelarian"];
+  let zonesOk = true;
+  for (const th of themes) {
+    const inTh = items.filter((p) => p.theme === th && !p.variant.startsWith("hint_"));
+    const hasPipe = inTh.some((p) => p.kind === "pipeRun");
+    const needGraf = THEME_DENSITIES[th].graffitiDensity > 0;
+    const hasGraf = inTh.some((p) => p.kind === "graffiti");
+    if (!hasPipe || (needGraf && !hasGraf)) zonesOk = false;
+  }
+  const hints = cfg.hints ?? [];
+  const hintsOk = hints.every((h) =>
+    items.some((p) => p.kind === "graffiti" && p.variant === h.kind && Math.abs(p.x - h.x) < 1e-4 && Math.abs(p.y - h.y) < 1e-4),
+  );
+  assertCheck("(p) kelengkapan tema zona & 3 hint tanpa kata", zonesOk && hintsOk && hints.length === 3, `zonesOk=${zonesOk} hintsOk=${hintsOk}`);
 }
